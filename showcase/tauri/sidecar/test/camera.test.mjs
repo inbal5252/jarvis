@@ -102,14 +102,14 @@ const base = { allowActions: () => false, ui: noop, ask: async () => false, open
 
 // The self-view settings: on by default, bottom-left (away from the camera button and guide pill), medium; junk falls back.
 {
-  assert.deepEqual(previewSettings({}), { on: true, corner: 'bottom-left', size: 'medium', width: 200 });
-  assert.deepEqual(previewSettings(), { on: true, corner: 'bottom-left', size: 'medium', width: 200 });
+  assert.deepEqual(previewSettings({}), { on: true, corner: 'bottom-left', size: 'medium', width: 320 });
+  assert.deepEqual(previewSettings(), { on: true, corner: 'bottom-left', size: 'medium', width: 320 });
   assert.equal(previewSettings({ cameraPreview: false }).on, false);
-  assert.equal(previewSettings({ cameraPreviewCorner: 'top-right', cameraPreviewSize: 'large' }).width, 280);
+  assert.equal(previewSettings({ cameraPreviewCorner: 'top-right', cameraPreviewSize: 'large' }).width, 440);
   assert.equal(previewSettings({ cameraPreviewCorner: 'middle', cameraPreviewSize: 'huge' }).corner, 'bottom-left');
   assert.equal(previewSettings({ cameraPreviewSize: 'constructor' }).size, 'medium');
   assert.deepEqual(PREVIEW_CORNERS, ['bottom-left', 'bottom-right', 'top-left', 'top-right']);
-  assert.deepEqual(PREVIEW_SIZES, { small: 150, medium: 200, large: 280 });
+  assert.deepEqual(PREVIEW_SIZES, { small: 220, medium: 320, large: 440 });
 }
 // Wiring, string level: the page, the host, the sidecar and the panel agree; nothing sends the preview anywhere.
 {

@@ -9,9 +9,9 @@ export const CAMERA_FRAME_WAIT_MS = 4000;
 
 // The self-view in a corner of the screen while the camera is on (roamies/camera.js; local display only, never sent).
 // Settings: cameraPreview (on/off, default on), cameraPreviewCorner (default bottom-left, away from the camera button and
-// guide pill at bottom-right), cameraPreviewSize (width in px: small 150, medium 200, large 280).
+// guide pill at bottom-right), cameraPreviewSize (width in px: small 220, medium 320, large 440).
 export const PREVIEW_CORNERS = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
-export const PREVIEW_SIZES = { small: 150, medium: 200, large: 280 };
+export const PREVIEW_SIZES = { small: 220, medium: 320, large: 440 };
 export function previewSettings(config = {}) {
   const corner = PREVIEW_CORNERS.includes(config?.cameraPreviewCorner) ? config.cameraPreviewCorner : 'bottom-left';
   const size = Object.hasOwn(PREVIEW_SIZES, config?.cameraPreviewSize) ? config.cameraPreviewSize : 'medium';

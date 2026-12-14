@@ -28,17 +28,17 @@
 .cam-btn.on .cam-dot { display: block; }
 @keyframes cam-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .cam-btn .cam-dot { animation: none; } }
-.cam-pv { position: fixed; z-index: 6; display: none; width: var(--pv-w, 200px); aspect-ratio: 16 / 9; overflow: hidden; pointer-events: none;
-  border: 1px solid var(--roam-edge); border-radius: 12px; background: #000; box-shadow: 0 4px 18px rgba(0,0,0,.35); }
+.cam-pv { position: fixed; z-index: 6; display: none; width: var(--pv-w, 320px); aspect-ratio: 16 / 9; overflow: hidden; pointer-events: none;
+  border: 1px solid var(--roam-edge); border-radius: 16px; background: #000; box-shadow: 0 8px 28px rgba(0,0,0,.4); }
 .cam-pv.on { display: block; }
 .cam-pv.bottom-left { left: 14px; bottom: 14px; } .cam-pv.top-left { left: 14px; top: 14px; } .cam-pv.top-right { right: 14px; top: 14px; }
 .cam-pv.bottom-right { right: 14px; bottom: 86px; } /* above the camera button and the guide pill */
 .cam-pv video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block; }
-.cam-pv .pv-live { position: absolute; left: 8px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 6px #ff3b30; animation: cam-pulse 1.6s ease-in-out infinite; }
-.cam-pv .pv-tag { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 8px 4px; font: 500 9px/1 var(--roam-mono); color: #fff; opacity: .7;
-  background: linear-gradient(transparent, rgba(0,0,0,.6)); transition: opacity .2s; }
-.cam-pv .pv-tag.sent { opacity: 1; color: #ff9a92; }
-.cam-pv .pv-x { position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;
+.cam-pv .pv-live { position: absolute; left: 12px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 6px #ff3b30; animation: cam-pulse 1.6s ease-in-out infinite; }
+.cam-pv .pv-tag { position: absolute; left: 10px; bottom: 10px; padding: 4px 8px; border-radius: 999px; font: 500 10px/1 var(--roam-mono); color: #fff; opacity: 0;
+  background: rgba(0,0,0,.55); transition: opacity .2s; }
+.cam-pv .pv-tag.sent { opacity: 1; }
+.cam-pv .pv-x { position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;
   background: rgba(0,0,0,.55); color: #fff; font: 600 12px/1 var(--roam-mono); opacity: .6; }
 .cam-pv .pv-x:hover, .cam-pv .pv-x:focus-visible { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .cam-pv .pv-live { animation: none; } }
@@ -48,7 +48,7 @@
   document.head.appendChild(style);
 
   let btn = null, label = null, stream = null, video = null, starting = 0, on = false;
-  let pv = null, pvVideo = null, pvTag = null, pvX = null, pvHidden = false, pvTimer = 0, pvCfg = { on: true, corner: 'bottom-left', width: 200 };
+  let pv = null, pvVideo = null, pvTag = null, pvX = null, pvHidden = false, pvTimer = 0, pvCfg = { on: true, corner: 'bottom-left', width: 320 };
   const send = (m) => window.__TAURI__?.core?.invoke?.('sidecar_send', { msg: m }).catch(() => {});
   // The self-view: only while the camera is on, a stream is held, the setting is on and it wasn't closed this time.
   const paintPreview = () => {
@@ -117,7 +117,7 @@
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-pressed', String(on));
     btn.title = on ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see';
-    label.textContent = on ? 'camera on' : 'camera';
+    label.textContent = on ? 'Camera on' : 'Camera';
   };
   const build = () => {
     btn = document.createElement('button'); btn.type = 'button'; btn.className = 'cam-btn';
@@ -140,7 +140,7 @@
     // { on, corner, width } from the sidecar's settings.
     preview(cfg) {
       pvCfg = { on: cfg?.on !== false, corner: ['bottom-left', 'bottom-right', 'top-left', 'top-right'].includes(cfg?.corner) ? cfg.corner : 'bottom-left',
-        width: Math.min(400, Math.max(100, Number(cfg?.width) || 200)) };
+        width: Math.min(640, Math.max(160, Number(cfg?.width) || 320)) };
       paintPreview();
     },
   };

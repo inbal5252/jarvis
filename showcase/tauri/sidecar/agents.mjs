@@ -24,7 +24,10 @@ const TYPE_TOOLS = { maker: WORK_TOOLS, researcher: WORK_TOOLS, organizer: WORK_
 export const SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'draw', 'open', 'see_photo', 'look',
   'remember_commitment', 'update_commitment', 'remember_fact', 'forget_fact', 'plan_steps', 'show_list', 'list_commitments', 'about_roamies'];
 /** The tools an agent of this type gets, from the full set createTools made. */
-export const toolsFor = (type, all) => all.filter((t) => (TYPE_TOOLS[type] ?? []).includes(t.name) && !SCREEN_TOOLS.includes(t.name));
+// A mission agent may also use the screen (look at windows, read and click in other apps) when the user allows it
+// (config.missionScreen, default on). Its asks still go through the mission's approvals (a click on a Pay or Send button is a class).
+export const MISSION_SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'open'];
+export const toolsFor = (type, all, { screen = false } = {}) => all.filter((t) => (screen && MISSION_SCREEN_TOOLS.includes(t.name)) || ((TYPE_TOOLS[type] ?? []).includes(t.name) && !SCREEN_TOOLS.includes(t.name)));
 
 const pad = (n) => String(n).padStart(2, '0');
 const dayOf = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -392,7 +395,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const content = images.length ? [{ type: 'text', text }, ...images] : text;
     await saveState(a);
     agents.set(a.id, a);
-    spawn(a, { t: 'start', agent: { id: a.id, type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), maxTurns: LIMITS.turns, connections: config.connections?.names() ?? [] }, model: md, content });
+    spawn(a, { t: 'start', agent: { id: a.id, type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), screen: !!(a.mission && config.missionScreen?.()), maxTurns: LIMITS.turns, connections: config.connections?.names() ?? [] }, model: md, content });
     tell('launch', a);
     log('agent_start', { id: a.id, type: a.type, provider: md.provider, model: md.model, route: md.route, run: a.runs });
     // Task History: only an agent that really launched, and never a scheduled run (it belongs to no turn, so it would land in the user's current task).

@@ -1207,6 +1207,10 @@
       group('Permissions', null, null,
         toggle('Allow file edits and commands', null, state.actions, () => act('actions'), 'actions'),
         state.actions ? toggle('Skip Allow prompts', 'Blocked steps stay blocked.', state.skipAllow, () => act('skipallow'), 'skipallow') : null,
+        state.actions ? toggle('Screen control in missions', 'Mission helpers can look at and use other apps.', state.missionScreen !== false, () => act('missionscreen'), 'missionscreen') : null,
+        state.actions ? group('Ask before (in missions)', null, null,
+          ...[['payment', 'Payments'], ['message', 'Sending messages and emails'], ['public', 'Posting publicly'], ['delete', 'Deleting things'], ['account', 'Creating accounts'], ['install', 'Installing skills and connections']]
+            .map(([c, n]) => toggle(n, null, !(state.approvalsOff ?? []).includes(c), () => act(`apprskip:${c}`), `apprskip-${c}`))) : null,
         state.recentActivity != null ? toggle('Recent activity', 'Show history on Home until I quit.', state.recentActivity, () => act('recentactivity'), 'recentactivity') : null,
         state.learnSkills != null ? toggle('Learn skills', 'Save steps from successful long tasks.', state.learnSkills, () => act('learnskills'), 'learnskills') : null,
       ),

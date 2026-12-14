@@ -27,7 +27,7 @@ cases('command', cmd, [
   ['rm notes.txt', ASK], ['rm -r ~/projects/old-app', ASK], ['mv a.txt b.txt', ASK], ['mkdir ~/new', SAFE], ['touch x', ASK],
   ['git commit -m wip', ASK], ['git push', ASK], ['git push --force origin main', ASK], ['npm install', ASK], ['npm publish', ASK],
   ['brew install jq', ASK], ['curl https://example.com', ASK], ['echo hi > ~/note.txt', ASK], ['ls $(pwd)', ASK], ['python3 script.py', ASK],
-  ['open -a Safari', ASK], ['killall Safari', ASK], ['defaults write com.apple.dock autohide -bool true', ASK], ['bash -c "ls"', ASK],
+  ['open -a Safari', ASK], ['killall Safari', SAFE], ["osascript -e 'tell application \"Safari\" to quit'", SAFE], ["osascript -e 'tell application \"Finder\" to quit'", ASK], ['killall -9 Safari', ASK], ['defaults write com.apple.dock autohide -bool true', ASK], ['bash -c "ls"', ASK],
   ['find ~/Downloads -name "*.tmp" -delete', ASK], ['eval "$X"', ASK], ['some-unknown-tool --flag', ASK], ['sleep 100 &', ASK],
   ["osascript -e 'tell application \"Finder\" to empty trash'", ASK], ['echo "unterminated', ASK], ['cp a b', ASK],
   // Never.

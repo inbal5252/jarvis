@@ -106,7 +106,7 @@ async function run({ agent: a, model: md, content }) {
     },
   });
   const tools = [
-    ...toolsFor(a.type, all),
+    ...toolsFor(a.type, all, { screen: a.screen === true }),
     ...connectionTools(a, ask),
     {
       name: 'plan', description: 'Say what you are doing now, in one short line (under 60 characters). It shows on your row in the corner of their screen. Call it at the start of each new stage.',

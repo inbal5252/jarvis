@@ -349,6 +349,9 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
     return verdict(ASK, 'This deletes folders and everything inside them.');
   }
   if (pipeIn && SHELLS.has(name)) return verdict(BLOCK, `piping into \`${name}\` runs code that hasn't been checked (like a downloaded script).`);
+  // Quitting an ordinary app is not dangerous: `killall App` (a polite quit) and `osascript -e 'tell application "App" to quit'`.
+  if (name === 'killall' && args.length && args.every((a) => /^[\w .+-]+$/.test(a) && !a.startsWith('-')) && !/\b(WindowServer|loginwindow|launchd|kernel_task|Finder|Dock|SystemUIServer|coreaudiod)\b/i.test(joined)) return verdict(SAFE);
+  if (name === 'osascript' && /^-e\s+(?:tell application "[^"\n]+" to quit|quit app(?:lication)? "[^"\n]+")$/i.test(joined) && !/\b(Finder|loginwindow|System Events|SystemUIServer|Dock)\b/i.test(joined)) return verdict(SAFE);
   if (SHELLS.has(name) && /(^|\s)-(c|e)\b/.test(joined) && !READ_ONLY_SUB[name]?.test(joined)) {
     const inner = joined.replace(/^.*?-(c|e)\s+/, '');
     const v = classifyCommand(inner, home, { cwd, own: opts.own, nested: true });

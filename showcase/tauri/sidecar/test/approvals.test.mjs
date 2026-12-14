@@ -259,3 +259,20 @@ const msg = 'gmail: send_message {"to":"a"}', del = 'drive: delete_file {"id":"1
 }
 
 console.log('approvals tests: passed');
+
+// ---- classes the user switched off in settings never ask (others still do)
+{
+  let asks = 0;
+  const off = ['delete'];
+  const ap = createMissionApprovals({ ask: async () => { asks++; return true; }, off: () => off });
+  ap.begin('m1');
+  assert.equal(await ap.decide('m1', { question: 'Run `rm -rf build`? It deletes files.' }), true);
+  assert.equal(asks, 0, 'a switched-off class does not ask');
+  assert.equal(await ap.decide('m1', { question: 'stripe: create_payment {"amount":5}' }), true);
+  assert.equal(asks, 1, 'other classes still ask once');
+  off.length = 0;
+  assert.equal(await ap.decide('m1', { question: 'Run `rm notes.txt`?' }), true);
+  assert.equal(asks, 2, 'switching it back on asks again');
+  ap.end('m1');
+  console.log('approvals off-switch tests: passed');
+}

@@ -150,7 +150,7 @@ const isYes = (v) => v === true || v === 'Allow';
 
 /** createMissionApprovals({ ask, perClassCap, timeoutMs }) -> { begin, end, granted, decide }
  *  ask(opts, signal) is sidekick's ask (resolves true / 'Allow' for yes). timeoutMs is injectable for tests. */
-export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH.approvalMs } = {}) {
+export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH.approvalMs, off = () => [] } = {}) {
   const live = new Map(); // missionId -> { classes: Map<class, usesSoFar> }
 
   const begin = (missionId) => { live.set(missionId, { classes: new Map() }); };
@@ -191,6 +191,8 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
       if (!always && skipAllow) return true;
       return askOnce({ placeholder: question, choices: ['Allow', "Don't allow"], always: true, mission: { cls: null } }, signal);
     }
+    // A class the user switched off in settings never asks (BLOCKed steps are refused before they get here).
+    if (new Set(off() ?? []).has(cls)) return true;
     if (st.classes.has(cls) && st.classes.get(cls) < perClassCap) { st.classes.set(cls, st.classes.get(cls) + 1); return true; }
     const yes = await askOnce({ placeholder: `${question}${clipped ? ' This is a long command that may change or remove files.' : ''} Allow ${cls} actions for the rest of this mission?`, choices: ['Allow', "Don't allow"], always: true, mission: { cls } }, signal);
     if (!yes || live.get(missionId) !== st) return false; // said no, or the mission ended while the question was open
