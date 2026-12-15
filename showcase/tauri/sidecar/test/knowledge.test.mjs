@@ -116,4 +116,61 @@ const mk = (n, over = {}) => createKnowledge({ dir: dirOf(n), embed, now: () => 
   console.error = orig;
   assert.ok(!logs.join('\n').includes(KEY));
 }
+// indexFolder stays inside the real home folder
+{
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-outside-'));
+  process.on('exit', () => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(outside, 'o.txt'), 'outside the home folder');
+  fs.symlinkSync(outside, path.join(TMP, 'linkout'));
+  const k = mk('s');
+  await assert.rejects(k.indexFolder(path.join(TMP, 'linkout')), /home folder/);
+  await assert.rejects(k.indexFolder(path.join(TMP, 'docs', '..', '..')), /./); // .. up and out
+  await assert.rejects(k.indexFolder(outside), /home folder/);
+  assert.equal((await k.search('outside', { mode: 'keyword' })).length, 0);
+  // a symlinked file or folder inside the root pointing out is skipped
+  const root = path.join(TMP, 'withlinks'); fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'in.txt', ), 'inside text');
+  fs.symlinkSync(path.join(outside, 'o.txt'), path.join(root, 'l.txt'));
+  fs.symlinkSync(outside, path.join(root, 'ldir'));
+  assert.equal((await k.indexFolder(root)).indexed, 1);
+  assert.equal((await k.search('outside', { mode: 'keyword' })).length, 0);
+}
+// crash safety: items and embeddings never leave the user stuck
+{
+  const k = mk('t');
+  const id = await k.remember({ text: 'puppy photos album', source: 'user' }, {});
+  const items = path.join(dirOf('t'), 'knowledge.jsonl'), vecsF = path.join(dirOf('t'), 'embeddings.jsonl');
+  // crash after the item file was rewritten but before the embeddings were: the orphan embedding is dropped on load
+  fs.writeFileSync(items, '');
+  assert.equal((await mk('t').search('puppy', { mode: 'semantic' })).length, 0);
+  assert.ok(!fs.readFileSync(vecsF, 'utf8').includes(id), 'orphan embedding cleaned');
+  // crash before an embedding was written: the item is still found by keyword and embedded again by a meaning search
+  const k2 = mk('t2');
+  await k2.remember({ text: 'canine training notes', source: 'user' }, {});
+  fs.writeFileSync(path.join(dirOf('t2'), 'embeddings.jsonl'), '');
+  const r = await mk('t2').search('puppy', { mode: 'semantic' });
+  assert.equal(r.length, 1); assert.equal(r.mode, 'semantic');
+  assert.ok(fs.readFileSync(path.join(dirOf('t2'), 'embeddings.jsonl'), 'utf8').length > 0, 're-embedded');
+  // no temp files left behind, and the files stay private
+  assert.deepEqual(fs.readdirSync(dirOf('t2')).filter((n) => n.endsWith('.tmp')), []);
+  await mk('t2').forget((await mk('t2').search('canine', { mode: 'keyword' }))[0].id);
+  assert.equal(fs.statSync(path.join(dirOf('t2'), 'knowledge.jsonl')).mode & 0o777, 0o600);
+}
+// hard caps: an honest refusal, nothing grows
+{
+  const k = mk('u', { maxItems: 2 });
+  assert.equal(typeof await k.remember({ text: 'one', source: 'user' }, {}), 'string');
+  assert.equal(typeof await k.remember({ text: 'two', source: 'user' }, {}), 'string');
+  const no = await k.remember({ text: 'three', source: 'user' }, {});
+  assert.equal(no.ok, false); assert.match(no.reason, /full/);
+  assert.equal((await k.search('three', { mode: 'keyword' })).length, 0);
+  const root = path.join(TMP, 'capdir'); fs.mkdirSync(root);
+  for (const n of ['a', 'b', 'c']) fs.writeFileSync(path.join(root, `${n}.txt`), `note ${n}`);
+  const r = await mk('u2', { maxItems: 2 }).indexFolder(root);
+  assert.equal(r.ok, false); assert.match(r.reason, /full/); assert.equal(r.indexed, 0);
+  assert.equal((await mk('u2').search('note', { mode: 'keyword' })).length, 0);
+  const big = mk('u3', { maxBytes: 200 });
+  assert.equal((await big.remember({ text: 'x'.repeat(300), source: 'user' }, {})).ok, false);
+  assert.match((await big.remember({ text: 'x'.repeat(300), source: 'user' }, {})).reason, /too big/);
+}
 console.log('knowledge ok');

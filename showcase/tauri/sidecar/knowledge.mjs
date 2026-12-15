@@ -11,6 +11,7 @@ import { BLOCK, checkRead } from './safety.mjs';
 import { GEMINI_API } from './gemini.mjs';
 
 const ITEMS = 'knowledge.jsonl', VECS = 'embeddings.jsonl';
+export const MAX_ITEMS = 5000, MAX_BYTES = 25 * 1024 * 1024;
 const CHUNK = 1500, MAX_CHUNKS_PER_FILE = 20, EMBED_BATCH = 50, LAZY_EMBED_CAP = 100, TEXT_CAP = 4000;
 export const FALLBACK_NOTE = "I couldn't search by meaning just now, so this is a keyword search.";
 
@@ -62,7 +63,14 @@ export function createGeminiEmbed({ getKey, fetchImpl = fetch, model = 'gemini-e
 }
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }); } catch { return []; } };
-const writeAll = (file, rows) => { fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), { mode: 0o600 }); fs.chmodSync(file, 0o600); };
+// Atomic: a temp file in the same folder, then a rename, so a crash never leaves a half-written file.
+const writeAll = (file, rows) => {
+  const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+};
+const sizeOf = (file) => { try { return fs.statSync(file).size; } catch { return 0; } };
+const inside = (p, root) => p === root || p.startsWith(root + path.sep);
 const append = (file, rows) => { if (rows.length) fs.appendFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600 }); };
 
 // Files never indexed: by name. (Paths are also checked with safety.mjs's checkRead, so its BLOCK tables apply.)
@@ -70,15 +78,22 @@ const SECRET_NAME = /(passw|secret|credential|token|private|\.pem$|\.key$|\.p12$
 const SECRET_BODY = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAIza[0-9A-Za-z_-]{20,}|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{12,}|\bxox[abprs]-[A-Za-z0-9-]{10,}/;
 const SKIP_DIR = new Set(['node_modules', 'Library', 'AppData', '.git']);
 
-export function createKnowledge({ dir, embed = null, now = Date.now, home = os.homedir() } = {}) {
+export function createKnowledge({ dir, embed = null, now = Date.now, home = os.homedir(), maxItems = MAX_ITEMS, maxBytes = MAX_BYTES } = {}) {
   const itemsFile = path.join(dir, ITEMS), vecsFile = path.join(dir, VECS);
   const ensure = () => fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const items = () => read(itemsFile);
-  const vecs = () => new Map(read(vecsFile).map((r) => [r.id, r.v]));
+  // Items are the truth. Embeddings whose item is gone (a crash between the two writes) are dropped here; items without
+  // one are embedded again lazily by search.
+  const vecs = () => {
+    const have = new Set(items().map((r) => r.id)), all = read(vecsFile), keep = all.filter((r) => have.has(r.id));
+    if (keep.length !== all.length) writeAll(vecsFile, keep);
+    return new Map(keep.map((r) => [r.id, r.v]));
+  };
+  const full = (more = 0, extra = 0) => (items().length + more > maxItems ? `My memory is full (${maxItems} items). Forget some things or index a smaller folder.` : sizeOf(itemsFile) + extra > maxBytes ? 'My memory file is too big to add more. Forget some things first.' : null);
   const scope = (ws) => (ws && ws !== 'everyday' ? String(ws) : null);
 
   async function embedInto(list) { // best effort: stores embeddings for items that have none; one failure stops the attempt
-    if (!embed || !list.length) return;
+    if (!embed || !list.length || sizeOf(vecsFile) >= maxBytes) return; // over the size cap: keyword search only
     try {
       for (let i = 0; i < list.length; i += EMBED_BATCH) {
         const batch = list.slice(i, i + EMBED_BATCH), v = await embed(batch.map((x) => x.text));
@@ -100,7 +115,7 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
     const keep = before.filter((r) => !gone.has(r.id));
     if (keep.length === before.length) return 0;
     ensure();
-    writeAll(itemsFile, keep);
+    writeAll(itemsFile, keep); // items first: a crash after this leaves only orphan embeddings, which loading drops
     writeAll(vecsFile, read(vecsFile).filter((r) => !gone.has(r.id)));
     return before.length - keep.length;
   }
@@ -110,7 +125,9 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
     async remember(item, { workspaceId } = {}) {
       if (!String(item?.text ?? '').trim()) throw new Error('There is nothing to remember in that.');
       if (item.id) drop([item.id]);
-      const [r] = add([row(item, workspaceId)]);
+      const r0 = row(item, workspaceId), no = full(1, JSON.stringify(r0).length + 1);
+      if (no) return { ok: false, reason: no };
+      const [r] = add([r0]);
       await embedInto([r]);
       return r.id;
     },
@@ -147,6 +164,11 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
     async indexFolder(folder, { maxFiles = 500, maxBytes = 2e6, workspaceId } = {}) {
       const top = checkRead(folder, home, { recursive: true });
       if (top.level === BLOCK) throw new Error(top.reason);
+      // Only folders really inside the home folder: links and .. are resolved before the check.
+      let root, realHome;
+      try { root = fs.realpathSync(path.resolve(folder)); realHome = fs.realpathSync(home); } catch { throw new Error(`I can't read the folder ${folder}.`); }
+      if (!(inside(path.resolve(folder), path.resolve(home)) || inside(path.resolve(folder), realHome)) || !inside(root, realHome)) throw new Error('I only index folders inside your home folder.');
+      if (checkRead(root, home, { recursive: true }).level === BLOCK) throw new Error(checkRead(root, home, { recursive: true }).reason);
       let indexed = 0, skipped = 0, stopped = false;
       const fresh = [];
       const walk = (d) => {
@@ -161,6 +183,7 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
           if (indexed >= maxFiles) { stopped = true; return; }
           if (SECRET_NAME.test(e.name) || checkRead(p, home).level === BLOCK) { skipped++; continue; }
           try {
+            if (!inside(fs.realpathSync(p), root)) { skipped++; continue; }
             if (fs.statSync(p).size > maxBytes) { skipped++; continue; }
             const buf = fs.readFileSync(p);
             if (buf.subarray(0, 8000).includes(0)) { skipped++; continue; }
@@ -172,11 +195,14 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
           } catch { skipped++; }
         }
       };
-      walk(path.resolve(folder));
+      walk(root);
       const sources = new Set(fresh.map((r) => r.source));
-      drop(items().filter((r) => sources.has(r.source)).map((r) => r.id)); // re-indexing replaces
+      const old = items().filter((r) => sources.has(r.source)).map((r) => r.id);
+      const no = fresh.length ? full(fresh.length - old.length, fresh.reduce((n, r) => n + JSON.stringify(r).length + 1, 0)) : null;
+      if (no) return { ok: false, reason: no, indexed: 0, skipped };
+      drop(old); // re-indexing replaces
       if (fresh.length) { add(fresh); await embedInto(fresh); }
-      return { indexed, skipped };
+      return { ok: true, indexed, skipped };
     },
   };
 }

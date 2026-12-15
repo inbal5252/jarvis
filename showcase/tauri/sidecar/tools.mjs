@@ -1323,6 +1323,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const abs = expand(folder);
         if (abs !== HOME && !abs.startsWith(HOME + path.sep)) throw new Error('I only index folders inside your home folder.');
         const r = await knowledge.indexFolder(abs, { workspaceId: wsNow() });
+        if (r.ok === false) throw new Error(r.reason);
         return `Indexed ${r.indexed} file${r.indexed === 1 ? '' : 's'} from ${folder}, skipped ${r.skipped} (hidden, secret, binary or too big).`;
       },
     },
