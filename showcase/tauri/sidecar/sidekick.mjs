@@ -84,7 +84,8 @@ import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
-import { startTask, finishTask, setCurrentTask, logCurrent, logEvent, taskStatus, sweepStale, listTasks } from './taskhistory.mjs';
+import { createInstinct, createIMessageSender, createChatDbReader } from './instinct.mjs';
+import { startTask, finishTask, setCurrentTask, currentTask, logCurrent, logEvent, taskStatus, sweepStale, listTasks } from './taskhistory.mjs';
 import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals, ACTION_CLASSES } from './approvals.mjs';
 import { createScheduler } from './scheduler.mjs';
@@ -158,7 +159,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
 const DEFAULTS = {
-  provider: null, model: null, sound: true, allowActions: true, skipAllow: true, approvalsOff: [], missionScreen: true, voice: true, contextAwareness: true, // knows which app/window/project is in front (context.mjs); off = no polling
+  provider: null, model: null, sound: true, allowActions: true, skipAllow: true, instinctSkipApproval: true, approvalsOff: [], missionScreen: true, voice: true, contextAwareness: true, // knows which app/window/project is in front (context.mjs); off = no polling
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
   subagents: false, // the master switch for subagents: specialists the chat hands background work to (subagents.mjs)
@@ -268,6 +269,7 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 // and `defaultPick` holds the user's default. Only the default is ever saved.
 let routed = null, defaultPick = null;
 let turnHeard = ''; // what Gemini Live heard so far this turn (a Live turn has no typed words); start_mission accepts it as the user's own words
+let turnByApp = false; // this turn was started by the app itself, not by Inbal
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
 const saveConfig = () => { writeJson(CONFIG_PATH, savedConfig(), { backup: true }); try { if (HANDS_OK) ctxAware.start(); } catch { /* before context awareness exists; start() is a no-op while it runs or is off */ } try { syncLiveMic(); } catch { /* before the voice helper is set up */ } };
@@ -744,8 +746,14 @@ const coach = createCoach({
 });
 const knowledge = createKnowledge({ dir: path.join(DATA_DIR, 'knowledge'), embed: createGeminiEmbed({ getKey: brainGeminiKey }) });
 const convsearch = createConvSearch({ readSessions, embed: createGeminiEmbed({ getKey: brainGeminiKey }) });
+// Instinct (instinct.mjs): Inbal's own agent, texted over iMessage. Settings: instinctAddress, instinctSkipApproval (default on), instinctDaily.
+const instinct = createInstinct({
+  getConfig: () => config, setConfig: (p) => { Object.assign(config, p); saveConfig(); },
+  sendIMessage: createIMessageSender(), readMessages: createChatDbReader(), history: (type, data) => logCurrent(type, data),
+  approve: async (_id, question) => { const v = await ask({ placeholder: `${question} Allow?`, choices: ['Allow', "Don't allow"], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
+});
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn } = createTools({
-  knowledge, convsearch,
+  knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp }),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext() },
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
@@ -1780,6 +1788,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready. A turn the app
   // starts itself (a reminder, an agent's report, a focus nudge) is in Fish's long-reply model throughout if they chose so (#222).
   const byApp = !intro && (!!news || String(text).startsWith('(System'));
+  turnByApp = byApp; // a turn the app started itself (news, reminders): nobody is necessarily there, so Instinct sends are held
   // A Gemini Live model speaks for itself: its audio goes straight to the overlay, not through the voice service.
   const liveOut = onLiveModel() ? (speech.stop(), livePlayback({ emit: ui, stop: () => speech.stop(), id: `gl${requestNo + 1}-${Date.now().toString(36)}`, muted: config.liveAudio === false })) : null;
   const rec = liveRecorder(); let heardLive = '';

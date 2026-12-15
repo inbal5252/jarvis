@@ -35,6 +35,7 @@ function classOfName(name) {
   const n = snake(name);
   if (!n) return null;
   if (INSTALL_RE.test(n)) return 'install';
+  if (n === 'ask_instinct') return 'message'; // texts Inbal's own agent over iMessage
   const words = n.split('_');
   if (READ_FIRST.has(words[0])) return null;
   if (ACCOUNT_RE.test(n)) return 'account';

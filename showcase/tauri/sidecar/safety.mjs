@@ -136,6 +136,9 @@ export function redactArgs(name, args = {}) {
   if (name === 'use_connection') return { ...args, args: len(args.args) };
   if (name === 'save_skill') return { ...args, steps: len(args.steps) };
   if (name === 'schedule_job') return { ...args, brief: len(args.brief) };
+  // Instinct's number is reduced to its last 4 digits and what is texted to it to its length.
+  if (name === 'configure_instinct') return { ...args, address: `…${String(args.address ?? '').replace(/\D/g, '').slice(-4)}` };
+  if (name === 'ask_instinct') return { ...args, text: len(args.text) };
   return args;
 }
 

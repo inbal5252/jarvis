@@ -45,6 +45,10 @@ export function describe(name, args = {}) {
       const what = /^https?:\/\//i.test(t) ? host(t) : short(base(t));
       return [`Opening ${what}`, `Opened ${what}`];
     }
+    case 'configure_instinct': return ['Saving Instinct\'s number', 'Saved Instinct\'s number'];
+    case 'ask_instinct': return ['Texting Instinct', 'Texted Instinct'];
+    case 'instinct_replies': return ['Checking Instinct\'s replies', 'Checked Instinct\'s replies'];
+    case 'instinct_status': return ['Checking Instinct', 'Checked Instinct'];
     default: return null;
   }
 }
