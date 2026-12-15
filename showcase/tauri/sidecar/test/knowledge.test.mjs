@@ -75,7 +75,7 @@ const mk = (n, over = {}) => createKnowledge({ dir: dirOf(n), embed, now: () => 
   fs.writeFileSync(path.join(root, '.dotfile.txt'), 'dot secret');
   fs.writeFileSync(path.join(root, '.hidden/a.txt'), 'hidden dir text');
   fs.writeFileSync(path.join(root, 'node_modules/x/i.js'), 'module text');
-  fs.writeFileSync(path.join(root, '.ssh/id_rsa'), 'PRIVATE');
+  fs.writeFileSync(path.join(root, '.ssh/id_rsa'), 'ZQXPRIVMARKER');
   fs.writeFileSync(path.join(root, 'passwords.txt'), 'hunter2');
   fs.writeFileSync(path.join(root, '.env'), 'X=1');
   fs.writeFileSync(path.join(root, 'cert.pem'), 'pem');
@@ -87,7 +87,7 @@ const mk = (n, over = {}) => createKnowledge({ dir: dirOf(n), embed, now: () => 
   assert.equal(r.indexed, 1); assert.ok(r.skipped >= 8, `skipped ${r.skipped}`);
   const hits = await k.search('notes', { mode: 'keyword' });
   assert.equal(hits.length, 1); assert.match(hits[0].source, /notes\.md$/);
-  for (const w of ['dot secret', 'module text', 'hunter2', 'PRIVATE', 'AIza', 'hidden dir']) assert.equal((await k.search(w, { mode: 'keyword' })).length, 0, w);
+  for (const w of ['dot secret', 'module text', 'hunter2', 'ZQXPRIVMARKER', 'AIza', 'hidden dir']) assert.equal((await k.search(w, { mode: 'keyword' })).length, 0, w);
   // re-index replaces, not duplicates
   await k.indexFolder(root, { maxBytes: 2000 });
   assert.equal((await k.search('tax', { mode: 'keyword' })).length, 1);
