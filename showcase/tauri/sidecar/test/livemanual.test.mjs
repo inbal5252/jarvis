@@ -112,4 +112,43 @@ const mk = (WS, extra = {}) => new GeminiLive({ getKey: async () => 'k', model: 
   assert.equal(l.length, 1);
   assert.equal(l[0][1].ended, 'silence'); assert.equal(l[0][1].kind, 'silence'); assert.equal(l[0][1].firstMs, null);
 }
+
+// The order seen in the real log: an old request is aborted (a new take interrupts it) right after audioStart, and again
+// between audioEnd and the new turn. Neither may close the socket the take is streaming into.
+{
+  const WS = mockWS((sock, m) => { if (m.setup) return sock.server({ setupComplete: {} }); if (m.realtimeInput?.activityEnd) setTimeout(() => answer(sock, 8, 'Answer to the new take.'), 40); }); // the model takes a moment, as it does
+  const s = mk(WS);
+  await s.audioStart(); // the socket is open (as after an earlier turn)
+  const old = new AbortController();
+  const oldTurn = collect(s.turn('older question', { signal: old.signal })); // still waiting for its answer
+  await sleep(10);
+  await s.audioStart(); s.sendAudio(pcm(10)); // the new take begins...
+  old.abort(); // ...and the interrupt of the old request lands right after audioStart
+  await oldTurn;
+  assert.equal(WS.made.length, 1); assert.equal(WS.made[0].readyState, 1, 'abort right after audioStart keeps the socket');
+  s.sendAudio(pcm(10)); // the take goes on into the same socket
+  s.audioEnd();
+  const old2 = new AbortController();
+  const oldTurn2 = collect(s.turn('another old one', { signal: old2.signal }));
+  await sleep(5); old2.abort(); await oldTurn2; // abort between audioEnd and the new turn
+  assert.equal(WS.made[0].readyState, 1, 'abort between audioEnd and the new turn keeps the socket');
+  const ev = await collect(s.turn(null, { audio: true }));
+  assert.equal(WS.made.length, 1);
+  assert.equal(ev.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Answer to the new take.');
+  assert.deepEqual(WS.made[0].sent.slice(1).filter((m) => m.realtimeInput).map((m) => Object.keys(m.realtimeInput)[0]), ['activityStart', 'audio', 'audio', 'activityEnd']);
+  s.close();
+}
+
+// A take that ended on a socket that is gone: say so at once (not 45 s of silence), and log it.
+{
+  const WS = mockWS(happy), logs = [];
+  const s = mk(WS, { log: (k, d) => logs.push([k, d]) });
+  await s.audioStart(); s.sendAudio(pcm(10)); s.audioEnd();
+  WS.made[0].close(1006); // the server dropped it before the turn started
+  await sleep(5);
+  await assert.rejects(collect(s.turn(null, { audio: true })), (e) => e.live && e.kind === 'lost_take' && e.message === 'I lost that, please say it again.');
+  assert.deepEqual(logs.filter(([k]) => k === 'live_guard'), [['live_guard', { kind: 'lost_take' }]]);
+  assert.equal(WS.made.length, 1, 'no new socket was opened to wait for nothing');
+  s.close();
+}
 console.log('livemanual ok');

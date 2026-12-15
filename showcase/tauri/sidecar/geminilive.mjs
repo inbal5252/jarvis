@@ -356,6 +356,10 @@ export class GeminiLive {
       const sendNote = (t) => { this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: t }] }], turnComplete: true } }); this.sentAt = Date.now(); };
       this.turning = true;
       try {
+        if (audio && attempt === 0 && !this.open && Date.now() - this.sentAt < 10_000) { // his take just ended and went to a socket that is gone
+          this.log('live_guard', { kind: 'lost_take' });
+          throw liveError('I lost that, please say it again.', { kind: 'lost_take' });
+        }
         if (!this.open) await this.connect(signal);
         const inbox = this.inbox;
         if (!audio) {
