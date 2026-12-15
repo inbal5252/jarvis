@@ -20,6 +20,8 @@ import { logCurrent } from './taskhistory.mjs';
 import { frameReplies, normalizeAddress } from './instinct.mjs';
 import { teamWorthy } from './plan.mjs';
 import { isPrivateFront } from './context.mjs';
+import { annotatedName, annotatePdf, SUPPORTED as ANNOTATABLE } from './annotate.mjs';
+import { hasSensitiveNumber } from './sensitive.mjs';
 import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -896,12 +898,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
   const tools = [
     {
       name: 'take_screenshot',
-      description: "Sees his screen, text and numbers too. Call EVERY time he asks; never answer unseen; say if it fails. target: 'front' (default for 'this'), app name or 'browser' even behind windows, 'window:<id>' from list_windows, 'screen' only if all needed.",
+      description: "Call EVERY time he asks; never answer unseen; say if it fails. target: 'front' (default for 'this'), app name or 'browser' even behind windows, 'window:<id>' from list_windows, 'screen' only if all needed.",
       parameters: z.object({ target: z.string().optional() }), execute: screenshot,
     },
     {
       name: 'look',
-      description: "See through the Mac camera (the room, the user, something held up). Only works while the user has switched the camera on with its button; otherwise it says so: tell them to press it.",
+      description: "See through the Mac camera (room, user, held-up things). Only while the camera is on via its button; else tell them to press it.",
       parameters: z.object({}),
       execute: async () => {
         const v = checkCamera(!!camera?.on);
@@ -942,7 +944,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     }] : []),
     {
       name: 'pin_avatar',
-      description: "Pin Roamie across restarts by corner ('stay top right' → 'top-right', margin default 14) or x,y screen pixels. release:true resumes following the cursor.",
+      description: "Pin Roamie across restarts by corner (margin default 14) or x,y screen pixels. release:true resumes following the cursor.",
       parameters: z.object({
         corner: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center']).optional(),
         x: z.number().optional(), y: z.number().optional(), margin: z.number().optional(), release: z.boolean().optional(),
@@ -964,7 +966,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     // The hands helper's tools: on macOS always (they explain what's missing), elsewhere when the helper is there.
     ...(HANDS_OK ? [
       {
-        name: 'list_windows', description: 'List every open app window grouped by workspace, with the current workspace, fullscreen and floating state, and the frontmost app.',
+        name: 'list_windows', description: 'List open windows by workspace, with the current one, fullscreen/floating state and the frontmost app.',
         parameters: z.object({}),
         execute: async () => formatWindows(await hands('windows')),
       },
@@ -1013,7 +1015,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       },
       {
         name: 'act_in_app',
-        description: "Batch a whole app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: only for lazy loading; to_end:true until feed stops. Existing content needs no scrolling for click_text, fill or draw. Other do values and fields: click (id), key (key: return/tab/escape), type (text, only in focused field), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name; reports active tab), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (same plus to; reopens there), workspace_create (name), workspace_rename (workspace, name). near: distinguish duplicates by nearby author or words. Dates: fill in page format; if calendar opens choose month and year then click_text day. Use open for URLs, never address bar; open site search URL (youtube.com/results?search_query=…) unless asked to use its box (then fill it and press return). Verify from result (fresh ids and values), not read_window. All items: to_end if lazy, one read_window, one batch with near; never survey by scrolling/screenshots. Never pay, send or delete unless asked for exactly that; pointing isn't clicking. Requested delete/pay/send/sign-out clicks prompt for approval themselves; call directly.",
+        description: "Batch a whole app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: only for lazy loading; to_end:true until feed stops. Other do values and fields: click (id), key (key: return/tab/escape), type (text, only in focused field), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name; reports active tab), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (same plus to; reopens there), workspace_create (name), workspace_rename (workspace, name). near: distinguish duplicates by nearby author or words. Dates: fill in page format; calendar: pick month, year, click_text day. Use open for URLs, never address bar; open site search URL (youtube.com/results?search_query=…) unless asked to use its box (then fill it and press return). Verify from result (fresh ids and values), not read_window. All items: to_end if lazy, one read_window, one batch with near; never survey by scrolling/screenshots. Never pay, send or delete unless asked for exactly that; pointing isn't clicking. Requested delete/pay/send/sign-out clicks prompt for approval themselves; call directly.",
         parameters: z.object({
           target: z.string().optional(),
           // Steps sent as JSON text (or near-JSON, #240), or one step on its own, as some free models do (#159), are read
@@ -1127,12 +1129,55 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           }
         },
       },
+      {
+        name: 'type_in_window',
+        description: "Fill a named field in another app with exact text. Asks first; never submits.",
+        parameters: z.object({ app: z.string(), field: z.string(), text: z.string() }),
+        executionMode: 'sequential',
+        execute: async ({ app, field, text }, ctx) => {
+          if (!allowActions()) throw new Error(actionsOff);
+          app = String(app).trim(); field = String(field).trim(); text = String(text);
+          if (text.length > 500 || app.length > 100 || field.length > 200) return `That is too long to type into another app in one go (text up to 500 characters), so I did nothing.`;
+          if (/[\r\n]/.test(text)) return `I don't type line breaks into other apps (a new line can submit), so I did nothing.`;
+          // The same private and secret checks as the screen context: password managers, and anything named password, sign-in, token, key.
+          if (isPrivateFront({ app, windowTitle: field }) || isPrivateFront({ app: '', windowTitle: app })) return `I won't type into ${app} "${field}": it holds passwords, secrets or sign-in details. Say so and let ${userName} type it.`;
+          if (hasSensitiveNumber(text)) return `That text looks like a card or ID number, so I won't type it into another app.`;
+          // Nobody is here to say yes: held, never run (a scheduled or app-started turn).
+          if (instinctCtx().unattended) return `Nobody is here to say yes, so I held this: type into "${field}" in ${app}. It runs only when ${userName} is back and says yes.`;
+          // Look first (read-only): the field must exist exactly once and must not be a password field.
+          const spec = `app:${app}`;
+          const seen = await hands('ui', spec, 'controls').catch((e) => ({ error: String(e?.message ?? e) }));
+          if (seen.error) return `I couldn't look at ${app}: ${seen.error}`;
+          const want = field.toLowerCase();
+          const fields = (Array.isArray(seen.controls) ? seen.controls : []).filter((c) => /field$|area$|combo box$/.test(String(c.role ?? '')));
+          if (fields.some((c) => c.role === 'password field' && String(c.label ?? '').toLowerCase().includes(want))) return `"${field}" in ${app} is a password field, and I never type into those.`;
+          if (Array.isArray(seen.controls) && seen.controls.length) {
+            const hits = fields.filter((c) => String(c.label ?? '').toLowerCase().includes(want));
+            const exact = hits.filter((c) => String(c.label ?? '').toLowerCase() === want);
+            if (!hits.length) return `I can't find a field called "${field}" in ${app}, so I typed nothing. Read the window and name the field as it shows.`;
+            if (hits.length > 1 && exact.length !== 1) return `More than one field in ${app} matches "${field}" (${hits.slice(0, 5).map((c) => `"${c.label}"`).join(', ')}), so I typed nothing. Name the exact one.`;
+          }
+          // Always asks: Skip Allow prompts never skips this one, and one yes covers this one fill only.
+          const answer = await ask({ placeholder: `Type "${text}" into the "${field}" field in ${app}? I will not press Return or submit.`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal);
+          if (!(answer === true || isYes(answer))) return `${userName} said no, so I typed nothing.`;
+          const act = tools.find((x) => x.name === 'act_in_app');
+          try {
+            await act.execute({ target: app, steps: [{ do: 'fill', field, text }] }, ctx);
+          } catch (e) {
+            const m = String(e?.message ?? e);
+            if (/not found|no field|no (text )?field|couldn't find|could not find/i.test(m)) return `I can't find a field called "${field}" in ${app}, so I typed nothing.`;
+            if (/more than one|several|ambiguous|multiple/i.test(m)) return `More than one field in ${app} matches "${field}", so I typed nothing. Name the exact one.`;
+            throw e;
+          }
+          return `Typed it into "${field}" in ${app}. I did not submit it.`;
+        },
+      },
     ] : []),
     {
       name: 'draw',
       description: `Draw on screen as you speak. One explanation or walkthrough per call: beats [{say, marks, wait?}], max 12 beats, 40 marks each. The Roamie draws 1 to 4 marks in spoken order per beat. say: one spoken, captioned line under 20 words; your reply after draw never repeats or rephrases it (no restating the steps).
 Places (at, to, tie), best first: {text} exact case-sensitive words (even one character, images or canvas), auto-scrolls; target 'screen' searches all apps; every: true for all matches; within {x,y,w,h} narrows area. {id} from read_window for unlabelled controls. Icons/shapes: {x,y,w,h} centre and size in latest screenshot pixels, fitted automatically.
-Marks by kind: target (clickable control), ring (r: corner radius), point (icon), frame (region), underline, strike, check, cross, num (order), label (text; any mark takes label), connect (at → to, flow: true moving dots), trace (points), scroll (dir), spotlight (sparingly), hover (wait 'hover'), write (text, size). Walkthrough: one labelled target per beat, wait 'click' before finding the next.
+Marks by kind: target (clickable control), ring (r: corner radius), point (icon), frame (region), underline, strike, check, cross, num (order), label (text; any mark takes label), connect (at → to, flow: true moving dots), trace (points), scroll (dir), spotlight (sparingly), hover (wait 'hover'), write (text, size). Walkthrough: one labelled target per beat, wait 'click' for the next.
 Cards beside window: title, tie (what it explains), card_size: small for an aside, large for something to read closely, full only on request, default normal.
 card (heading, text, items, sources); note (text); clip (title, text); sources ([{name, url}]); legend (keys [{tone, text}]); list (title, items): a checklist; the user can tick items off, add items and edit them. Changes arrive next message. For reminders use remember_commitment. mindmap (title, branches [{text, items: up to 6, tone}], 2 to 8 clickable branches).
 photo (query: Wikipedia subject, or url; text: caption): labels [{text, x, y}] (0 to 1 from top left) only after see_photo has shown you that same picture.
@@ -1195,6 +1240,32 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         await fs.writeFile(f, content);
         logCurrent('file', { path: f, bytes: Buffer.byteLength(content) });
         return `Wrote ${content.length} characters to ${f}.`;
+      },
+    },
+    {
+      name: 'annotate_copy',
+      description: "Write notes on a PDF copy, open in Preview. x,y: 0-1 from top left.",
+      parameters: z.object({
+        source: z.string().optional(),
+        notes: z.array(z.object({ page: z.number().optional(), text: z.string(), x: z.number(), y: z.number(), kind: z.string().optional() })),
+      }), executionMode: 'sequential',
+      execute: async ({ source, notes }, ctx) => {
+        if (!allowActions()) throw new Error(actionsOff);
+        let src = source ? at(source) : null;
+        if (!src) src = (await frontNow().catch(() => null))?.path ?? null;
+        if (!src) throw new Error(`Which file? Name it, or open it in the front window first.`);
+        const from = allowed(checkRead(src, HOME));
+        if (!ANNOTATABLE.test(from)) throw new Error(`I can only write on PDF files right now, and ${path.basename(from)} isn't one. I haven't changed anything.`);
+        const out = annotatedName(expand(from), existsSync);
+        const v = checkWrite(out, HOME, { exists: false, own });
+        const target = allowed(v);
+        // A new file next to the named one needs no yes (checkWrite never asks for a file that doesn't exist yet).
+        if (!(await fs.stat(expand(from)).then((s) => s.isFile(), () => false))) throw new Error(`There's no file at ${from}.`);
+        const r = await annotatePdf({ source: expand(from), out: target, notes });
+        logCurrent('file', { path: target, bytes: r.bytes });
+        let opened = '';
+        try { await tools.find((x) => x.name === 'open').execute({ target, app: 'Preview' }, ctx); opened = ' It is open in Preview.'; } catch (e) { opened = ` I couldn't open it in Preview (${String(e?.message ?? e).slice(0, 120)}).`; }
+        return `Made ${target}: ${r.notes} note${r.notes === 1 ? '' : 's'} on a ${r.pages}-page PDF. The original is untouched.${r.lost ? ` ${r.lost} character${r.lost === 1 ? '' : 's'} outside basic Latin became "?".` : ''}${opened}`;
       },
     },
     {
@@ -1286,7 +1357,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     {
       name: 'remember_fact',
-      description: `Save one lasting fact right now when ${userName} asks you to remember something ("remember that …", "keep in mind …"). text: short, durable, in third person about them ("Prefers metric units"), only what they said, never your guesses. Not for reminders or to-dos (remember_commitment). Passwords, codes, keys and card numbers are refused: tell ${userName} why. A repeat of a known fact is fine.`,
+      description: `Save one lasting fact right now when ${userName} asks you to remember something ("remember that …"). text: short, durable, in third person about them ("Prefers metric units"), only what they said, never your guesses. Not for reminders or to-dos (remember_commitment). Passwords, codes, keys and card numbers are refused: tell ${userName} why.`,
       parameters: z.object({ text: z.string().min(3).max(240) }),
       execute: async ({ text }) => {
         const v = checkFact(text);
@@ -1478,7 +1549,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       },
     }, {
       name: 'install_skill',
-      description: `Install SKILL.md only on ${userName}'s request. source: supplied GitHub repo/folder/file URL, skills.sh link, owner/repo or "npx skills add owner/repo". Given only a name ("the frontend-design skill"), search the web for it on skills.sh or GitHub. skill: if several, ask which unless specified (or "all"). Confirms and rejects unsafe skills.`,
+      description: `Install SKILL.md only on ${userName}'s request. source: supplied GitHub repo/folder/file URL, skills.sh link, owner/repo or "npx skills add owner/repo". Given only a name ("the frontend-design skill"), search the web for it on skills.sh or GitHub. skill: if several, ask which unless specified (or "all").`,
       parameters: z.object({ source: z.string().min(3).max(400), skill: z.string().max(80).optional() }),
       execute: async ({ source, skill }, ctx) => {
         const got = await (skills.fetch ?? fetchSkills)(source, { pick: skill || null });
@@ -1602,7 +1673,7 @@ export function createMissionTools({ missions, allowActions = () => false, words
   return [
     {
       name: 'start_mission',
-      description: `Start a mission: one long multi-step job (research, build, check) run by a team of background agents, only when ${userName} asks for a mission or big hands-off work, never for a quick answer. objective: their goal in full. The launch is your whole reply.`,
+      description: `Start a mission: one long multi-step job run by background agents, only when ${userName} asks for a mission or big hands-off work, never for a quick answer. objective: their goal in full. The launch is your whole reply.`,
       parameters: z.object({ objective: z.string().min(8).max(2000) }),
       execute: async ({ objective }) => {
         try {
@@ -1644,7 +1715,7 @@ export function createMissionTools({ missions, allowActions = () => false, words
       },
     },
     {
-      name: 'check_health', description: 'Check that Roamies works (model, connections, agents, mission, recent tasks). Say the result plainly.',
+      name: 'check_health', description: 'Check that Roamies works (model, connections, agents, mission, recent tasks).',
       parameters: z.object({}),
       execute: async () => {
         if (!health) return 'The health check is not available right now.';

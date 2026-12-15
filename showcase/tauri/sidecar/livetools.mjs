@@ -25,7 +25,7 @@ export const LIVE_PRIORITY = [
   // the owner's own things: commitments, memory
   'remember_commitment', 'update_commitment', 'list_commitments', 'snooze_reminder', 'remember_fact', 'forget_fact', 'search_memory', 'search_conversations', 'index_folder', 'switch_workspace', 'list_workspaces',
   // acting
-  'act_in_app', 'window_control', 'pointer_drag', 'write_file', 'run_command', 'desktop_snapshot',
+  'act_in_app', 'type_in_window', 'window_control', 'pointer_drag', 'write_file', 'annotate_copy', 'run_command', 'desktop_snapshot',
   // guide mode, agents and subagents, jobs, skills, connections
   'guide_start', 'guide_wait', 'guide_stop', 'send_agent', 'tell_agent', 'answer_agent', 'stop_agent', 'agent_report', 'start_mission', 'stop_mission', 'mission_status', 'check_health',
   'schedule_job', 'update_job', 'list_jobs', 'use_skill', 'install_skill', 'save_skill', 'forget_skill',
