@@ -66,6 +66,7 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity, describe as describeTool } from './activity.mjs';
 import { createInteractionState } from './interactionstate.mjs';
+import { createContext } from './context.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, claudeLoginUrl, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, toggleLocalThinking, withWindow } from './local.mjs';
@@ -117,6 +118,7 @@ function istate(fn, ...args) { try { interaction[fn](...args); } catch { /* neve
 // Workspaces (workspaces.mjs): every call is wrapped, a fault here falls back to everyday and never breaks a turn.
 const wsId = () => { try { return workspaces.activeId(); } catch { return 'everyday'; } };
 const wsInfo = () => { try { const w = workspaces.getActive(); return { id: w.id, name: w.name }; } catch { return { id: 'everyday', name: 'Everyday' }; } };
+const ctxNote = (words) => { try { const l = ctxAware.summaryForPrompt(words, wsId()); return l ? `${l}\n` : ''; } catch { return ''; } };
 const wsNote = () => { try { const a = workspaces.promptAddendum(); return a ? `${a}\n` : ''; } catch { return ''; } };
 try { workspaces.onChange((w) => { try { ui({ kind: 'workspace', id: w.id, name: w.name }); panel(); } catch { /* never break a turn */ } }); } catch { /* never break a turn */ }
 const toolLabel = (name, args) => { try { return describeTool(name, args ?? {})?.[0] ?? ''; } catch { return ''; } };
@@ -153,7 +155,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
 const DEFAULTS = {
-  provider: null, model: null, sound: true, allowActions: true, skipAllow: true, approvalsOff: [], missionScreen: true, voice: true,
+  provider: null, model: null, sound: true, allowActions: true, skipAllow: true, approvalsOff: [], missionScreen: true, voice: true, contextAwareness: true, // knows which app/window/project is in front (context.mjs); off = no polling
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
   subagents: false, // the master switch for subagents: specialists the chat hands background work to (subagents.mjs)
@@ -265,7 +267,7 @@ let routed = null, defaultPick = null;
 let turnHeard = ''; // what Gemini Live heard so far this turn (a Live turn has no typed words); start_mission accepts it as the user's own words
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
-const saveConfig = () => { writeJson(CONFIG_PATH, savedConfig(), { backup: true }); try { syncLiveMic(); } catch { /* before the voice helper is set up */ } };
+const saveConfig = () => { writeJson(CONFIG_PATH, savedConfig(), { backup: true }); try { if (HANDS_OK) ctxAware.start(); } catch { /* before context awareness exists; start() is a no-op while it runs or is off */ } try { syncLiveMic(); } catch { /* before the voice helper is set up */ } };
 if (migratedSafety) saveConfig(); // keep the marker, so a later "off" is never switched back on
 
 // ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
@@ -739,7 +741,7 @@ const coach = createCoach({
 });
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
-  firedReminders: () => firedReminders, camera, coach,
+  firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext() },
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
   speak: (line) => { if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -767,6 +769,15 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink
   },
 });
 coachShotFn = coachShot; frontFn = frontData;
+// Context awareness (context.mjs): polls the front window cheaply, privately and only while the setting is on.
+const ctxAware = createContext({
+  readFront: async () => { const f = await frontData(); return f ? { app: f.app, windowTitle: f.title ?? '', path: f.path } : null; },
+  isBlockedPath: (p) => checkRead(p, HOME).level === 'block',
+  isSpeaking: () => { try { return interaction.get().state === 'speaking'; } catch { return false; } },
+  enabled: () => config.contextAwareness !== false, who: userName,
+  onError: (e) => logLine('context-error', { error: String(e?.message ?? e).slice(0, 120) }),
+});
+if (HANDS_OK) ctxAware.start();
 // The app's own manual, read when they ask about Roamies rather than sent with every request.
 tools.push({
   name: 'about_roamies',
@@ -1059,7 +1070,7 @@ const livePrompt = (context = '') => {
   lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const turn = `Live state (current as of this moment):
-${wsNote()}${missionLine()}${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}`;
+${wsNote()}${missionLine()}${frontNow ? `${frontNow}\n` : ''}${ctxNote(context)}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}`;
   const setup = `${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
