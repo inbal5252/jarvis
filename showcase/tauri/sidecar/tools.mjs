@@ -895,7 +895,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
   const tools = [
     {
       name: 'take_screenshot',
-      description: "Only for visuals (layout, images, colours). target: 'front' (default for 'this'), app name or 'browser' even behind windows, 'window:<id>' from list_windows, 'screen' only if all needed.",
+      description: "Only for visuals (layout, images, colours). Call again EVERY time he asks to look again; never reuse an earlier shot, it is out of date once he switches window. target: 'front' (default for 'this'), app name or 'browser' even behind windows, 'window:<id>' from list_windows, 'screen' only if all needed.",
       parameters: z.object({ target: z.string().optional() }), execute: screenshot,
     },
     {
@@ -912,9 +912,13 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     },
     ...(context ? [{
       name: 'get_context',
-      description: "Which app, window and project he is in right now, from the last quick check (no screen content is read; use take_screenshot to actually look). Use when he says \"this\", \"here\" or \"what I'm working on\" and you are unsure where he is. activity is private when the window holds passwords or secrets.",
+      description: "Which app, window and project he is in, checked afresh on each call (no screen content; take_screenshot looks). Call again EVERY time he asks what he is doing or where he is, or says \"this\"/\"here\"; never reuse an earlier result, it is out of date once he switches window. activity is private when the window holds passwords or secrets.",
       parameters: z.object({}),
-      execute: async () => { const c = context.getContext(); return c.app ? JSON.stringify({ app: c.app, windowTitle: c.windowTitle, project: c.project, activity: c.activity, sinceSecondsAgo: Math.round((Date.now() - c.since) / 1000) }) : 'No context yet: Jarvis has not seen his front window (awareness may be off). Use take_screenshot if you need to look.'; },
+      execute: async () => {
+        let fresh = false;
+        try { fresh = (await context.poll?.({ force: true })) === true; } catch { /* the last check still answers */ }
+        const c = context.getContext();
+        return c.app ? JSON.stringify({ app: c.app, windowTitle: c.windowTitle, project: c.project, activity: c.activity, sinceSecondsAgo: Math.round((Date.now() - c.since) / 1000), checkedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }), fresh }) : 'No context yet: Jarvis has not seen his front window (awareness may be off). Use take_screenshot if you need to look.'; },
     }] : []),
     ...(coach ? [{
       name: 'guide_start',
