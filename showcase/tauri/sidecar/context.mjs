@@ -100,16 +100,18 @@ export function createContext({
     try { onChange({ type: 'context-changed', context: { ...current } }); } catch { /* a broken listener never breaks anything */ }
   }
 
-  /** One read, at most one per gap. Returns once it is done. */
-  async function poll() {
-    if (!enabled() || reading || now() - lastRead < minReadGapMs) return;
-    reading = true; lastRead = now();
+  /** One read, at most one per gap (`force` ignores the gap and a read in flight). Returns once it is done: true when the front window was read. */
+  async function poll({ force = false } = {}) {
+    let read = false;
+    if (!enabled() || (!force && (reading || now() - lastRead < minReadGapMs))) return false;
+    reading = true; lastRead = now(); // (a forced read can overlap one in flight; the first to finish clears `reading`, which is harmless)
     try {
       const front = await readFront();
       fails = 0;
-      if (!front?.app || /^(roamies|jarvis)$/i.test(clean(front.app))) return; // talking to Jarvis doesn't change what he is working in
+      read = true;
+      if (!front?.app || /^(roamies|jarvis)$/i.test(clean(front.app))) return read; // talking to Jarvis doesn't change what he is working in
       const next = classify(front);
-      if (keyOf(next) === keyOf(current)) return;
+      if (keyOf(next) === keyOf(current)) return read;
       current = { ...next, since: now() };
       pending = true;
       if (debounceTimer) clearTimer(debounceTimer);
@@ -118,6 +120,7 @@ export function createContext({
       if (++fails === 1) { try { onError(e); } catch { /* report once, never loop */ } }
       if (fails >= MAX_FAILS) stop();
     } finally { reading = false; }
+    return read;
   }
 
   function schedule() {

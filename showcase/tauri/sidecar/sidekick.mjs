@@ -90,6 +90,8 @@ import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals, ACTION_CLASSES } from './approvals.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
+import { pickPlanner } from './plannerpick.mjs';
+import { loadPersonal, seedPersonal } from './personal.mjs';
 import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
 
@@ -755,7 +757,7 @@ const instinct = createInstinct({
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn } = createTools({
   knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp }),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
-  firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext() },
+  firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext(), poll: (o) => ctxAware.poll(o) },
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
   speak: (line) => { if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -848,15 +850,15 @@ async function missionAsk(opts, signal) {
 }
 const approvals = createMissionApprovals({ ask: missionAsk, off: () => (Array.isArray(config.approvalsOff) ? config.approvalsOff.filter((c) => ACTION_CLASSES.includes(c)) : []) });
 // The planner: the strongest model that can run right now (by costTier, as brain.mjs ranks them), on its own, never the cheaper summary model.
-const COST_RANK = { low: 0, medium: 1, high: 2 };
 function plannerRoute() {
   const cands = [];
   if (hybridActive()) for (const kind of ['code', 'agents']) { const h = parseSpec(config.heavy?.[kind]); if (h && crewSpec(h.provider, h.model)) cands.push({ provider: h.provider, model: h.model }); }
   if (config.provider && config.model && crewSpec(config.provider, config.model)) cands.push({ provider: config.provider, model: config.model });
-  let best = null;
-  for (const c of cands) { const r = COST_RANK[getModel(c.model)?.costTier] ?? -1; if (!best || r > best.r) best = { ...c, r }; }
-  if (!best) throw new Error(`No AI model is ready to plan a mission. Check the Model page in ${PANEL}.`);
-  return best;
+  // A Live voice model can't plan: with nothing else set, the best signed-in text model does (plannerpick.mjs).
+  return pickPlanner({
+    candidates: cands, fallbacks: (config.fallbacks ?? []).map(parseSpec).filter(Boolean), providers: [...signedIn].filter(([, on]) => on).map(([p]) => p),
+    defaultModelOf: (p) => getDefaultModel(p)?.id, canPlan: crewSpec, tierOf: (id) => getModel(id)?.costTier, live: isLiveModel(config.model), panel: PANEL,
+  });
 }
 const orchestrator = createOrchestrator({
   agents, userName,
@@ -1585,6 +1587,8 @@ const logLine = (kind, data) => {
   const line = `${now.toISOString()} ${kind} ${typeof data === 'string' ? data : JSON.stringify(data)}\n`;
   fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => fs.appendFile(path.join(LOG_DIR, `${day}.log`), line, { mode: 0o600 })).catch(() => {});
 };
+// Inbal's own file (personal.mjs): Instinct's number and a few facts, saved once so Jarvis knows them without being told. A failure logs only its name.
+try { seedPersonal(loadPersonal({ log: logLine }), { instinct, addFact, listFacts, knowledge, log: logLine }).catch((e) => logLine('personal_seed_error', { kind: e?.name ?? 'Error' })); } catch (e) { logLine('personal_seed_error', { kind: e?.name ?? 'Error' }); }
 
 // ---------- problems ----------
 // Every error someone sees is worded by errors.mjs: one short line. The raw error goes to the log (scrubbed) and is

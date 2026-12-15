@@ -2,6 +2,7 @@
 // background agents (agents.mjs, no second runner), has a fresh Reviewer check each step, and reports an honest Outcome.
 // It never marks anything done that did not finish and pass: when in doubt a step is 'failed', 'stopped' or 'skipped',
 // and the Outcome says which folders were not checked. Everything it depends on is injected, so tests use fakes.
+import { environmentSecrets, redactText } from '@kenkaiiii/gg-ai';
 import { jsonOf } from './brain.mjs';
 import { PLAN_LIMITS, PlanError, parsePlan, planInput, planPrompt } from './plan.mjs';
 import * as defaultRecovery from './recovery.mjs';
@@ -108,7 +109,12 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
         if (signal.aborted) return outcome('stopped', 'Mission stopped while planning.');
         planErr = String(e?.message ?? e);
       }
-      if (!plan1) { emit({ type: 'plan_failed', reason: clip(planErr, 300) }); problems.push('Planning failed.'); return outcome('failed', 'I could not make a plan for this, so nothing was started.'); }
+      if (!plan1) {
+        emit({ type: 'plan_failed', reason: clip(planErr, 300) }); problems.push('Planning failed.');
+        let why = ''; // the short reason is spoken too (keys and tokens redacted, clipped), so a failure is never a bare "could not make a plan"
+        try { why = clip(redactText(String(planErr ?? ''), { secrets: environmentSecrets(process.env) }), 140); } catch { /* no reason rather than a leak */ }
+        return outcome('failed', `I could not make a plan for this, so nothing was started.${why ? ` Reason: ${why}` : ''}`);
+      }
       if (signal.aborted) return outcome('stopped', 'Mission stopped while planning.');
       emit({ type: 'planned', steps: plan1.steps.map((s) => ({ id: s.id, title: s.title, agent: s.agent })), summary: plan1.summary });
       if (plan1.direct) return outcome('direct', plan1.summary);
