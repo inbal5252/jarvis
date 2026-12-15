@@ -49,6 +49,7 @@ export function createConvSearch({ readSessions, embed = null }) {
       const byKeyword = (note) => pick(all.map((d) => [d, keywordScore(q, d.text)]), 'keyword', note);
       if (mode === 'keyword') return byKeyword();
       if (!embed) return byKeyword(mode === 'semantic' ? FALLBACK_NOTE : undefined);
+      if (mode === 'auto') { const quick = byKeyword(); if (quick.length) return quick; }
       try {
         const need = [...new Set(all.map((d) => d.text).filter((t) => !vecs.has(t)))];
         if (need.length) { const v = await embed(need); need.forEach((t, i) => vecs.set(t, v[i])); }

@@ -35,8 +35,13 @@ export const tagged = (hits, mode, note) => Object.assign(hits, { mode }, note ?
 export const visible = (itemWs, ws) => !itemWs || itemWs === ws;
 
 /** Embeds texts with Gemini. The key is read per call by getKey() and sent only in the x-goog-api-key header. */
-export function createGeminiEmbed({ getKey, fetchImpl = fetch, model = 'gemini-embedding-001', timeout = 15000 } = {}) {
+export function createGeminiEmbed({ getKey, fetchImpl = fetch, model = 'gemini-embedding-001', timeout = 6000, coolOffMs = 300_000, now = Date.now } = {}) {
+  let downUntil = 0; // after a failure, skip the service for a while so a voice answer never waits on it twice
   return async function embed(texts) {
+    if (now() < downUntil) throw new Error('the embedding service is paused after a failure');
+    try { return await embedOnce(texts); } catch (e) { downUntil = now() + coolOffMs; throw e; }
+  };
+  async function embedOnce(texts) {
     const key = await getKey();
     if (!key) throw new Error('no Gemini key set');
     const out = [];
@@ -144,6 +149,7 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
       };
       if (mode === 'keyword') return byKeyword();
       if (!embed) return byKeyword(mode === 'semantic' ? FALLBACK_NOTE : undefined);
+      if (mode === 'auto') { const quick = byKeyword(); if (quick.length) return quick; } // a word match answers at once; search by meaning only when nothing matches
       try {
         let v = vecs();
         const missing = pool.filter((r) => !v.has(r.id)).slice(0, LAZY_EMBED_CAP);

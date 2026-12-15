@@ -27,7 +27,9 @@ const readSessions = async () => sessions;
 {
   const c = createConvSearch({ readSessions, embed: async () => { throw new Error('no key'); } });
   const r = await c.search('parser', { mode: 'auto', workspaceId: 'coding' });
-  assert.equal(r.mode, 'keyword'); assert.match(r.note, /keyword/i); assert.equal(r[0].session, '20261203-100000-cccccc');
+  assert.equal(r.mode, 'keyword'); assert.equal(r[0].session, '20261203-100000-cccccc'); assert.equal(r.note, undefined, 'a word match answers at once, without waiting on the embedding service');
+  const miss = await c.search('zzzzqq', { mode: 'auto', workspaceId: 'coding' });
+  assert.equal(miss.mode, 'keyword'); assert.match(miss.note, /keyword/i, 'no match and the service is down: says it fell back');
   assert.equal((await c.search('parser', { mode: 'keyword', workspaceId: 'research' })).length, 0, 'other workspace chat hidden');
   assert.equal((await c.search('parser', { mode: 'keyword', workspaceId: 'coding' })).length, 1);
 }
