@@ -18,7 +18,7 @@ export const categoryOf = (app) => CATEGORIES.find(([, re]) => re.test(String(ap
 
 const PASSWORD_APPS = /(1password|bitwarden|lastpass|dashlane|keepass|enpass|keychain access|^passwords$|proton pass|nordpass|roboform|keeper)/i;
 // "password" / "sign in" style titles, and tokens that look like secrets (API keys, tokens, key blocks).
-const SECRET_TITLE = /(pass(word|code|phrase)|sign[ -]?in|log[ -]?in|sign[ -]?up|2fa|two[- ]factor|verification code|one[- ]time|\bsecrets?\b|credentials?|private key|api[ _-]?key|\btoken\b|\.env\b|id_(rsa|ed25519)|\.pem\b)/i;
+const SECRET_TITLE = /(?<![A-Za-z])(pass(words?|codes?|phrases?)|sign[ -]?ins?|log[ -]?ins?|sign[ -]?up|2fa|two[- ]factor|verification codes?|one[- ]time|secrets?|credentials?|private keys?|api[ _-]?keys?|tokens?|\.env|id_(rsa|ed25519)|\.pem)(?![A-Za-z])/i;
 const SECRET_TOKEN = /(\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{12,}|\bxox[abpr]-[A-Za-z0-9-]{10,}|\b[A-Fa-f0-9]{32,}\b|BEGIN [A-Z ]*PRIVATE KEY)/;
 
 const SHELL = /^-?(zsh|bash|fish|sh|nu|tmux|login)$/i;
@@ -39,7 +39,9 @@ export function findGitRoot(p, exists = fs.existsSync) {
 /** True when a front window must not be shown to the model: password manager, secret-ish title or address, or a blocked path.
  *  { app, windowTitle, path?, url? }; isBlockedPath(p) → true for BLOCK paths (a throwing checker counts as blocked). */
 export function isPrivateFront({ app = '', windowTitle = '', path: file = '', url = '' } = {}, isBlockedPath = () => false) {
-  const title = clean(windowTitle), where = String(url ?? '');
+  const title = clean(windowTitle);
+  // Judge an address by what is shown of it (host and path): a query string ("?token=…") is dropped from the prompt anyway.
+  const where = String(url ?? '').replace(/[?#].*$/, '');
   const bad = (p) => { try { return !!isBlockedPath(p); } catch { return true; } };
   return PASSWORD_APPS.test(clean(app)) || SECRET_TITLE.test(title) || SECRET_TOKEN.test(title) || SECRET_TITLE.test(where) || SECRET_TOKEN.test(where)
     || (!!file && bad(String(file))) || pathTokens(title).some(bad) || (/^file:/i.test(where) && bad(decodeURIComponent(where.replace(/^file:\/\//i, '')).replace(/[?#].*$/, '')));
