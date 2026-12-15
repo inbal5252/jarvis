@@ -1907,6 +1907,10 @@ case "act":
             guard let (e, info) = nearField ?? el(s) ?? fieldFor(app, w, controls, name, roles: FIELD_ROLES) else {
                 out(["ok": false, "error": "Step \(i + 1): no text field called \"\(name)\" here. Check its label with read_window.", "done": done])
             }
+            // plain: true (type_in_window) means a visible, ordinary field only: never a password field.
+            if (s["plain"] as? Bool) == true, axRole(e) == "AXSecureTextField" || str(e, kAXSubroleAttribute) == "AXSecureTextField" {
+                out(["ok": false, "error": "Step \(i + 1): \"\(name)\" is a password field, and this fill never types into those.", "done": done])
+            }
             let label = (info["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? name
             emitStep(i, "fill", e, label: label, text: text)
             let isDate = ["AXDateField", "AXTimeField", "AXDateTimeArea"].contains(axRole(e))
