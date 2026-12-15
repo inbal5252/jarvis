@@ -2019,6 +2019,8 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
     to_sidecar(app, &json!({ "type": "login_item_status", "supported": supported, "on": on, "approval": approval }));
 }
 
+const FORK_USES_OWN_UPDATER: bool = true;
+
 /// Checks the signed update feed (latest.json on the newest GitHub release). With `install`, downloads,
 /// verifies the signature, swaps the app in place and restarts. Progress goes to the sidecar as update_status.
 fn update(app: &AppHandle, install: bool) {
@@ -2038,6 +2040,12 @@ fn update(app: &AppHandle, install: bool) {
             }
             to_sidecar(&app, &m);
         };
+        // Jarvis is a self-built fork: the upstream feed (KenKaiii/Roamies) would replace it with the stock app. Updates come from
+        // the "Update Jarvis" button (jarvis-update.mjs) instead, so this feed always answers "no update".
+        if FORK_USES_OWN_UPDATER {
+            status("none", json!({}));
+            return;
+        }
         let found = match app.updater() {
             Ok(u) => u.check().await,
             Err(e) => Err(e),
