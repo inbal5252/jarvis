@@ -1296,7 +1296,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     {
       name: 'search_memory',
-      description: `Search ${userName}'s saved memory: remembered facts, notes and folders they asked you to index. query: a few words, or a question for a search by meaning. mode: auto (default), keyword or semantic. Say plainly if it says it fell back to a keyword search.`,
+      description: `Search ${userName}'s saved memory (facts, notes, indexed folders). Say so if it fell back to keyword search.`,
       parameters: z.object({ query: z.string().min(2).max(200), mode: z.enum(['auto', 'keyword', 'semantic']).optional() }),
       execute: async ({ query, mode }) => {
         if (!knowledge) throw new Error('Memory search is not available right now.');
@@ -1307,7 +1307,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     {
       name: 'search_conversations',
-      description: `Find something said in an earlier conversation with ${userName} (typed or spoken). query: a few words or a topic. mode: auto (default), keyword or semantic. Returns when and a snippet.`,
+      description: `Find something from an earlier conversation with ${userName}. Returns when and a snippet.`,
       parameters: z.object({ query: z.string().min(2).max(200), mode: z.enum(['auto', 'keyword', 'semantic']).optional() }),
       execute: async ({ query, mode }) => {
         if (!convsearch) throw new Error('Conversation search is not available right now.');
@@ -1318,7 +1318,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     {
       name: 'index_folder',
-      description: `Read a folder under ${userName}'s home and add its text files to searchable memory, when they ask you to ("index my Notes folder"). Read-only on the folder; skips hidden files, secrets, binaries and big files. Say how many files were indexed and skipped.`,
+      description: `Add a folder under ${userName}'s home to searchable memory, only when asked. Read-only; skips secrets and hidden files. Say how many were indexed and skipped.`,
       parameters: z.object({ path: z.string().min(1).max(500) }),
       execute: async ({ path: folder }) => {
         if (!knowledge) throw new Error('Memory indexing is not available right now.');
@@ -1331,7 +1331,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     {
       name: 'switch_workspace',
-      description: 'Switch the working context when the user asks for it ("switch to research", "back to everyday"). workspace: everyday, coding, research or projects. It changes how you work and which saved facts apply from the next message on.',
+      description: 'Switch workspace on request ("switch to research"): everyday, coding, research or projects. Applies from the next message.',
       parameters: z.object({ workspace: z.string().min(2).max(40) }),
       execute: async ({ workspace }) => {
         try { return `Switched to ${workspaces.switchTo(workspace).name}.`; } catch (e) { return String(e?.message ?? e); }
@@ -1637,7 +1637,7 @@ export function createMissionTools({ missions, allowActions = () => false, words
       },
     },
     {
-      name: 'check_health', description: 'Check whether Roamies is working: the AI model, connections, agents, the mission and recent tasks. Say the result plainly.',
+      name: 'check_health', description: 'Check that Roamies works (model, connections, agents, mission, recent tasks). Say the result plainly.',
       parameters: z.object({}),
       execute: async () => {
         if (!health) return 'The health check is not available right now.';
