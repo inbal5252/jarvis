@@ -64,6 +64,12 @@ const sleepless = (t) => { t?.unref?.(); return t; };
 /** Tools that look at his screen (or the camera): until one has run this turn, what the model says about the screen is a guess. */
 export const SCREEN_TOOLS = new Set(['take_screenshot', 'get_context', 'read_window', 'desktop_snapshot', 'look', 'see_photo']);
 
+/** Tools that take a fresh picture of the screen, and tools whose coordinates or targets come from such a picture. */
+export const SHOT_TOOLS = new Set(['take_screenshot', 'read_window', 'desktop_snapshot']);
+export const SCREEN_DEPENDENT = new Set(['draw', 'click_at', 'pointer_drag', 'act_in_app', 'window_control', 'do_on_screen']);
+export const STALE_LOOK = /Look again first|before the user's latest message/i; // a tool refused to act on an old picture
+const NEEDS_SHOT = 'You have not looked at his screen this turn, so this was not run. Call take_screenshot first, then redo it using what you see.';
+
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ');
 const SCREEN_ASKS = [
   /\b(on|in|from|at|of|about) (my|the|this|his|your) (screen|display|monitor)\b/,
@@ -349,11 +355,21 @@ export class GeminiLive {
       let got = false, transcript = '', modelText = '', heard = '', held = '', retry = false;
       const calls = new Map(); // id → { ctl, name, started, group }
       const called = new Set(); // names of the tools called this turn
-      let screenDone = false, autoLooks = 0, nudged = false;
+      let screenDone = false, shotDone = false, staleLook = false, autoLooks = 0, nudged = false;
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
       const holding = () => guard && !screenDone && asked(); // he asked about his screen and nothing has looked yet: what the model says is a guess
       const first = () => { diag.firstMs ??= Date.now() - t0; };
       const sendNote = (t) => { this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: t }] }], turnComplete: true } }); this.sentAt = Date.now(); };
+      // Starts one tool call (registered in `calls` already). A screen-dependent tool never runs before a screenshot this turn.
+      const launch = function* (c, inbox) {
+        called.add(c.name); diag.tools++;
+        const entry = calls.get(c.id);
+        if (!entry) return; // cancelled while it waited
+        yield { type: 'tool_start', id: c.id, name: c.name, args: c.args ?? {} };
+        const run = SCREEN_DEPENDENT.has(c.name) && !shotDone ? Promise.resolve({ text: NEEDS_SHOT, isError: true, images: [] })
+          : runTool ? runTool({ id: c.id, name: c.name, args: c.args ?? {} }, entry.ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
+        run.catch((e) => ({ text: String(e?.message ?? e), isError: true, images: [] })).then((r) => inbox.push({ t: 'toolDone', id: c.id, r }));
+      };
       this.turning = true;
       try {
         if (audio && attempt === 0 && !this.open && Date.now() - this.sentAt < 10_000) { // his take just ended and went to a socket that is gone
@@ -383,25 +399,26 @@ export class GeminiLive {
           else if (it.t === 'heard') { heard += it.text; yield { type: 'heard', text: it.text }; }
           else if (it.t === 'toolCall') {
             got = true; first();
-            const group = { n: it.calls.length, done: [] };
+            const group = { n: it.calls.length, done: [], held: [], shots: it.calls.filter((c) => SHOT_TOOLS.has(c.name)).length, shotsDone: 0 };
             for (const c of it.calls) {
               const ctl = new AbortController();
               signal?.addEventListener('abort', () => ctl.abort(), { once: true });
               calls.set(c.id, { ctl, name: c.name, started: Date.now(), group });
-              called.add(c.name); diag.tools++;
-              yield { type: 'tool_start', id: c.id, name: c.name, args: c.args ?? {} };
-              const run = runTool ? runTool({ id: c.id, name: c.name, args: c.args ?? {} }, ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
-              run.catch((e) => ({ text: String(e?.message ?? e), isError: true, images: [] })).then((r) => inbox.push({ t: 'toolDone', id: c.id, r }));
+              if (SCREEN_DEPENDENT.has(c.name) && !shotDone && group.shots) { group.held.push(c); continue; } // waits for the group's screenshot
+              yield* launch(c, inbox);
             }
           } else if (it.t === 'toolCancel') {
-            for (const id of it.ids) { const c = calls.get(id); if (!c) continue; c.ctl.abort(); calls.delete(id); c.group.n--; yield { type: 'tool_end', id, name: c.name, isError: true, result: 'Cancelled.', ms: Date.now() - c.started }; }
+            for (const id of it.ids) { const c = calls.get(id); if (!c) continue; c.ctl.abort(); calls.delete(id); c.group.n--; c.group.held = c.group.held.filter((h) => h.id !== id); yield { type: 'tool_end', id, name: c.name, isError: true, result: 'Cancelled.', ms: Date.now() - c.started }; }
           } else if (it.t === 'toolDone') {
             const c = calls.get(it.id);
             if (!c) continue; // cancelled meanwhile: the answer isn't sent
             calls.delete(it.id);
             if (SCREEN_TOOLS.has(c.name)) screenDone = true;
+            if (SHOT_TOOLS.has(c.name)) { c.group.shotsDone++; if (!it.r.isError) { shotDone = true; staleLook = false; } }
+            else if (it.r.isError && STALE_LOOK.test(String(it.r.text ?? ''))) staleLook = true; // it acted on an old picture: look again once
             yield { type: 'tool_end', id: it.id, name: c.name, isError: !!it.r.isError, result: it.r.text, ms: Date.now() - c.started };
             c.group.done.push({ id: it.id, name: c.name, ...it.r });
+            if (c.group.held.length && c.group.shotsDone >= c.group.shots) for (const h of c.group.held.splice(0)) yield* launch(h, inbox); // the group's screenshot is done: the steps that need it go now
             if (c.group.done.length >= c.group.n) this.sendToolResults(c.group.done);
           }
           else if (it.t === 'end') {
@@ -411,7 +428,7 @@ export class GeminiLive {
             if (guard && !signal?.aborted) {
               const said = `${held} ${transcript} ${modelText}`, intent = asked();
               const looked = [...called].some((n) => SCREEN_TOOLS.has(n));
-              if (!looked && !autoLooks && (intent || (!called.size && announcesLook(said)))) {
+              if (!autoLooks && ((!looked && (intent || (!called.size && announcesLook(said)))) || staleLook)) {
                 // He asked about his screen (or the model said it was looking) and nothing looked: look for it, once, and have it answer from that.
                 autoLooks++;
                 const call = { id: 'auto-look-1', name: 'take_screenshot', args: {} }, started = Date.now();
@@ -428,7 +445,9 @@ export class GeminiLive {
                 } else {
                   this.log('live_guard', { kind: 'auto_look', screenIntent: intent });
                   for (const img of r.images ?? []) if (img?.data) this.send({ realtimeInput: { video: { mimeType: img.mimeType || 'image/png', data: img.data } } });
-                  sendNote("[Jarvis system note, not said by him: you had not looked at his screen. The current screenshot just arrived as live video. Answer his last question using only what is visible in it. If something is unreadable or missing say so; never guess. Do not say you are about to look again.]");
+                  sendNote(staleLook ? "[Jarvis system note, not said by him: a step failed because it used an old picture of his screen. The current screenshot just arrived as live video and is fresh. Redo the step using only what is visible in it; if it cannot be done, say so. Do not say you are about to look again.]"
+                    : "[Jarvis system note, not said by him: you had not looked at his screen. The current screenshot just arrived as live video. Answer his last question using only what is visible in it. If something is unreadable or missing say so; never guess. Do not say you are about to look again.]");
+                  staleLook = false;
                 }
                 continue;
               }
