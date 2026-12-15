@@ -274,7 +274,7 @@ assert.equal(actionClass('instinct_replies'), null);
   const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
   for (const f of ['instinct.mjs', 'test/instinct.test.mjs']) {
     const src = fs.readFileSync(path.join(dir, f), 'utf8');
-    for (const n of src.match(/\+\d[\d ]{7,}/g) ?? []) assert.ok(/^\+1555\d{4}$/.test(n.replace(/\s/g, '')) || /^\+1555010/.test(n.replace(/\s/g, '')) || /^\+\d$/.test(n), `${f}: ${n}`);
+    for (const n of src.match(/\+[1-9][\d ]{7,}/g) ?? []) assert.ok(/^\+1555\d{4}$/.test(n.replace(/\s/g, '')) || /^\+1555010/.test(n.replace(/\s/g, '')) || /^\+\d$/.test(n), `${f}: ${n}`);
   }
 }
 console.log('instinct ok');
