@@ -158,7 +158,12 @@ assert.equal(closeMessage(1000, '').kind, 'closed');
   const ac = new AbortController(), s2 = mk(WS);
   setTimeout(() => ac.abort(), 20);
   assert.deepEqual(await collect(s2.turn('hi', { signal: ac.signal })), []);
-  assert.equal(WS.made.at(-1).readyState, 3);
+  assert.equal(WS.made.at(-1).readyState, 1, 'a recent send is not cut off by an abort (the next turn interrupts it)');
+  const ac3 = new AbortController(), s3 = mk(WS), realNow = Date.now;
+  setTimeout(() => { Date.now = () => realNow() + 6000; ac3.abort(); }, 20);
+  assert.deepEqual(await collect(s3.turn('hi', { signal: ac3.signal })), []);
+  Date.now = realNow;
+  assert.equal(WS.made.at(-1).readyState, 3, 'an old, idle send is closed');
 }
 
 // Agent-shaped events and playback messages.
