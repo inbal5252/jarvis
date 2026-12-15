@@ -188,7 +188,9 @@ for (const [name, bad] of [['garbage', 'not json at all'], ['unknown agent', P([
   assert.equal(out.status, 'done', 'the repair worked'); assert.equal(pl.calls.length, 2);
   const planEvents = [];
   const none = await mk(fakeAgents(), planner(new Error('network down'))).run(OBJ, { ...RUN, onProgress: (e) => planEvents.push(e) });
-  assert.equal(none.status, 'failed'); assert.match(none.summary, /could not make a plan/); assert.ok(!/network down/.test(none.summary), 'the raw error is not spoken');
+  assert.equal(none.status, 'failed'); assert.match(none.summary, /could not make a plan/); assert.match(none.summary, /network down/, 'the short reason is spoken');
+  const secret = await mk(fakeAgents(), planner(new Error(`No model. key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 ${'x'.repeat(400)}`))).run(OBJ, RUN);
+  assert.ok(!/sk-ant-api03-abcdef/.test(secret.summary), 'no key in the spoken reason'); assert.ok(secret.summary.length < 400, 'the reason is clipped');
   assert.match(planEvents.find((e) => e.type === 'plan_failed').reason, /network down/, 'but it is in the log events');
   const cap = await mk(fakeAgents(), planner('bad', 'bad')).run(OBJ, { ...RUN, budget: { plannerCalls: 1 } });
   assert.equal(cap.status, 'failed', 'the planner cap leaves no room to repair');

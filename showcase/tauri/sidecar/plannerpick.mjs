@@ -1,0 +1,26 @@
+// Which model plans a mission: the strongest one (by costTier, as brain.mjs ranks them) that can run as text right now.
+// Pure: sidekick.mjs passes what it knows. A Gemini Live voice model can't plan, so when the chat model is a Live one and
+// nothing else is configured, the best text model among the signed-in providers is used instead.
+const COST_RANK = { low: 0, medium: 1, high: 2 };
+
+/**
+ * candidates: [{ provider, model }] already usable (hybrid models, the chat model); fallbacks: backup models, same shape;
+ * providers: the signed-in providers; defaultModelOf(provider) → model id | null (may throw); canPlan(provider, model);
+ * tierOf(model) → 'low' | 'medium' | 'high'; live: the chat model is a Live voice model; panel: where the Model page is.
+ * Returns { provider, model } or throws an Error saying why not.
+ */
+export function pickPlanner({ candidates = [], fallbacks = [], providers = [], defaultModelOf = () => null, canPlan = () => true, tierOf = () => undefined, live = false, panel = 'the app' }) {
+  const pool = [...candidates];
+  if (!pool.length) {
+    for (const f of fallbacks) if (f?.provider && f?.model && canPlan(f.provider, f.model)) pool.push({ provider: f.provider, model: f.model });
+    for (const p of providers) {
+      let id = null;
+      try { id = defaultModelOf(p); } catch { /* no default for this provider */ }
+      if (id && canPlan(p, id)) pool.push({ provider: p, model: id });
+    }
+  }
+  let best = null;
+  for (const c of pool) { const r = COST_RANK[tierOf(c.model)] ?? -1; if (!best || r > best.r) best = { provider: c.provider, model: c.model, r }; }
+  if (!best) throw new Error(`No AI model is ready to plan a mission. Check the Model page in ${panel}.${live ? " Live voice models can't plan; sign in to a text model on the Model page." : ''}`);
+  return { provider: best.provider, model: best.model };
+}

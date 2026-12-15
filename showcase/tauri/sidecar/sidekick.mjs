@@ -90,6 +90,7 @@ import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals, ACTION_CLASSES } from './approvals.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
+import { pickPlanner } from './plannerpick.mjs';
 import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
 
@@ -848,15 +849,15 @@ async function missionAsk(opts, signal) {
 }
 const approvals = createMissionApprovals({ ask: missionAsk, off: () => (Array.isArray(config.approvalsOff) ? config.approvalsOff.filter((c) => ACTION_CLASSES.includes(c)) : []) });
 // The planner: the strongest model that can run right now (by costTier, as brain.mjs ranks them), on its own, never the cheaper summary model.
-const COST_RANK = { low: 0, medium: 1, high: 2 };
 function plannerRoute() {
   const cands = [];
   if (hybridActive()) for (const kind of ['code', 'agents']) { const h = parseSpec(config.heavy?.[kind]); if (h && crewSpec(h.provider, h.model)) cands.push({ provider: h.provider, model: h.model }); }
   if (config.provider && config.model && crewSpec(config.provider, config.model)) cands.push({ provider: config.provider, model: config.model });
-  let best = null;
-  for (const c of cands) { const r = COST_RANK[getModel(c.model)?.costTier] ?? -1; if (!best || r > best.r) best = { ...c, r }; }
-  if (!best) throw new Error(`No AI model is ready to plan a mission. Check the Model page in ${PANEL}.`);
-  return best;
+  // A Live voice model can't plan: with nothing else set, the best signed-in text model does (plannerpick.mjs).
+  return pickPlanner({
+    candidates: cands, fallbacks: (config.fallbacks ?? []).map(parseSpec).filter(Boolean), providers: [...signedIn].filter(([, on]) => on).map(([p]) => p),
+    defaultModelOf: (p) => getDefaultModel(p)?.id, canPlan: crewSpec, tierOf: (id) => getModel(id)?.costTier, live: isLiveModel(config.model), panel: PANEL,
+  });
 }
 const orchestrator = createOrchestrator({
   agents, userName,
