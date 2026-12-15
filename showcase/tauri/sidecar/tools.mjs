@@ -349,7 +349,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -904,6 +904,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
         return { content: [{ type: 'text', text: 'Camera frame, taken just now.' }, img] };
       },
     },
+    ...(context ? [{
+      name: 'get_context',
+      description: "Which app, window and project he is in right now, from the last quick check (no screen content is read; use take_screenshot to actually look). Use when he says \"this\", \"here\" or \"what I'm working on\" and you are unsure where he is. activity is private when the window holds passwords or secrets.",
+      parameters: z.object({}),
+      execute: async () => { const c = context.getContext(); return c.app ? JSON.stringify({ app: c.app, windowTitle: c.windowTitle, project: c.project, activity: c.activity, sinceSecondsAgo: Math.round((Date.now() - c.since) / 1000) }) : 'No context yet: Jarvis has not seen his front window (awareness may be off). Use take_screenshot if you need to look.'; },
+    }] : []),
     ...(coach ? [{
       name: 'guide_start',
       description: "Guide mode: when he asks to be guided or helped step by step while you watch his screen (\"guide me through setting up X\", \"watch my screen and help\"). goal: what he wants done. It only looks and points, never acts. Then take_screenshot, say the single next step in one short sentence and point at it with draw. The screen is re-checked every few seconds and you're asked to judge it when it changes. It switches itself off after a limit; \"stop\" or \"cancel\" from him means guide_stop.",
