@@ -101,7 +101,7 @@ const mk = () => new GeminiLive({ getKey: async () => 'k', model: 'gemini-3.8-li
 {
   const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
   assert.match(side, /liveAudio: true/); assert.match(side, /liveTranscript: true/);
-  assert.match(side, /muted: config\.liveAudio === false/);
+  assert.match(side, /muted: textOnly \|\| config\.liveAudio === false/);
   assert.match(side, /saveLiveTurn\(rec,/);
   assert.match(side, /s\.history = historyFrom\(session\.messages\)/);
   const panel = fs.readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');
