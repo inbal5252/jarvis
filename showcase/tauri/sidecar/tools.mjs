@@ -20,6 +20,7 @@ import { logCurrent } from './taskhistory.mjs';
 import { frameReplies, normalizeAddress } from './instinct.mjs';
 import { teamWorthy } from './plan.mjs';
 import { isPrivateFront } from './context.mjs';
+import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 
@@ -1326,7 +1327,9 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       parameters: z.object({ path: z.string().min(1).max(500) }),
       execute: async ({ path: folder }) => {
         if (!knowledge) throw new Error('Memory indexing is not available right now.');
-        const abs = expand(folder);
+        const pick = resolveFolder(folder, { home: HOME, expand });
+        if (pick.message) throw new Error(pick.message);
+        const abs = pick.path;
         if (abs !== HOME && !abs.startsWith(HOME + path.sep)) throw new Error('I only index folders inside your home folder.');
         const r = await knowledge.indexFolder(abs, { workspaceId: wsNow() });
         if (r.ok === false) throw new Error(r.reason);
