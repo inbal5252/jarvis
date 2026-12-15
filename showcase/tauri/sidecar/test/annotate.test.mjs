@@ -35,7 +35,9 @@ assert.deepEqual(checkNotes([{ x: 0.5, y: 0.5, text: 'a' }], 1).notes, [{ page: 
 
 const noop = async () => {};
 const base = { allowActions: () => true, ui: () => {}, ask: async () => null, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' };
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'annotate-test-'));
+// Under the home folder (checkWrite only allows files there, and on macOS os.tmpdir() is /var/folders, outside it).
+const dir = fs.mkdtempSync(path.join(os.homedir(), 'roamies-annotate-test-'));
+process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true })); // also when an assertion fails
 const { tools } = createTools({ ...base, workdir: dir });
 const tool = tools.find((t) => t.name === 'annotate_copy');
 assert.ok(tool, 'annotate_copy is a tool');
