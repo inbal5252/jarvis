@@ -220,6 +220,7 @@ export function createMissions({
     const used = total(st.outcome?.tokens) >= total(live) ? st.outcome?.tokens : live;
     st.tokens = { in: Number(used?.in) || 0, out: Number(used?.out) || 0 };
     try { st.approvals = approvals.granted(st.id) ?? []; } catch { /* keep what we had */ }
+    try { st.held = approvals.held?.(st.id) ?? []; } catch { /* none */ }
     try { approvals.end(st.id); } catch (e) { warn('ending approvals failed', e); }
     const summary = st.outcome?.summary ?? st.stopReason ?? '';
     await guard('finishing the task failed', () => finishTask(st.taskId, {
@@ -230,11 +231,12 @@ export function createMissions({
     const day = readDay(); day.tokens += total(st.tokens); writeDay(day);
     await saveChain;
     cur = null; awaiting = false;
-    try { deliver(snapshot(st)); } catch (e) { warn('delivering the result failed', e); }
+    // A scheduled run reports itself through onEnd (it knows the job and what was held); everything else goes to the chat.
+    try { (c.onEnd ?? deliver)(snapshot(st)); } catch (e) { warn('delivering the result failed', e); }
   }
 
   // ---- start
-  function start(objective, { byVoice = false, workspaceId } = {}) {
+  function start(objective, { byVoice = false, workspaceId, unattended = false, onEnd = null } = {}) {
     const text = clean(objective);
     if (cur) return { refused: "A mission is already running. Say 'stop the mission' first if you want a different one." };
     if (text.length < MIN_OBJECTIVE) return { refused: 'Tell me a bit more about what the mission should do.' };
@@ -247,11 +249,11 @@ export function createMissions({
     day.missions += 1; writeDay(day);
 
     const id = `m-${randomBytes(2).toString('hex')}`;
-    const state = { id, taskId, objective: text, status: 'planning', startedAt: now(), endedAt: null, outcome: null, approvals: [], tokens: { in: 0, out: 0 }, stopReason: null, byVoice: !!byVoice, steps: { total: 0, done: 0 } };
+    const state = { id, taskId, objective: text, status: 'planning', startedAt: now(), endedAt: null, outcome: null, approvals: [], tokens: { in: 0, out: 0 }, stopReason: null, byVoice: !!byVoice, unattended: !!unattended, held: [], steps: { total: 0, done: 0 } };
     const ctl = new AbortController();
     awaiting = false; // a flag set while nothing ran must not leak into this mission
-    cur = { state, ctl, timer: null, forceTimer: null, stopReason: null, force: null, finalized: false, lastStepAt: null, stepsTotal: 0 };
-    try { approvals.begin(id); } catch (e) { warn('beginning approvals failed', e); }
+    cur = { state, ctl, timer: null, forceTimer: null, stopReason: null, force: null, finalized: false, lastStepAt: null, stepsTotal: 0, onEnd: typeof onEnd === 'function' ? onEnd : null };
+    try { approvals.begin(id, { unattended: !!unattended }); } catch (e) { warn('beginning approvals failed', e); }
     cur.timer = setTimer(tick, TICK_MS);
     save(state);
 
