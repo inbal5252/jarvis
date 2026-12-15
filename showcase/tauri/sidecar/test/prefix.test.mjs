@@ -73,7 +73,7 @@ const hands = hasHands(process.platform, process.env.ROAMIES_HANDS), linux = han
 const full = [
   'take_screenshot', 'look', 'pin_avatar', ...(hands ? ['list_windows', ...(linux ? ['window_control', 'pointer_drag'] : []), 'read_window', 'act_in_app'] : []),
   'draw', 'see_photo', 'read_file', 'list_files', 'search_files', 'write_file', 'run_command', 'web_search', 'web_fetch', 'open',
-  'remember_commitment', 'update_commitment', 'remember_fact', 'switch_workspace', 'list_workspaces', 'forget_fact', 'plan_steps', 'show_list', 'snooze_reminder', 'list_commitments',
+  'remember_commitment', 'update_commitment', 'remember_fact', 'search_memory', 'search_conversations', 'index_folder', 'switch_workspace', 'list_workspaces', 'forget_fact', 'plan_steps', 'show_list', 'snooze_reminder', 'list_commitments',
   'schedule_job', 'update_job', 'list_jobs', 'use_skill', 'install_skill', 'save_skill', 'forget_skill',
   ...(hands ? ['start_focus', 'stop_focus'] : []), 'about_roamies', 'send_agent', 'tell_agent', 'stop_agent', 'answer_agent', 'agent_report', 'start_mission', 'stop_mission', 'mission_status', 'check_health',
   'add_connection', 'remove_connection', 'connection_tools', 'use_connection', ...(linux ? ['desktop_snapshot'] : []),
