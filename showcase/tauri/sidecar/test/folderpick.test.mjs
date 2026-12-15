@@ -59,7 +59,7 @@ const { tools } = createTools({ allowActions: () => false, ui: noop, ask: async 
 const idx = tools.find((t) => t.name === 'index_folder');
 assert.equal(os.homedir(), tmp, 'the tool module sees the temp home');
 {
-  assert.match(await idx.execute({ path: 'documents' }), /Indexed 1 file/); assert.deepEqual(seen, [path.join(tmp, 'Documents')]);
+  assert.match(await idx.execute({ path: 'documents' }), /Indexed 1 file/); assert.deepEqual(seen.map((s) => s.toLowerCase()), [path.join(tmp, 'Documents').toLowerCase()]); // macOS matches names case-insensitively
   await assert.rejects(idx.execute({ path: 'Notes' }), /There is no folder called Notes[\s\S]*Documents/);
   await assert.rejects(idx.execute({ path: '/etc' }), /inside your home folder/);
   assert.equal(seen.length, 1, 'nothing else was indexed');
