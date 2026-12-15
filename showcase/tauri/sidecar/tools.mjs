@@ -65,6 +65,7 @@ export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-
 export const shellFor = (command, platform = process.platform, env = process.env) => (platform === 'win32'
   ? ['cmd.exe', ['/d', '/s', '/c', `"${command}"`], { windowsVerbatimArguments: true }]
   : [env.SHELL || (platform === 'linux' ? '/bin/bash' : '/bin/zsh'), ['-lc', command], {}]);
+const NOT_CHECKED = 'ran; the effect was not checked';
 const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : 'this computer';
 const LINUX = process.platform === 'linux';
 // A Wayland session hides the pointer and clicks in other apps, so a drawing can't wait for them (platform.mjs).
@@ -1119,11 +1120,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
             // A helper without accessibility reports no controls: still say what happened, and never assume a window.
             const win = res.window ?? lastRead ?? { id: null, app: asked, title: '' };
             const appName = win.app ?? asked;
-            const done = Array.isArray(res.done) ? res.done : [];
+            // A click or key press is only posted to the app; nothing checks it landed. Say so, and never a bare "done".
+            const done = (Array.isArray(res.done) ? res.done : []).map((d) => (/^(clicked|click|pressed|press)\b/i.test(String(d)) ? `${d} (${NOT_CHECKED})` : d));
             const controls = Array.isArray(res.controls) ? res.controls : [];
-            if (!controls.length) return `In ${appName}: ${done.join(', ') || 'done'}.`;
+            if (!controls.length) return `In ${appName}: ${done.join(', ') || NOT_CHECKED}.`;
             lastRead = { win: win.id, app: appName, controls, turn };
-            return `In ${appName}: ${done.join(', ') || 'done'}.\nNow showing: ${win.title || appName}\n${controlList(controls, res.texts)}`;
+            return `In ${appName}: ${done.join(', ') || NOT_CHECKED}.\nNow showing: ${win.title || appName}\n${controlList(controls, res.texts)}`;
           }
         },
       },
@@ -1249,6 +1251,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
         if (lastShot) lastShot.used = true;
+        if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; not verified it loaded. ${t}`;
         return `Opened ${t}${inApp.length ? ` in ${app}` : ''}.`;
       },
     },

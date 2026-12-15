@@ -462,7 +462,7 @@
         // A request that did something can be rated: Was this right? Yes / No under the reply (the sidecar learns from
         // it), in the capsule or, beside the cursor, in the bubble.
         const onRate = e.rate ? (good) => send({ type: 'feedback', good }) : null;
-        if (notchOn()) N().done({ speech: e.speech, ...(onRate ? { rate: onRate } : {}) });
+        if (notchOn()) N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(onRate ? { rate: onRate } : {}) });
         else if (onRate && inBubble) a.rate?.(onRate);
         if (e.listen) waitThenListen(e.listen);
         reportSaid(e.speech);

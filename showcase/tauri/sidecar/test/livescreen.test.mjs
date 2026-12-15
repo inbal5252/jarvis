@@ -1,7 +1,7 @@
 // Screen honesty on Gemini Live: he asks about his screen, nothing looked -> what the model says is dropped, one automatic
 // screenshot is taken and the model answers from it. Announced-but-not-done actions get one nudge.
 import assert from 'node:assert/strict';
-import { GeminiLive, SCREEN_TOOLS, announcesAction, announcesLook, screenIntent } from '../geminilive.mjs';
+import { GeminiLive, SCREEN_TOOLS, announcesAction, announcesLook, claimsAction, screenIntent } from '../geminilive.mjs';
 
 // ---- the pure intent checks ----
 for (const t of ['what is on my screen', "What's on the screen right now?", 'what am I doing', 'What am I looking at?', 'what do you see', 'can you see this',
@@ -174,5 +174,87 @@ const sizes = (ev) => ev.filter((e) => e.type === 'audio').map((e) => e.pcm.leng
   assert.equal(texts(ev), 'Real answer.'); assert.deepEqual(sizes(ev), [6]);
   assert.equal(s.history.at(-1).user, 'what is on my screen');
   s.close();
+}
+
+// ---- Bug: a turn that ends with no words, no sound and no tool is an error the single retry resends, not a silent end ----
+{
+  // empty turnComplete on the first socket, a real answer on the retry
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete) { if (WS.made.indexOf(sock) === 0) sock.server({ serverContent: { turnComplete: true } }); else say(sock, 5, 'Here you go.'); }
+  });
+  const s = mk(WS, { staleEndMs: 0 });
+  const ev = await collect(s.turn('tell me a joke', { runTool: async () => SHOT }));
+  assert.equal(texts(ev), 'Here you go.'); assert.equal(WS.made.length, 2, 'resent once on a fresh socket');
+  s.close();
+}
+{
+  // interrupted with nothing said: same
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete) { if (WS.made.indexOf(sock) === 0) sock.server({ serverContent: { interrupted: true } }); else say(sock, 5, 'Here you go.'); }
+  });
+  const s = mk(WS, { staleEndMs: 0 });
+  const ev = await collect(s.turn('tell me a joke', { runTool: async () => SHOT }));
+  assert.equal(texts(ev), 'Here you go.');
+  s.close();
+}
+{
+  // empty both times: an honest error of kind empty, not a quiet end
+  const WS = mockWS((sock, m) => { if (m.setup) return sock.server({ setupComplete: {} }); if (m.clientContent?.turnComplete) sock.server({ serverContent: { turnComplete: true } }); });
+  const s = mk(WS, { staleEndMs: 0 });
+  let err; try { await collect(s.turn('tell me a joke', { runTool: async () => SHOT })); } catch (e) { err = e; }
+  assert.equal(err?.kind, 'empty'); assert.match(err.message, /no answer/i);
+  s.close();
+}
+
+// ---- Bug: "I clicked it" with no tool behind it ----
+for (const t of ['I clicked the link.', "I've opened it for you.", 'I have just pressed Send.', 'I sent the email.', 'I typed it in.', "I've saved the file", 'I deleted it.', 'I closed the window.', 'I followed the link and it loaded.']) assert.equal(claimsAction(t), true, t);
+for (const t of ['I can click it if you like.', "I'll open it now", 'The link is open in your browser tab.', 'You opened it already.', 'Sure, it is noon.', '']) assert.equal(claimsAction(t), false, t);
+{
+  // zero tool calls: caught once, the corrected answer plays (even for a long reply)
+  const long = 'I clicked the link for you and it went through just fine, the page is showing the confirmation now and everything looks right on my side, so you are all set and nothing else is needed from you today. ' + 'x'.repeat(200);
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (isNote(m)) return say(sock, 6, 'Sorry, I did not click anything.');
+    if (m.clientContent?.turnComplete) say(sock, 10, long);
+  });
+  const s = mk(WS), logs = [];
+  s.log = (k, d) => logs.push([k, d]);
+  const ev = await collect(s.turn('open the link for me', { runTool: async () => SHOT }));
+  const notes = WS.made[0].sent.filter(isNote);
+  assert.equal(notes.length, 1);
+  assert.match(noteOf(notes[0]), /no tool ran for that; do not say you did it/);
+  assert.ok(logs.some(([k, d]) => k === 'live_guard' && d.kind === 'claim'));
+  assert.ok(texts(ev).endsWith('Sorry, I did not click anything.'));
+  s.close();
+}
+{
+  // a tool that ran and succeeded backs the claim: no note
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete) return sock.server({ toolCall: { functionCalls: [{ id: 'c1', name: 'open', args: { target: 'https://example.com' } }] } });
+    if (m.toolResponse) say(sock, 8, 'I opened the link.');
+  });
+  const s = mk(WS);
+  const ev = await collect(s.turn('open example.com', { runTool: async () => ({ text: 'ok' }) }));
+  assert.equal(WS.made[0].sent.filter(isNote).length, 0);
+  assert.equal(texts(ev), 'I opened the link.');
+  s.close();
+}
+{
+  // a screenshot alone, or a failed action tool, does not back "I clicked"
+  for (const [name, res] of [['take_screenshot', SHOT], ['act_in_app', { text: 'No matching window', isError: true }]]) {
+    const WS = mockWS((sock, m) => {
+      if (m.setup) return sock.server({ setupComplete: {} });
+      if (isNote(m)) return say(sock, 6, 'I could not do it.');
+      if (m.clientContent?.turnComplete) return sock.server({ toolCall: { functionCalls: [{ id: 'c1', name, args: {} }] } });
+      if (m.toolResponse) say(sock, 8, 'I clicked the button.');
+    });
+    const s = mk(WS);
+    await collect(s.turn('click the button', { runTool: async () => res }));
+    assert.equal(WS.made[0].sent.filter(isNote).length, 1, name);
+    s.close();
+  }
 }
 console.log('livescreen ok');

@@ -126,6 +126,11 @@ export function announcesLook(transcript) {
 const ACTION_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(search|look up|look into|look for|see what|open|find|send|create|write|run|play|book|schedule|draft|click|type|launch|pull up|fetch|remind|save|delete|move|call|text|email)\\b|\\bi'?m (looking (into|up|for)|searching|working on)\\b`);
 /** True when the model says it will do something (not look at the screen). */
 export function announcesAction(transcript) { const t = norm(transcript); return !!t && !announcesLook(t) && ACTION_VERBS.test(t); }
+// Past-tense claims of something he did on the Mac ("I clicked it", "I've sent it"): only true when a tool did it.
+const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed)';
+const CLAIM_DID = new RegExp(`\\bi(?:'ve| have)? (?:just |already |now |successfully )?${DID_VERBS}\\b|\\bi (?:just |already |now )?followed (?:the|that|this) link\\b`);
+/** True when the model says it already did something on the Mac (clicked, opened, pressed, sent, typed, saved, deleted, closed, followed the link). */
+export function claimsAction(transcript) { const t = norm(transcript); return !!t && CLAIM_DID.test(t); }
 
 // A queue the socket pushes into and a turn pulls from.
 class Inbox {
@@ -383,7 +388,7 @@ export class GeminiLive {
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let screenDone = pictured, shotDone = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudged = false;
+      let screenDone = pictured, shotDone = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudged = false, claimed = false, acted = false; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const holding = () => guard && !screenDone && !otherDone && asked(); // he asked about his screen and nothing has looked yet: what the model says is a guess
       const first = () => { diag.firstMs ??= Date.now() - t0; };
@@ -466,13 +471,14 @@ export class GeminiLive {
             else if (!NEUTRAL_TOOLS.has(c.name)) otherDone = true; // he asked for something else: no guessing about the screen to guard
             if (SHOT_TOOLS.has(c.name)) { c.group.shotsDone++; if (!it.r.isError) { shotDone = true; staleLook = false; } }
             else if (it.r.isError && STALE_LOOK.test(String(it.r.text ?? ''))) staleLook = true; // it acted on an old picture: look again once
+            if (!it.r.isError && !SCREEN_TOOLS.has(c.name) && !SHOT_TOOLS.has(c.name) && !NEUTRAL_TOOLS.has(c.name)) acted = true;
             yield { type: 'tool_end', id: it.id, name: c.name, isError: !!it.r.isError, result: it.r.text, ms: Date.now() - c.started };
             c.group.done.push({ id: it.id, name: c.name, ...it.r });
             yield* settle(c.group, inbox);
           }
           else if (it.t === 'end') {
             if (it.interrupted && !got && Date.now() - this.sentAt < this.staleEndMs) continue; // an interrupt of the old answer, not of this one
-            if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) c.ctl.abort(); calls.clear(); yield { type: 'interrupted' }; break; }
+            if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) c.ctl.abort(); calls.clear(); if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
             if (calls.size) continue; // not over while a tool is still running
             if (!got && !modelText && Date.now() - this.sentAt < this.staleEndMs) continue; // empty and too early to be this turn's: a leftover
             if (guard && !signal?.aborted) {
@@ -508,7 +514,15 @@ export class GeminiLive {
                 sendNote('[system note: you said you would do something but called no tool. Call the tool now, or say plainly that you cannot.]');
                 continue;
               }
+              // He said he did something (clicked, opened, sent...) and no tool succeeded this turn: it is not true. Any length.
+              if (!claimed && !acted && claimsAction(said)) {
+                claimed = true;
+                this.log('live_guard', { kind: 'claim', screenIntent: intent });
+                sendNote('[system note: no tool ran for that; do not say you did it. Say plainly that you have not done it yet, or call the tool now.]');
+                continue;
+              }
             }
+            if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got });
             diag.ended = 'end';
             break;
           }
@@ -525,7 +539,7 @@ export class GeminiLive {
         if (diag.ended === 'abort') diag.ended = 'error';
         // A stale socket (the server closed it while idle, or asked us to go) fails before anything of this turn arrived:
         // reopen once and resend. Anything later is reported, so a half-spoken answer isn't repeated. Streamed speech can't be resent.
-        if (attempt === 0 && !audio && !got && !signal?.aborted && (e.dropped || (!e.live && !got))) { this.log('live_retry', { kind: e.kind ?? null }); this.closeSocket(); retry = true; continue; }
+        if (attempt === 0 && !audio && !got && !signal?.aborted && (e.dropped || e.kind === 'empty' || (!e.live && !got))) { this.log('live_retry', { kind: e.kind ?? null }); this.closeSocket(); retry = true; continue; }
         this.closeSocket();
         const msg = e.live ? e.message : "Couldn't reach Gemini Live. Check your internet and try again.";
         throw liveError(this.scrub(msg), { kind: e.kind ?? 'error', got });
