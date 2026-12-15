@@ -896,7 +896,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
   const tools = [
     {
       name: 'take_screenshot',
-      description: "Only for visuals (layout, images, colours). Call again EVERY time he asks to look; never reuse an old shot. target: 'front' (default for 'this'), app name or 'browser' even behind windows, 'window:<id>' from list_windows, 'screen' only if all needed.",
+      description: "Sees his screen, text and numbers too. Call EVERY time he asks; never answer unseen; say if it fails. target: 'front' (default for 'this'), app name or 'browser' even behind windows, 'window:<id>' from list_windows, 'screen' only if all needed.",
       parameters: z.object({ target: z.string().optional() }), execute: screenshot,
     },
     {
