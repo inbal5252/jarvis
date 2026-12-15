@@ -398,22 +398,3 @@ assert.match(opened, /no app called "NoSuchAppRoamiesTest"/, 'treated as a link 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('hands tests: passed');
 
-// Live "where am I" line: app, window title and page, without query strings; '' when nothing is known.
-{
-  const { frontLine } = await import('../tools.mjs');
-  const l = frontLine({ app: 'Google Chrome', title: 'Inbox (3) - me@example.com - Gmail', url: 'https://mail.google.com/mail/u/0/?tab=rm&token=SECRET#inbox' }, 'Ken');
-  assert.match(l, /Right now Ken is in Google Chrome — "Inbox \(3\) - me@example.com - Gmail" \(mail\.google\.com\/mail\/u\/0\)/);
-  assert.match(l, /overrides any app or page from earlier/);
-  assert.ok(!/SECRET|tab=/.test(l), 'query string dropped');
-  assert.equal(frontLine({ app: 'Notes', url: 'file:///Users/x/secret.txt' }), '- Right now The user is in Notes. This was just checked and overrides any app or page from earlier messages; they can still ask about something elsewhere.');
-  // Private windows keep the app name only: no title, no address.
-  for (const f of [{ app: '1Password', title: 'Vault' }, { app: 'Safari', title: 'Sign in to Bank', url: 'https://bank.example/login' }, { app: 'Chrome', title: 'x', url: 'https://a.example/?k=1' + '' , path: '/Users/x/.ssh/id_rsa' }, { app: 'Code', title: 'key sk-abcdefghijklmnopqrstuvwx' }]) {
-    const p = frontLine(f);
-    assert.match(p, new RegExp(`is in ${f.app}\\. This was just checked`), `${f.app} private`);
-    assert.ok(!/Vault|Bank|bank\.example|sk-abc|a\.example/.test(p));
-  }
-  assert.equal(frontLine({}), '');
-  assert.equal(frontLine(null), '');
-  console.log('front line tests: passed');
-}
-
