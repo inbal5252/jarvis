@@ -20,7 +20,7 @@ function mockWS(script) {
 const collect = async (it) => { const out = []; for await (const e of it) out.push(e); return out; };
 const script = (ws, m) => {
   if (m.setup) return ws.server({ setupComplete: {} });
-  if (m.clientContent?.turnComplete || m.realtimeInput?.audioStreamEnd) {
+  if (m.clientContent?.turnComplete || m.realtimeInput?.activityEnd) {
     ws.server({ serverContent: { inputTranscription: { text: 'what time' } } });
     ws.server({ serverContent: { inputTranscription: { text: ' is it' } } });
     ws.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: Buffer.from([1, 0, 2, 0]).toString('base64') } }] } } });
@@ -36,7 +36,7 @@ const mk = () => new GeminiLive({ getKey: async () => 'k', model: 'gemini-3.8-li
   const s = mk(), sent = [];
   const player = livePlayback({ emit: (m) => sent.push(m), id: 'p1' });
   const rec = liveRecorder(), ev = [];
-  await s.audioStart(); s.audioEnd(); // the mock answers the end of the stream
+  await s.audioStart(); s.sendAudio(Buffer.alloc(8)); s.audioEnd(); // the mock answers the end of the take
   for await (const e of liveEvents(s, '(Spoken to you live)', { player, audio: true })) { rec.add(e); ev.push(e); }
   assert.deepEqual(ev.filter((e) => e.type === 'live_heard').map((e) => e.text), ['what time', ' is it']);
   assert.ok(sent.some((m) => m.pcm), 'audio played');
@@ -101,7 +101,7 @@ const mk = () => new GeminiLive({ getKey: async () => 'k', model: 'gemini-3.8-li
 {
   const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
   assert.match(side, /liveAudio: true/); assert.match(side, /liveTranscript: true/);
-  assert.match(side, /muted: config\.liveAudio === false/);
+  assert.match(side, /muted: textOnly \|\| config\.liveAudio === false/);
   assert.match(side, /saveLiveTurn\(rec,/);
   assert.match(side, /s\.history = historyFrom\(session\.messages\)/);
   const panel = fs.readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');

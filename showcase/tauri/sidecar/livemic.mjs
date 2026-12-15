@@ -39,10 +39,11 @@ export function createLiveMic({ session, active, startTurn, log = () => {} }) {
       const s = session();
       open = false;
       if (!s) { drop(); return false; }
+      const silent = !spoke || took < 3200; // under 0.1 s: nothing to answer
+      if (silent) { drop(); s.discardAudio(); log('live_mic', { bytes: took, spoke }); return false; } // no activityEnd: the model would answer nothing
       flush(s);
       s.audioEnd();
       log('live_mic', { bytes: took, spoke });
-      if (!spoke || took < 3200) return false; // under 0.1 s: nothing to answer
       startTurn();
       return true;
     },

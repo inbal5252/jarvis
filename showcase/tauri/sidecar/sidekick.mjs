@@ -13,6 +13,7 @@ import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, isLiveModel, liveEvents,
 import { liveDeclarations, runLiveTool } from './livetools.mjs';
 import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
 import { historyFrom, liveRecorder } from './livehistory.mjs';
+import { chatMessages } from './chatfeed.mjs';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
@@ -90,7 +91,7 @@ import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals, ACTION_CLASSES } from './approvals.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
-import { pickPlanner } from './plannerpick.mjs';
+import { pickPlanner, pickSide } from './plannerpick.mjs';
 import { loadPersonal, seedPersonal } from './personal.mjs';
 import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
@@ -1288,10 +1289,10 @@ let credsBaseUrl;
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
-function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
+function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false } = {}) {
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
-  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter)).catch((e) => console.error('prompt', e))
+  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, textOnly)).catch((e) => console.error('prompt', e))
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
@@ -1448,8 +1449,13 @@ function applyPendingFold() {
 
 // ---------- the memory pass ----------
 // Facts come only from here: what the fold call returns, and a pass over a conversation as it ends.
+// A Live chat model can't do one-shot calls (it only supports bidiGenerateContent): those use a text model (plannerpick.mjs).
 async function sideRoute() {
-  return { provider: config.provider, model: config.model, cc: await claudeCodeRoute(), credsFor: (m) => credsFor(config.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING };
+  const r = pickSide({
+    provider: config.provider, model: config.model, isLive: isLiveModel, fallbacks: (config.fallbacks ?? []).map(parseSpec).filter(Boolean),
+    providers: [...signedIn].filter(([, on]) => on).map(([p]) => p), defaultModelOf: (p) => getDefaultModel(p)?.id, canPlan: crewSpec, tierOf: (id) => getModel(id)?.costTier, panel: PANEL,
+  });
+  return { provider: r.provider, model: r.model, cc: await claudeCodeRoute(r.provider), credsFor: (m) => credsFor(r.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING };
 }
 async function learnFacts(facts) {
   const added = [];
@@ -1759,10 +1765,12 @@ const missionDesk = newsDesk({
 const stir = () => { desk.stir(); missionDesk.stir(); };
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
-async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
+// textOnly: typed in the panel's Chat tab: the reply is text only, never spoken (a Live model's audio is dropped too).
+async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, textOnly = false) {
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
   turnHeard = '';
+  chatTyped = textOnly ? String(text) : '';
   nextMessageLearn(turnWords);
   skillsUsed.clear();
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
@@ -1794,9 +1802,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const byApp = !intro && (!!news || String(text).startsWith('(System'));
   turnByApp = byApp; // a turn the app started itself (news, reminders): nobody is necessarily there, so Instinct sends are held
   // A Gemini Live model speaks for itself: its audio goes straight to the overlay, not through the voice service.
-  const liveOut = onLiveModel() ? (speech.stop(), livePlayback({ emit: ui, stop: () => speech.stop(), id: `gl${requestNo + 1}-${Date.now().toString(36)}`, muted: config.liveAudio === false })) : null;
+  const liveOut = onLiveModel() ? (speech.stop(), livePlayback({ emit: ui, stop: () => speech.stop(), id: `gl${requestNo + 1}-${Date.now().toString(36)}`, muted: textOnly || config.liveAudio === false })) : null;
   const rec = liveRecorder(); let heardLive = '';
-  const voice = liveOut ?? (VOICE_ON() ? speech.start({ long: byApp && !!config.fishLongApp }) : (speech.stop(), null));
+  const voice = liveOut ?? (VOICE_ON() && !textOnly ? speech.start({ long: byApp && !!config.fishLongApp }) : (speech.stop(), null));
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
@@ -1886,7 +1894,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (liveOut) {
         rec.add(e); // the turn goes into the saved chat (saveLiveTurn)
         if (e.type === 'live_heard') { heardLive += e.text; turnHeard = heardLive; if (!historyId && heardLive.trim()) { try { historyId = retrying?.historyId ?? startTask({ instruction: heardLive.trim(), workspaceId: wsId(), source: 'live' }); setCurrentTask(historyId); } catch { historyId = null; } } if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
-        if (e.type === 'text_delta' && !liveTextOn()) continue; // transcript off: heard, not shown
+        if (e.type === 'text_delta' && !liveTextOn() && !textOnly) continue; // transcript off: heard, not shown
       }
       // Lookup turns count toward usage but aren't desktop actions or examples to learn from.
       if (e.type === 'tool_call_start' && e.name === LOAD_TOOLS) { lookups.add(e.toolCallId); continue; }
@@ -1896,6 +1904,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (launched) continue;
         if (hold != null) { hold += t; continue; }
         reply.push(t); if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
+        if (chatWatch) chatPush(); // the Chat tab shows the reply as it comes
       }
       else if (e.type === 'turn_end') {
         doneWriting();
@@ -1988,7 +1997,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (retryCount < 2 && firstFree(chainOrder(), limits).pick) {
         // The backup says how to give Roamies more of ChatGPT, since the error that would have isn't shown.
         const fix = explain('reply', err).where === 'chatgpt' ? chatGPTUsageHelp() : '';
-        retryNext = { text, image, note, byVoice, listenAfter, news, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1, fix } };
+        retryNext = { text, image, note, byVoice, listenAfter, news, textOnly, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1, fix } };
       }
     }
     if (retryNext) ui({ kind: 'agent', e: { type: 'done' } });
@@ -2030,7 +2039,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   }
   if (retryNext) {
     const r = retryNext; retryNext = null; retryInfo = r.info;
-    enqueue(r.text, { image: r.image, note: r.note, byVoice: r.byVoice, listenAfter: r.listenAfter, news: r.news });
+    enqueue(r.text, { image: r.image, note: r.note, byVoice: r.byVoice, listenAfter: r.listenAfter, news: r.news, textOnly: r.textOnly });
   }
 }
 const STALL_MS = 120_000;
@@ -2650,7 +2659,11 @@ function startJarvisUpdate() {
 // ---------- panel ----------
 // The panel that opens from the menu bar or tray icon: what's going on, memory and settings. It asks for the
 // state when it opens and gets it again after each change, at most once per tick, only while it's open.
-let panelOpen = false, panelQueued = false, panelAt = 0;
+// The Chat tab's streamed reply refreshes the panel at most every 150 ms (the state holds the whole conversation).
+let chatTimer = null;
+const chatPush = () => { if (chatTimer) return; chatTimer = setTimeout(() => { chatTimer = null; panel(); }, 150); };
+let chatTyped = ''; // what was typed in the Chat tab for the turn running (system-looking text starting with "(" is not blanked there)
+let panelOpen = false, panelQueued = false, panelAt = 0, chatWatch = false; // chatWatch: the Chat tab is showing, so the state carries its messages
 function panel() {
   if (!panelOpen || panelQueued) return;
   panelQueued = true;
@@ -2673,6 +2686,7 @@ function panelState() {
     workspace: wsInfo(),
     status: busy ? { state: 'busy', text: doing ?? 'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
     busy, canNew: !busy && !!session?.messages.length,
+    ...(chatWatch ? { chat: { messages: chatMessages(session?.messages, { pending: busy ? { user: turnWords || turnHeard || chatTyped, reply: lastReply } : null }) } } : {}),
     // The type-to-ask shortcut, for the Ask button's tooltip (none on Wayland).
     askKeys: HOTKEYS_OK ? writeSymbols() || null : null,
     // The Shortcuts page: the talk pairs, and the other shortcuts as people on this computer say them.
@@ -2891,14 +2905,14 @@ function shellAnswer(m) {
 // roamies --ask, or a tap of the typing shortcut. That tap opens it, or closes it when it's open, and what's sent
 // from it interrupts a reply that's still running, as talking over it does.
 let barAsk = null;
-function panelAsk({ id, text }) {
+function panelAsk({ id, text, chat = false }) {
   if (!Number.isSafeInteger(id)) return;
   const reply = (error) => send({ type: 'panel', msg: { kind: 'asked', id, error } });
   if (typeof text !== 'string' || !text.trim() || text.length > 2000) return reply('Enter a question of up to 2,000 characters.');
   if (busy || queued || loggingIn || onboarding || barAsk) return reply('Still busy. Try again in a moment.');
   if (!ensureModel()) { openPanel('model'); return reply('Sign in to an AI provider, then try again.'); }
   frontSoon = { at: Date.now(), p: whereNow() };
-  enqueue(text.trim());
+  if (chat === true) enqueue(text.trim(), { textOnly: true }); else enqueue(text.trim());
   reply(null);
 }
 async function typeToAsk({ interrupt = false, value = '' } = {}) {
@@ -3400,12 +3414,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
   else if (m.type === 'panel_ask') panelAsk(m);
+  else if (m.type === 'chat_watch') { chatWatch = m.on === true; panel(); }
   else if (m.type === 'camera_toggle') camera.set(typeof m.on === 'boolean' ? m.on : !camera.on);
   else if (m.type === 'camera_frame') camera.frame(m.data);
   else if (m.type === 'coach_stop') coach.stop('button');
   else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
-  else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
+  else if (m.type === 'panel_closed') { panelOpen = false; chatWatch = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
     const id = typeof m.kind === 'string' ? m.kind : m.provider;
     const label = PROVIDER_LABELS[m.provider] ?? m.provider;

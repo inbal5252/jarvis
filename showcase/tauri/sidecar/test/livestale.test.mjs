@@ -20,7 +20,7 @@ function mockWS({ script }) {
 const say = (sock, text) => { sock.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: Buffer.from(text).toString('base64') } }] }, outputTranscription: { text } } }); };
 const end = (sock) => sock.server({ serverContent: { turnComplete: true } });
 const collect = async (it) => { const out = []; for await (const e of it) out.push(e); return out; };
-const mk = (WS) => new GeminiLive({ getKey: async () => 'k', model: 'gemini-4-live', system: 's', WebSocketImpl: WS, silenceMs: 3000 });
+const mk = (WS, extra = {}) => new GeminiLive({ getKey: async () => 'k', model: 'gemini-4-live', system: 's', WebSocketImpl: WS, silenceMs: 3000, ...extra });
 const texts = (evs) => evs.filter((e) => e.type === 'text').map((e) => e.text).join('');
 const pcms = (evs) => evs.filter((e) => e.type === 'audio').map((e) => e.pcm.toString()).join('|');
 
@@ -74,7 +74,7 @@ const pcms = (evs) => evs.filter((e) => e.type === 'audio').map((e) => e.pcm.toS
 // an interrupted end is never treated as stale
 {
   const WS = mockWS({ script: (s, m) => { if (m.setup) s.server({ setupComplete: {} }); else if (m.clientContent) setTimeout(() => s.server({ serverContent: { interrupted: true } }), 20); } });
-  const live = mk(WS);
+  const live = mk(WS, { staleEndMs: 5 });
   const evs = await collect(live.turn('hi'));
   assert.deepEqual(evs.map((e) => e.type), ['interrupted']);
   live.close();

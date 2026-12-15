@@ -221,7 +221,7 @@ assert.match(LIVE_NOTE, /camera/);
 {
   const WS = mockWS({ script: (s, m) => {
     if (m.setup) return s.server({ setupComplete: {} });
-    if (m.realtimeInput?.audioStreamEnd) { s.server({ serverContent: { inputTranscription: { text: 'hello there' } } }); s.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: Buffer.alloc(4).toString('base64') } }] }, outputTranscription: { text: 'Hi!' } } }); s.server({ serverContent: { turnComplete: true } }); }
+    if (m.realtimeInput?.activityEnd) { s.server({ serverContent: { inputTranscription: { text: 'hello there' } } }); s.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: Buffer.alloc(4).toString('base64') } }] }, outputTranscription: { text: 'Hi!' } } }); s.server({ serverContent: { turnComplete: true } }); }
   } });
   const s = mk(WS);
   let turns = 0;
@@ -234,14 +234,14 @@ assert.match(LIVE_NOTE, /camera/);
   assert.equal(await mic.end({ spoke: true }), true);
   assert.equal(turns, 1);
   const sock = WS.made[0];
-  assert.deepEqual(kinds(sock), ['setup', 'realtimeInput.audio', 'realtimeInput.audio', 'realtimeInput.audio', 'realtimeInput.audioStreamEnd']);
-  assert.equal(sock.sent[1].realtimeInput.audio.mimeType, 'audio/pcm;rate=16000');
-  assert.equal(sock.sent[1].realtimeInput.audio.data, chunk);
+  assert.deepEqual(kinds(sock), ['setup', 'realtimeInput.activityStart', 'realtimeInput.audio', 'realtimeInput.audio', 'realtimeInput.audio', 'realtimeInput.activityEnd']);
+  assert.equal(sock.sent[2].realtimeInput.audio.mimeType, 'audio/pcm;rate=16000');
+  assert.equal(sock.sent[2].realtimeInput.audio.data, chunk);
   const out = [], player = livePlayback({ emit: (m) => out.push(m), stop: () => {}, id: 'm' });
   const ev = await collect(liveEvents(s, AUDIO_TURN_TEXT, { player, audio: true }));
   assert.deepEqual(ev.map((e) => e.type), ['live_heard', 'text_delta', 'turn_end']);
   assert.equal(out.filter((m) => m.pcm).length, 1);
-  assert.equal(sock.sent.length, 5, 'an audio turn sends nothing itself');
+  assert.equal(sock.sent.length, 6, 'an audio turn sends nothing itself');
   assert.deepEqual(s.history.at(-1), { user: 'hello there', model: 'Hi!' });
   s.close();
 }

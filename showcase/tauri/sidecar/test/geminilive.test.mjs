@@ -158,7 +158,7 @@ assert.equal(closeMessage(1000, '').kind, 'closed');
   const ac = new AbortController(), s2 = mk(WS);
   setTimeout(() => ac.abort(), 20);
   assert.deepEqual(await collect(s2.turn('hi', { signal: ac.signal })), []);
-  assert.equal(WS.made.at(-1).readyState, 3);
+  assert.equal(WS.made.at(-1).readyState, 3, 'a stopped typed turn closes the socket, so its old answer cannot reach the next one');
 }
 
 // Agent-shaped events and playback messages.

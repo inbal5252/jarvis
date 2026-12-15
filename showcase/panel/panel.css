@@ -526,3 +526,22 @@ body .px::before { clip-path: none; border-radius: calc(var(--radius) - 1px); co
   .page-body { gap: 8px; }
   .page-body .mhead { gap: 0 8px; }
 }
+
+/* Chat: type to him here, he answers in text. His messages on the left, yours on the right, newest at the bottom. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pane > .chat { flex: 1 1 0; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.chat-list { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 8px; overflow-y: auto; list-style: none; border-radius: 12px; border: 1px solid var(--line); background: var(--rail); }
+.chat-list:focus-visible, .chat-box:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chat-list .msg { max-width: 86%; padding: 8px 12px; border-radius: 12px; overflow-wrap: anywhere; }
+.chat-list .msg p { margin: 0; white-space: pre-wrap; }
+.chat-list .msg.me { align-self: flex-end; background: var(--accent); color: var(--accent-ink); }
+.chat-list .msg.bot { align-self: flex-start; background: var(--clear); color: var(--ink); }
+.chat-list .msg.pending { opacity: .85; }
+.chat-list .chat-empty { margin: auto; padding: 16px; text-align: center; color: var(--ink-3); }
+.chat-busy { flex: none; margin: 0; color: var(--ink-3); font-size: var(--t-small); }
+.chat-busy[hidden], #chat-stop[hidden] { display: none; }
+.chat-box { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 12px; border: 1px solid var(--line-hi); background: var(--rail); }
+#chat-input { min-width: 0; flex: 1; max-height: 8em; padding: 0; resize: none; font: inherit; font-stretch: 87.5%; color: var(--ink); background: none; border: none; outline: none; }
+#chat-input::placeholder { color: var(--ink-3); }
+.chat-box .btn { height: 38px; flex: none; }
+#chat-send { width: 38px; padding: 0; }

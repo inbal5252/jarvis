@@ -43,8 +43,8 @@ export function liveRecorder() {
   };
 }
 
-const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p) => p?.type === 'text').map((p) => p.text ?? '').join('') : '');
-const unstamp = (t) => t.replace(/^\s*\[[^\]\n]{4,80}\]\s*/, '').replace(/\n\([^)\n]*\)\s*$/, '').trim();
+export const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p) => p?.type === 'text').map((p) => p.text ?? '').join('') : '');
+export const unstamp = (t) => t.replace(/^\s*\[[^\]\n]{4,80}\]\s*/, '').replace(/\n\([^)\n]*\)\s*$/, '').trim();
 
 /** The last `n` exchanges of the saved chat as Live's replay history: [{ user, model }], whoever answered them. */
 export function historyFrom(messages, n = 8) {
