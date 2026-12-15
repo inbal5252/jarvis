@@ -153,7 +153,15 @@ const isYes = (v) => v === true || v === 'Allow';
 export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH.approvalMs, off = () => [] } = {}) {
   const live = new Map(); // missionId -> { classes: Map<class, usesSoFar> }
 
-  const begin = (missionId) => { live.set(missionId, { classes: new Map() }); };
+  // unattended: a scheduled run with nobody there. It is never asked and never granted a class; whatever would have needed a
+  // yes is refused and kept in held(), so it can be reported when Inbal is back. (Capped, no duplicates.)
+  const begin = (missionId, { unattended = false } = {}) => { live.set(missionId, { classes: new Map(), unattended: !!unattended, held: [] }); };
+  const held = (missionId) => (live.get(missionId)?.held ?? []).map((h) => ({ ...h }));
+  const hold = (st, cls, question) => {
+    const q = String(question ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (st.held.length < 10 && !st.held.some((h) => h.cls === cls && h.question === q)) st.held.push({ cls, question: q });
+    return false;
+  };
   const end = (missionId) => { live.delete(missionId); };
   const granted = (missionId) => [...(live.get(missionId)?.classes.keys() ?? [])];
 
@@ -189,10 +197,12 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
     const { cls, clipped } = classify(question, { command, reason });
     if (!cls) {
       if (!always && skipAllow) return true;
+      if (st.unattended) return hold(st, 'other', question);
       return askOnce({ placeholder: question, choices: ['Allow', "Don't allow"], always: true, mission: { cls: null } }, signal);
     }
     // A class the user switched off in settings never asks (BLOCKed steps are refused before they get here).
     if (new Set(off() ?? []).has(cls)) return true;
+    if (st.unattended) return hold(st, cls, question); // checked before any grant: an unattended run has none
     if (st.classes.has(cls) && st.classes.get(cls) < perClassCap) { st.classes.set(cls, st.classes.get(cls) + 1); return true; }
     const yes = await askOnce({ placeholder: `${question}${clipped ? ' This is a long command that may change or remove files.' : ''} Allow ${cls} actions for the rest of this mission?`, choices: ['Allow', "Don't allow"], always: true, mission: { cls } }, signal);
     if (!yes || live.get(missionId) !== st) return false; // said no, or the mission ended while the question was open
@@ -200,5 +210,5 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
     return true;
   }
 
-  return { begin, end, granted, decide };
+  return { begin, end, granted, held, decide };
 }

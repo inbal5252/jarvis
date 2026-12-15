@@ -79,7 +79,7 @@ import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './skills.mjs';
-import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
+import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
@@ -87,6 +87,7 @@ import { z } from 'zod';
 import { startTask, finishTask, setCurrentTask, logCurrent, logEvent, taskStatus, sweepStale, listTasks } from './taskhistory.mjs';
 import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals, ACTION_CLASSES } from './approvals.mjs';
+import { createScheduler } from './scheduler.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
 import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
@@ -762,6 +763,8 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink
   workdir: WORKDIR,
   pointScale: () => pointScale(config.model ?? ''),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
+  // Looked up when a tool runs (the real scheduler is made further down, once the missions exist).
+  scheduler: { schedule: async (a) => { const id = await scheduler.schedule(a); scheduleJobs(); panel(); return id; }, get: (id) => scheduler.get(id), list: () => scheduler.list(), cancel: async (id) => { const j = await scheduler.cancel(id); scheduleJobs(); panel(); return j; } },
   skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); } },
   saveAvatarPin: (pin) => { if (pin) config.avatarPin = pin; else delete config.avatarPin; saveConfig(); },
   // web_search's side search runs on the chat's own Anthropic sign-in; other providers use the keyless engines.
@@ -3576,9 +3579,15 @@ function jobRow(j) {
     : a?.result?.outcome ? `Last: ${a.result.outcome}` : a?.state === 'failed' ? `Last run failed${a.reason ? `: ${a.reason}` : ''}` : `Last ran ${fmtWhen(j.lastRunAt)}`;
   return { id: j.id, title: j.title, paused: !!j.paused, next: j.paused ? 'Paused' : j.due != null ? fmtWhen(j.due) : 'No next run', repeat: j.repeat ? repeatLabel(j.repeat) : '', last, bad: !!j.lastError || a?.state === 'failed' };
 }
+// Reminders, scheduled research and checks (scheduler.mjs): spoken as plain facts, so a reminder never waits on the chat model.
+const scheduler = createScheduler({
+  missions, userName, notify: async (text) => { speakLine(String(text).slice(0, 500), 'happy'); panel(); },
+  history: { startTask, logEvent, finishTask },
+});
 async function jobTick() {
   if (onboarding) return;
-  for (const j of await takeDueJobs()) await runJob(j);
+  await scheduler.tick((j) => runJob(j)); // jobs made before kinds existed still start a background agent
+  panel();
 }
 // Like the reminders: sleeps until the next job is due, capped at a minute so sleep and clock changes are noticed.
 let jobTimer = null;
