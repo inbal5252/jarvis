@@ -6,6 +6,7 @@
 //   which tools Live is *offered* (LIVE_EXCLUDED, LIVE_PRIORITY) and adapts shapes: zod/JSON schema → Gemini's schema subset, and a tool's
 //   result (text and image blocks) → a toolResponse plus realtime frames (a toolResponse can't carry an image).
 import { redactValue, environmentSecrets, resolveToolSchema } from '@kenkaiiii/gg-ai';
+import { redactSensitive } from './sensitive.mjs';
 
 // Offered to Live: everything the normal chat agent has (owner decision: Live does what the other models do). The set is
 // a deny list, not an allow list, so a tool added to tools.mjs, agents.mjs or mcp.mjs is offered to Live too. Nothing is
@@ -130,7 +131,7 @@ export async function runLiveTool(tools, call, { signal, allow = null } = {}) {
     const content = typeof raw === 'string' ? raw : raw?.content;
     const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
     const images = blocks.filter((b) => b?.type === 'image' && b.data).map((b) => ({ mimeType: b.mediaType || 'image/jpeg', data: b.data }));
-    let text = redactValue(blocks.filter((b) => b?.type === 'text').map((b) => b.text).join('\n'), secrets());
+    let text = redactSensitive(blocks.filter((b) => b?.type === 'text').map((b) => b.text).join('\n'), secrets()); // keys and card numbers go; phone numbers, prices and the like stay readable
     if (text.length > TEXT_CAP) text = `${text.slice(0, TEXT_CAP)}\n…(${text.length - TEXT_CAP} more characters)`;
     if (images.length) text = `${text ? `${text}\n` : ''}${images.length === 1 ? 'The picture' : 'The pictures'} just came in as live video: look at what you see now.`;
     return { text: text || 'Done.', isError: false, images };

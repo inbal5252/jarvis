@@ -2,8 +2,9 @@
 // lasting facts about the user, and the skill pass that keeps a how-to from a request that took many steps. One tool-less turn each, on the cheaper summary model, on this computer's
 // own sign-in. What comes back is redacted and checked before anything is stored.
 import { Agent } from '@kenkaiiii/gg-agent';
-import { REDACTION_MARKER, environmentSecrets, redactText } from '@kenkaiiii/gg-ai';
+import { REDACTION_MARKER, environmentSecrets } from '@kenkaiiii/gg-ai';
 import { getLowestThinkingLevel, getModel, getSummaryModel } from '@kenkaiiii/gg-core';
+import { hasSensitiveNumber, redactSensitive } from './sensitive.mjs';
 import { ClaudeCodeAgent } from './claudecode.mjs';
 import { agentEvents } from './agentstream.mjs';
 
@@ -112,9 +113,9 @@ export function memoryInput({ facts, turns }) {
 // ---------- reading the reply ----------
 
 let secrets;
-const redact = (t) => redactText(String(t), { secrets: (secrets ??= environmentSecrets(process.env)) });
-// Things redactText doesn't know (it catches keys and tokens): card-like digit runs and named secrets.
-const SECRETISH = /\b(?:\d[ -]?){12,19}\b|\b(?:password|passcode|passphrase|pin code|api key|secret key|access token|2fa code|one-time code)\b/i;
+const redact = (t) => redactSensitive(String(t), { secrets: (secrets ??= environmentSecrets(process.env)) });
+// Named secrets; card numbers and SSNs are caught by hasSensitiveNumber (a phone number or order number is an ordinary fact).
+const SECRETISH = /\b(?:password|passcode|passphrase|pin code|api key|secret key|access token|2fa code|one-time code)\b/i;
 
 export function jsonOf(text) {
   const raw = String(text ?? '').replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '');
@@ -127,7 +128,7 @@ function cleanFacts(list, knownIds) {
   return list.flatMap((f) => {
     if (!f) return [];
     const t = redact(typeof f === 'string' ? f : f?.text ?? '').replace(/\s+/g, ' ').trim();
-    if (t.length < 3 || t.length > 240 || t.includes(REDACTION_MARKER) || SECRETISH.test(t)) return [];
+    if (t.length < 3 || t.length > 240 || t.includes(REDACTION_MARKER) || SECRETISH.test(t) || hasSensitiveNumber(t)) return [];
     const replaces = typeof f?.replaces === 'string' && known.has(f.replaces) ? f.replaces : undefined;
     return [replaces ? { text: t, replaces } : { text: t }];
   });
