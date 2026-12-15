@@ -352,7 +352,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -1428,6 +1428,28 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       name: 'list_jobs', description: 'List the scheduled jobs: when each runs next, how often, and its last run.',
       parameters: z.object({}),
       execute: async () => jobsText(fmtWhen) || 'No scheduled jobs.',
+    }] : []),
+    ...(scheduler ? [{
+      name: 'schedule_task',
+      description: `Schedule a reminder, a research job or a check for later or on repeat; it survives restarts. kind: reminder (just tells ${userName}; no agents), research or check (run as a background mission with no one there: a step needing approval is held and reported, never approved). instruction: self-contained. Give exactly one of when (an ISO local time like 2026-12-20T09:00:00; work out the date yourself, never pass words like "tomorrow") or cron (5 fields, local time, like "0 8 * * 1-5"). every (daily, weekly, weekdays, "every 2 hours") only with when. Never more often than every 15 minutes. After it succeeds say in ONE sentence what and when. cancel_scheduled needs no approval.`,
+      parameters: z.object({
+        kind: z.enum(['reminder', 'research', 'check']), instruction: z.string().min(1).max(2000), when: z.string().max(40).optional(), cron: z.string().max(60).optional(),
+        every: z.string().max(40).optional(), workspaceId: z.string().max(40).optional(),
+      }),
+      execute: async (args) => {
+        const id = await scheduler.schedule(args);
+        const j = scheduler.get(id);
+        const what = `${{ reminder: 'remind you', research: 'research', check: 'check' }[j.kind]}: ${j.brief.length > 80 ? `${j.brief.slice(0, 79)}…` : j.brief}`;
+        return `Done, ${userName}: I'll ${what}, ${j.cron ? `on schedule "${j.cron}", next ${fmtWhen(j.due)}` : j.repeat ? `${repeatLabel(j.repeat)} starting ${fmtWhen(j.due)}` : `at ${fmtWhen(j.due)}`} (id ${id}).`;
+      },
+    }, {
+      name: 'list_scheduled', description: 'List scheduled reminders, research jobs and checks: when each runs next, how often, whether it is paused and how it last went.',
+      parameters: z.object({}),
+      execute: async () => jobsText(fmtWhen, scheduler.list()) || 'Nothing is scheduled.',
+    }, {
+      name: 'cancel_scheduled', description: 'Cancel a scheduled task by id (also a paused one). Never needs approval.',
+      parameters: z.object({ id: z.string().max(12) }),
+      execute: async ({ id }) => { const j = await scheduler.cancel(id); return `Cancelled "${j.title}".`; },
     }] : []),
     ...(skills ? [{
       name: 'use_skill',
