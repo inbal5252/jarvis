@@ -6,13 +6,14 @@ import { GeminiLive, SCREEN_TOOLS, announcesAction, announcesLook, screenIntent 
 // ---- the pure intent checks ----
 for (const t of ['what is on my screen', "What's on the screen right now?", 'what am I doing', 'What am I looking at?', 'what do you see', 'can you see this',
   'look at this', 'look at the chart', 'can you read this', 'please read it', 'what does that say', "what's on my page", 'what is the total on this spreadsheet',
-  'the number on the screen', 'take a screenshot', 'is this window the right one', 'what is in my display']) assert.equal(screenIntent(t), true, t);
+  'the number on the screen', 'take a screenshot', 'what is in this window', 'what is in my display']) assert.equal(screenIntent(t), true, t);
 for (const t of ['what is my favorite color', 'how do I look at the camera', 'tell me a joke', 'what time is it', 'I read it yesterday', 'open Safari', 'what is the weather', '', null, 'how are you doing']) assert.equal(screenIntent(t), false, String(t));
-for (const t of ['Let me look at your screen.', "Let me check your screen", "I'm inspecting your screen now", "I'm taking a look", 'One moment, let me see what is on it', 'Hold on, I will check that', 'Give me a second to look', "I'll take a look at it"]) assert.equal(announcesLook(t), true, t);
+for (const t of ['Let me look at your screen.', "Let me check your screen", "I'm inspecting your screen now", "I'm taking a look", 'One moment, let me look at the screen', 'Hold on, I will check that', 'Give me a second to look at your screen', "I'll take a look at it"]) assert.equal(announcesLook(t), true, t);
 for (const t of ['Blue is my favorite.', "I'm looking forward to it", 'Let me know if you need more', 'The screen shows a chart.', 'One moment please', '']) assert.equal(announcesLook(t), false, t);
 for (const t of ['Let me search for that.', "I'll open Safari now", "I'm going to send the email"]) assert.equal(announcesAction(t), true, t);
 for (const t of ['Let me look at your screen', 'Sure, it is noon.', 'Let me know']) assert.equal(announcesAction(t), false, t);
-assert.ok(['take_screenshot', 'get_context', 'read_window', 'desktop_snapshot', 'look', 'see_photo'].every((n) => SCREEN_TOOLS.has(n)));
+assert.ok(!SCREEN_TOOLS.has('get_context'));
+assert.ok(['take_screenshot', 'read_window', 'desktop_snapshot', 'look', 'see_photo'].every((n) => SCREEN_TOOLS.has(n)));
 
 // ---- with a scripted socket ----
 function mockWS(script) {

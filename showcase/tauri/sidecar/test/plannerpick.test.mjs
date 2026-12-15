@@ -35,6 +35,6 @@ assert.deepEqual(pickSide({ ...base, provider: 'anthropic', model: 'claude-sonne
 assert.deepEqual(pickSide({ ...base, provider: 'gemini', model: 'gemini-4-live', isLive, providers: ['gemini'], defaultModelOf: () => 'gemini-text' }), { provider: 'gemini', model: 'gemini-text' });
 assert.deepEqual(pickSide({ ...base, provider: 'gemini', model: 'gemini-4-live', isLive, providers: ['gemini', 'anthropic'], defaultModelOf: (p) => (p === 'gemini' ? 'gemini-4-live' : 'claude-sonnet') }), { provider: 'anthropic', model: 'claude-sonnet' }, 'a Live default is skipped');
 assert.deepEqual(pickSide({ ...base, provider: 'gemini', model: 'gemini-4-live', isLive, fallbacks: [{ provider: 'anthropic', model: 'claude-opus' }] }), { provider: 'anthropic', model: 'claude-opus' });
-assert.throws(() => pickSide({ ...base, provider: 'gemini', model: 'gemini-4-live', isLive }), /Live voice models can't plan/);
+assert.throws(() => pickSide({ ...base, provider: 'gemini', model: 'gemini-4-live', isLive }), /Live voice models can't do this/);
 assert.match(readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8').match(/async function sideRoute\(\) \{[\s\S]*?\n\}/)[0], /pickSide\(/);
 console.log('plannerpick ok');

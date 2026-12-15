@@ -61,45 +61,69 @@ export function closeMessage(code, reason = '') {
 
 const sleepless = (t) => { t?.unref?.(); return t; };
 
-/** Tools that look at his screen (or the camera): until one has run this turn, what the model says about the screen is a guess. */
-export const SCREEN_TOOLS = new Set(['take_screenshot', 'get_context', 'read_window', 'desktop_snapshot', 'look', 'see_photo']);
+/** Tools that look at his screen (or the camera): until one has run this turn, what the model says about the screen is a guess.
+ * get_context is not one: it names the app and window, not what is in them. */
+export const SCREEN_TOOLS = new Set(['take_screenshot', 'read_window', 'desktop_snapshot', 'look', 'see_photo']);
+const NEUTRAL_TOOLS = new Set(['get_context']); // neither a look nor an action: it does not end the hold on a screen question
 
-/** Tools that take a fresh picture of the screen, and tools whose coordinates or targets come from such a picture. */
+/** Tools that take a fresh picture of the screen. */
 export const SHOT_TOOLS = new Set(['take_screenshot', 'read_window', 'desktop_snapshot']);
-export const SCREEN_DEPENDENT = new Set(['draw', 'click_at', 'pointer_drag', 'act_in_app', 'window_control', 'do_on_screen']);
+/** Tools that can act on screen coordinates (from the latest screenshot). Whether a call needs a picture depends on its arguments. */
+export const SCREEN_DEPENDENT = new Set(['draw', 'click_at', 'pointer_drag', 'act_in_app']);
+const isPoint = (o) => o && typeof o === 'object' && Number.isFinite(o.x) && Number.isFinite(o.y) && o.text == null && o.id == null;
+const hasPoint = (v) => Array.isArray(v) ? v.some(hasPoint) : v && typeof v === 'object' ? Object.entries(v).some(([k, x]) => ((k === 'at' || k === 'to' || k === 'tie') && isPoint(x)) || hasPoint(x)) : false;
+/** True when this call places something by screen coordinates, so it needs a screenshot from this turn. Text, id and label placement does not. */
+export function needsPicture(name, args) {
+  if (name === 'click_at' || name === 'pointer_drag') return true;
+  if (name === 'act_in_app') return (args?.steps ?? []).some((st) => st && (st.do === 'click_at' || Number.isFinite(st.x) || Number.isFinite(st.y)));
+  if (name === 'draw') return hasPoint(args?.beats) || hasPoint(args?.edit);
+  return false;
+}
 export const STALE_LOOK = /Look again first|before the user's latest message/i; // a tool refused to act on an old picture
 const NEEDS_SHOT = 'You have not looked at his screen this turn, so this was not run. Call take_screenshot first, then redo it using what you see.';
 
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ');
-const SCREEN_ASKS = [
-  /\b(on|in|from|at|of|about) (my|the|this|his|your) (screen|display|monitor)\b/,
-  /\b(my|the|this|his|your) (screen|display|monitor)\b/,
+// Asks that name the screen, display or window.
+const EXPLICIT_ASKS = [
+  /\b(on|in|from) (my|the|this|your) (screen|display|monitor)\b/,
+  /\b(look at|read|check|describe|summari[sz]e|see|show me) (my|the|this|your) (screen|display|monitor)\b/,
   /\bscreen ?shot\b/,
-  /\b(this|that|my|the|current|front|open) window\b/,
-  /\bwhat (am i|i'm|are we|are you) (doing|looking at|working on|reading|watching)\b/,
+  /\bwhat('?s| is| are) (in|on) (this|that|my|the|the front|the current) window\b/,
+  /\b(look at|read|check|describe|summari[sz]e) (this|that|my|the|the front|the current) window\b/,
+];
+// Asks that point at "this" without naming the screen (with the camera on they may mean what he is holding up).
+const GENERIC_ASKS = [
+  /\bwhat (am i|i'm|are we) (doing|looking at|working on|reading|watching)\b/,
   /\bwhat (do|can|did) you see\b/,
-  /\bcan you (still |also )?see\b/,
+  /\bcan you (still |also )?see (this|that|it|what)\b/,
   /\blook at (this|that|these|those|it)\b/,
   /\blook at (my|the) (page|tab|chart|graph|doc|document|email|code|error|file|image|picture|photo|slide|table|numbers?|spreadsheet|site|website|app|desktop)\b/,
-  /(^|[.?!,;] ?|\b(can|could|would|will) you (please )?|\bplease )read (this|that|it)\b/,
+  /(^|[.?!,;] ?|\b(can|could|would|will) you (please )?|\bplease )read (this|that|it)\b(?! (to me|out|aloud|back|for me))/,
   /\bwhat does (this|that|it) say\b/,
-  /\bwhat('?s| is) (on|in) (my|the|this|that) (page|tab|window|app|sheet|spreadsheet|desktop|chart|doc|document)\b/,
+  /\bwhat('?s| is) (on|in) (my|the|this|that) (page|tab|app|sheet|spreadsheet|desktop|chart|doc|document)\b/,
   /\bwhat('?s| is) on (it|there|here)\b/,
   /\b(numbers?|total|price|amount|balance|figures?|value|text|words?|error|message|title) (on|in) (my|the|this|that) (page|tab|window|app|sheet|spreadsheet|chart|doc|document)\b/,
 ];
-/** True when what he said (the heard transcript, or the typed text) is a question about what is on his screen. */
-export function screenIntent(words) { const t = norm(words); return !!t && SCREEN_ASKS.some((re) => re.test(t)); }
+const SCREEN_ACTIONS = /\b(lock|unlock|dim|brighten|brightness|dark mode|light mode|night shift|mirror|record|share|cast|sleep|turn (on|off|up|down)|resolution|rotate|resize|minimi[sz]e|maximi[sz]e)\b/;
+/** True when what he said (the heard transcript, or the typed text) is a question about what is on his screen. With the
+ * camera on only asks that name the screen count: "what do you see" may be about what he holds up. */
+export function screenIntent(words, { camera = false } = {}) {
+  const t = norm(words);
+  if (!t || SCREEN_ACTIONS.test(t)) return false;
+  return EXPLICIT_ASKS.some((re) => re.test(t)) || (!camera && GENERIC_ASKS.some((re) => re.test(t)));
+}
 
-const LOOK_VERBS = /\b(let me|i'?ll|i will|i'm going to|i am going to|gonna|allow me to) (just |quickly |first )?(look|inspect|take a look|have a look|glance|peek)\b/;
-const CHECK_VERBS = /\b(let me|i'?ll|i will|i'm going to|i am going to|gonna|allow me to) (just |quickly |first )?(check|see) (your |the |his )?(screen|display|monitor|window|that|this|it|what|again|out)\b/;
-const IM_LOOKING = /\bi'?m (inspecting|looking(?! forward)|taking a look|having a look|examining)\b|\bi'?m checking (your |the )?(screen|display|monitor|window|that|this|it)\b/;
+const WHO = "(let me|i'?ll|i will|i'm going to|i am going to|gonna|allow me to)";
+const LOOK_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(look(?! (up|into|for|forward|after|out|around|through))|take a look|have a look|glance|peek|inspect)\\b`);
+const CHECK_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(check|see) (your |the |his )?(screen|display|monitor|window|that|this|it|again)\\b`);
+const IM_LOOKING = /\bi'?m (inspecting|looking(?! (forward|into|up|for|after|around))|taking a look|having a look|examining)\b|\bi'?m checking (your |the )?(screen|display|monitor|window|that|this|it)\b/;
 const WAIT_WORDS = /\b(one moment|hold on|give me a (second|moment|sec)|just a (second|moment|sec))\b/;
 /** True when the model's own words say it is about to look at (or is looking at) the screen. */
 export function announcesLook(transcript) {
   const t = norm(transcript);
-  return !!t && (LOOK_VERBS.test(t) || CHECK_VERBS.test(t) || IM_LOOKING.test(t) || (WAIT_WORDS.test(t) && /\b(screen|look|check|see|inspect)/.test(t)));
+  return !!t && (LOOK_VERBS.test(t) || CHECK_VERBS.test(t) || IM_LOOKING.test(t) || (WAIT_WORDS.test(t) && /\b(screen|display|window|look at|take a look)\b/.test(t)));
 }
-const ACTION_VERBS = /\b(let me|i'?ll|i will|i'm going to|i am going to|gonna|allow me to) (just |quickly |first )?(search|look up|open|find|send|create|write|run|set|play|book|schedule|draft|click|type|launch|start|get|pull up|fetch|add|remind|save|delete|move|call|text|email|do that|try)\b/;
+const ACTION_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(search|look up|look into|look for|see what|open|find|send|create|write|run|play|book|schedule|draft|click|type|launch|pull up|fetch|remind|save|delete|move|call|text|email)\\b|\\bi'?m (looking (into|up|for)|searching|working on)\\b`);
 /** True when the model says it will do something (not look at the screen). */
 export function announcesAction(transcript) { const t = norm(transcript); return !!t && !announcesLook(t) && ACTION_VERBS.test(t); }
 
@@ -109,8 +133,8 @@ class Inbox {
   push(x) { x.ts = Date.now(); if (this.waiting) { const w = this.waiting; this.waiting = null; w(x); } else this.items.push(x); }
   /** Drops what an earlier turn left behind (late audio, a late turnComplete, tool notes); setup, close and error stay. */
   dropStale() { this.items = this.items.filter((x) => x.t === 'setup' || x.t === 'close' || x.t === 'error'); }
-  /** Drops what was produced before `ts` (an answer to a take that had not ended yet); setup, close and error stay. */
-  dropBefore(ts) { this.items = this.items.filter((x) => x.ts >= ts || x.t === 'setup' || x.t === 'close' || x.t === 'error'); }
+  /** Drops what was produced before `ts` (an answer to a take that had not ended yet); setup, close, error and his words stay. */
+  dropBefore(ts) { this.items = this.items.filter((x) => x.ts >= ts || x.t === 'heard' || x.t === 'setup' || x.t === 'close' || x.t === 'error'); } // his own words (heard) stream in while he talks: they are this turn's
   next(ms, signal) {
     if (this.items.length) return Promise.resolve(this.items.shift());
     return new Promise((resolve) => {
@@ -127,14 +151,15 @@ export class GeminiLive {
   /**
    * getKey(): async → the API key (called on every connect; never stored on disk or logged).
    * model, voice, system: the session's setup. log(kind, data): no secrets are ever passed to it.
-   * textMode: how a turn's text goes in: 'clientContent' (turns + turnComplete, default) or 'realtimeInput'.
+   * textMode: how a turn's text goes in: 'clientContent' (turns + turnComplete, default) or 'realtimeInput' (not meant for
+   * manualActivity: with automatic detection off a realtimeInput text is not inside an activity, so it may never be answered).
    */
   constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
     modelPrefix = 'models/', connectMs = CONNECT_MS, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true }) {
     Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs, staleEndMs, manualActivity });
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
-    this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0;
+    this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0; this.takeWs = null;
   }
 
   get open() { return !!this.ws && this.ws.readyState === 1 && !this.goAway; }
@@ -292,6 +317,7 @@ export class GeminiLive {
   rotateSoon() {
     const recent = Date.now() - this.active < this.idleMs;
     if (this.rotating || this.closed || !recent || !(this.frames?.on?.() || this.micOn)) return;
+    if (this.act || (this.ws && this.ws === this.takeWs && Date.now() - this.cutAt < 10_000)) return; // never swap the socket under a take or the answer to one
     this.rotating = true;
     sleepless(setTimeout(async () => {
       try { if (!this.turning && !this.closed) { await this.connect(); this.idle = sleepless(setTimeout(() => this.closeSocket(), Math.max(1000, this.idleMs - (Date.now() - this.active)))); } }
@@ -302,7 +328,7 @@ export class GeminiLive {
 
   // ---- microphone ----
   /** Opens the socket if needed, ready for sendAudio. */
-  async audioStart(signal) { clearTimeout(this.idle); this.closed = false; this.micOn = true; this.active = Date.now(); if (!this.open) await this.connect(signal); if (!this.turning) this.inbox?.dropStale(); /* a new take: nothing of the last answer is for it (but never what a running answer still needs: tool results, its end) */ }
+  async audioStart(signal) { clearTimeout(this.idle); this.closed = false; this.micOn = true; this.active = Date.now(); try { if (!this.open) await this.connect(signal); } catch (e) { this.micOn = false; throw e; } if (!this.turning) this.inbox?.dropStale(); /* a new take: nothing of the last answer is for it (but never what a running answer still needs: tool results, its end) */ }
   /** One chunk of 16 kHz 16-bit mono PCM (a Buffer). False when the socket isn't open. */
   sendAudio(pcm) {
     if (!this.open || !pcm?.length) return false;
@@ -312,7 +338,7 @@ export class GeminiLive {
   }
   /** The owner let go: ends the activity (push-to-talk), or flushes the server's detector in automatic mode. */
   audioEnd() {
-    this.micOn = false; this.active = this.sentAt = Date.now();
+    this.micOn = false; this.active = this.sentAt = Date.now(); this.takeWs = this.ws;
     if (this.manualActivity) {
       if (this.act) { this.act = false; this.cutAt = Date.now(); if (this.open) this.send({ realtimeInput: { activityEnd: {} } }); } // anything made before this is not the answer
     } else if (this.open) this.send({ realtimeInput: { audioStreamEnd: true } });
@@ -332,7 +358,7 @@ export class GeminiLive {
 
   // Answers the model's function calls: one toolResponse per toolCall message, after any pictures (as video frames).
   sendToolResults(results) {
-    if (!this.open) return;
+    if (!this.ws || this.ws.readyState !== 1) return; // also while a goAway socket finishes its answer
     for (const r of results) for (const img of r.images ?? []) this.send({ realtimeInput: { video: { mimeType: img.mimeType, data: img.data } } });
     this.send({ toolResponse: { functionResponses: results.map((r) => ({ id: r.id, name: r.name, response: r.isError ? { error: r.text } : { output: r.text } })) } });
   }
@@ -355,28 +381,36 @@ export class GeminiLive {
       let got = false, transcript = '', modelText = '', heard = '', held = '', retry = false;
       const calls = new Map(); // id → { ctl, name, started, group }
       const called = new Set(); // names of the tools called this turn
-      let screenDone = false, shotDone = false, staleLook = false, autoLooks = 0, nudged = false;
-      const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
-      const holding = () => guard && !screenDone && asked(); // he asked about his screen and nothing has looked yet: what the model says is a guess
+      const self = this;
+      const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
+      let screenDone = pictured, shotDone = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudged = false;
+      const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
+      const holding = () => guard && !screenDone && !otherDone && asked(); // he asked about his screen and nothing has looked yet: what the model says is a guess
       const first = () => { diag.firstMs ??= Date.now() - t0; };
       const sendNote = (t) => { this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: t }] }], turnComplete: true } }); this.sentAt = Date.now(); };
       // Starts one tool call (registered in `calls` already). A screen-dependent tool never runs before a screenshot this turn.
       const launch = function* (c, inbox) {
-        called.add(c.name); diag.tools++;
         const entry = calls.get(c.id);
         if (!entry) return; // cancelled while it waited
+        called.add(c.name); diag.tools++;
         yield { type: 'tool_start', id: c.id, name: c.name, args: c.args ?? {} };
-        const run = SCREEN_DEPENDENT.has(c.name) && !shotDone ? Promise.resolve({ text: NEEDS_SHOT, isError: true, images: [] })
+        const run = needsPicture(c.name, c.args) && !shotDone ? Promise.resolve({ text: NEEDS_SHOT, isError: true, images: [] })
           : runTool ? runTool({ id: c.id, name: c.name, args: c.args ?? {} }, entry.ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
         run.catch((e) => ({ text: String(e?.message ?? e), isError: true, images: [] })).then((r) => inbox.push({ t: 'toolDone', id: c.id, r }));
       };
+      // A group's steps that were waiting for its screenshot go when it is done; the group's results go when every call has answered.
+      const settle = function* (group, inbox) {
+        if (group.held.length && group.shotsDone >= group.shots) for (const h of group.held.splice(0)) yield* launch(h, inbox);
+        if (!group.sent && group.n > 0 && group.done.length >= group.n) { group.sent = true; self.sendToolResults(group.done); }
+      };
       this.turning = true;
       try {
-        if (audio && attempt === 0 && !this.open && Date.now() - this.sentAt < 10_000) { // his take just ended and went to a socket that is gone
+        const onTake = audio && attempt === 0 && !!this.ws && this.ws.readyState === 1 && this.ws === this.takeWs; // the socket his take went to, still alive (a goAway one finishes the answer)
+        if (audio && attempt === 0 && !onTake && Date.now() - this.sentAt < 10_000) { // his take just ended and went to a socket that is gone
           this.log('live_guard', { kind: 'lost_take' });
           throw liveError('I lost that, please say it again.', { kind: 'lost_take' });
         }
-        if (!this.open) await this.connect(signal);
+        if (!this.open && !onTake) await this.connect(signal);
         const inbox = this.inbox;
         if (!audio) {
           inbox.dropStale(); // a late end or audio chunk of the last turn would otherwise answer (or end) this one
@@ -389,7 +423,16 @@ export class GeminiLive {
         } else if (attempt === 0) inbox.dropBefore(this.cutAt); // answers made before his take ended are not for this question
         for (;;) {
           const it = await inbox.next(calls.size ? TOOL_WAIT_MS : this.silenceMs, signal);
-          if (it.t === 'abort') { diag.ended = 'abort'; if (!this.micOn && !this.act && Date.now() - this.sentAt > 5000) this.closeSocket(); return; } // never cut an in-flight take
+          if (it.t === 'abort') {
+            diag.ended = 'abort';
+            // A take in flight (or one that just ended) is on this socket: never cut it. A typed turn's old answer is not wanted: close.
+            if (!(this.micOn || this.act || Date.now() - this.cutAt < 5000)) this.closeSocket();
+            else {
+              if (calls.size && this.ws?.readyState === 1) this.send({ toolResponse: { functionResponses: [...calls].map(([id, c]) => ({ id, name: c.name, response: { error: 'Cancelled: he started a new request.' } })) } });
+              if (!this.micOn && !this.act) this.idle = sleepless(setTimeout(() => this.closeSocket(), this.idleMs));
+            }
+            return;
+          }
           if (it.t === 'silence') { diag.ended = 'silence'; this.closeSocket(); throw liveError('Gemini Live stopped answering. Try again.', { kind: 'silence', got }); }
           if (it.t === 'close') { diag.ended = 'close'; throw Object.assign(liveError(closeMessage(it.code, it.reason).text, { kind: closeMessage(it.code, it.reason).kind, got }), { dropped: true }); }
           if (it.t === 'error') throw liveError(this.errorLine(it), { kind: 'error', got });
@@ -404,31 +447,38 @@ export class GeminiLive {
               const ctl = new AbortController();
               signal?.addEventListener('abort', () => ctl.abort(), { once: true });
               calls.set(c.id, { ctl, name: c.name, started: Date.now(), group });
-              if (SCREEN_DEPENDENT.has(c.name) && !shotDone && group.shots) { group.held.push(c); continue; } // waits for the group's screenshot
+              if (needsPicture(c.name, c.args) && !shotDone && group.shots) { group.held.push(c); continue; } // waits for the group's screenshot
               yield* launch(c, inbox);
             }
           } else if (it.t === 'toolCancel') {
-            for (const id of it.ids) { const c = calls.get(id); if (!c) continue; c.ctl.abort(); calls.delete(id); c.group.n--; c.group.held = c.group.held.filter((h) => h.id !== id); yield { type: 'tool_end', id, name: c.name, isError: true, result: 'Cancelled.', ms: Date.now() - c.started }; }
+            for (const id of it.ids) {
+              const c = calls.get(id); if (!c) continue;
+              c.ctl.abort(); calls.delete(id); c.group.n--; c.group.held = c.group.held.filter((h) => h.id !== id);
+              if (SHOT_TOOLS.has(c.name)) c.group.shots--;
+              yield { type: 'tool_end', id, name: c.name, isError: true, result: 'Cancelled.', ms: Date.now() - c.started };
+              yield* settle(c.group, inbox); // what waited for it goes now, and the others' results are sent if it was the last one out
+            }
           } else if (it.t === 'toolDone') {
             const c = calls.get(it.id);
             if (!c) continue; // cancelled meanwhile: the answer isn't sent
             calls.delete(it.id);
             if (SCREEN_TOOLS.has(c.name)) screenDone = true;
+            else if (!NEUTRAL_TOOLS.has(c.name)) otherDone = true; // he asked for something else: no guessing about the screen to guard
             if (SHOT_TOOLS.has(c.name)) { c.group.shotsDone++; if (!it.r.isError) { shotDone = true; staleLook = false; } }
             else if (it.r.isError && STALE_LOOK.test(String(it.r.text ?? ''))) staleLook = true; // it acted on an old picture: look again once
             yield { type: 'tool_end', id: it.id, name: c.name, isError: !!it.r.isError, result: it.r.text, ms: Date.now() - c.started };
             c.group.done.push({ id: it.id, name: c.name, ...it.r });
-            if (c.group.held.length && c.group.shotsDone >= c.group.shots) for (const h of c.group.held.splice(0)) yield* launch(h, inbox); // the group's screenshot is done: the steps that need it go now
-            if (c.group.done.length >= c.group.n) this.sendToolResults(c.group.done);
+            yield* settle(c.group, inbox);
           }
           else if (it.t === 'end') {
+            if (it.interrupted && !got && Date.now() - this.sentAt < this.staleEndMs) continue; // an interrupt of the old answer, not of this one
             if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) c.ctl.abort(); calls.clear(); yield { type: 'interrupted' }; break; }
             if (calls.size) continue; // not over while a tool is still running
             if (!got && !modelText && Date.now() - this.sentAt < this.staleEndMs) continue; // empty and too early to be this turn's: a leftover
             if (guard && !signal?.aborted) {
               const said = `${held} ${transcript} ${modelText}`, intent = asked();
-              const looked = [...called].some((n) => SCREEN_TOOLS.has(n));
-              if (!autoLooks && ((!looked && (intent || (!called.size && announcesLook(said)))) || staleLook)) {
+              const looked = pictured || [...called].some((n) => SCREEN_TOOLS.has(n));
+              if (!autoLooks && ((!looked && !otherDone && (intent || (!called.size && announcesLook(said)))) || staleLook)) {
                 // He asked about his screen (or the model said it was looking) and nothing looked: look for it, once, and have it answer from that.
                 autoLooks++;
                 const call = { id: 'auto-look-1', name: 'take_screenshot', args: {} }, started = Date.now();
@@ -437,6 +487,7 @@ export class GeminiLive {
                 try { r = await runTool(call, signal); } catch (e) { r = { text: String(e?.message ?? e), isError: true, images: [] }; }
                 r ??= { text: 'No screenshot came back.', isError: true, images: [] };
                 called.add(call.name); diag.tools++; screenDone = true; held = '';
+                if (!r.isError) shotDone = true; // the picture is fresh now: a step that needs one may run
                 yield { type: 'tool_end', id: call.id, name: call.name, isError: !!r.isError, result: r.text, ms: Date.now() - started };
                 if (signal?.aborted) { diag.ended = 'abort'; return; }
                 if (r.isError) {
@@ -451,7 +502,7 @@ export class GeminiLive {
                 }
                 continue;
               }
-              if (!nudged && !called.size && announcesAction(said)) {
+              if (!nudged && !called.size && said.trim().length <= 160 && announcesAction(said)) {
                 nudged = true;
                 this.log('live_guard', { kind: 'nudge', screenIntent: intent });
                 sendNote('[system note: you said you would do something but called no tool. Call the tool now, or say plainly that you cannot.]');

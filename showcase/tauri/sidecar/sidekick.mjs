@@ -1770,6 +1770,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
   turnHeard = '';
+  chatTyped = textOnly ? String(text) : '';
   nextMessageLearn(turnWords);
   skillsUsed.clear();
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
@@ -1903,7 +1904,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (launched) continue;
         if (hold != null) { hold += t; continue; }
         reply.push(t); if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
-        if (chatWatch) panel(); // the Chat tab shows the reply as it comes
+        if (chatWatch) chatPush(); // the Chat tab shows the reply as it comes
       }
       else if (e.type === 'turn_end') {
         doneWriting();
@@ -2658,6 +2659,10 @@ function startJarvisUpdate() {
 // ---------- panel ----------
 // The panel that opens from the menu bar or tray icon: what's going on, memory and settings. It asks for the
 // state when it opens and gets it again after each change, at most once per tick, only while it's open.
+// The Chat tab's streamed reply refreshes the panel at most every 150 ms (the state holds the whole conversation).
+let chatTimer = null;
+const chatPush = () => { if (chatTimer) return; chatTimer = setTimeout(() => { chatTimer = null; panel(); }, 150); };
+let chatTyped = ''; // what was typed in the Chat tab for the turn running (system-looking text starting with "(" is not blanked there)
 let panelOpen = false, panelQueued = false, panelAt = 0, chatWatch = false; // chatWatch: the Chat tab is showing, so the state carries its messages
 function panel() {
   if (!panelOpen || panelQueued) return;
@@ -2681,7 +2686,7 @@ function panelState() {
     workspace: wsInfo(),
     status: busy ? { state: 'busy', text: doing ?? 'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
     busy, canNew: !busy && !!session?.messages.length,
-    ...(chatWatch ? { chat: { messages: chatMessages(session?.messages, { pending: busy ? { user: turnWords || turnHeard, reply: lastReply } : null }) } } : {}),
+    ...(chatWatch ? { chat: { messages: chatMessages(session?.messages, { pending: busy ? { user: turnWords || turnHeard || chatTyped, reply: lastReply } : null }) } } : {}),
     // The type-to-ask shortcut, for the Ask button's tooltip (none on Wayland).
     askKeys: HOTKEYS_OK ? writeSymbols() || null : null,
     // The Shortcuts page: the talk pairs, and the other shortcuts as people on this computer say them.

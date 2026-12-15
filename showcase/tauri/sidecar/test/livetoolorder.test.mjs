@@ -17,14 +17,15 @@ function mockWS(script) {
   return WS;
 }
 const say = (sock, words) => { sock.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: Buffer.alloc(4).toString('base64') } }] } } }); sock.server({ serverContent: { outputTranscription: { text: words } } }); sock.server({ serverContent: { turnComplete: true } }); };
-const calls = (sock, ...fc) => sock.server({ toolCall: { functionCalls: fc.map(([id, name]) => ({ id, name, args: {} })) } });
+const PT = { beats: [{ say: 'here', marks: [{ kind: 'ring', at: { x: 10, y: 20, w: 5, h: 5 } }] }] }; // a mark placed by screenshot pixels
+const calls = (sock, ...fc) => sock.server({ toolCall: { functionCalls: fc.map(([id, name, args]) => ({ id, name, args: args ?? (name === 'draw' ? PT : {}) })) } });
 const collect = async (it) => { const out = []; for await (const e of it) out.push(e); return out; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const mk = (WS) => new GeminiLive({ getKey: async () => 'k', model: 'gemini-3.8-live', system: 's', WebSocketImpl: WS });
 const SHOT = { text: 'Screenshot taken.', images: [{ mimeType: 'image/png', data: 'SHOT' }] };
 const isNote = (m) => /^\[(Jarvis )?system note/.test(m.clientContent?.turns?.[0]?.parts?.[0]?.text ?? '');
 const noteText = (m) => m.clientContent.turns[0].parts[0].text;
-assert.ok(['draw', 'click_at', 'pointer_drag', 'act_in_app', 'window_control'].every((n) => SCREEN_DEPENDENT.has(n)) && SHOT_TOOLS.has('take_screenshot'));
+assert.ok(['draw', 'click_at', 'pointer_drag', 'act_in_app'].every((n) => SCREEN_DEPENDENT.has(n)) && SHOT_TOOLS.has('take_screenshot'));
 
 // (a) draw and take_screenshot in the SAME group: draw starts only after the screenshot finished; one toolResponse for both.
 {

@@ -9,7 +9,7 @@ const COST_RANK = { low: 0, medium: 1, high: 2 };
  * tierOf(model) → 'low' | 'medium' | 'high'; live: the chat model is a Live voice model; panel: where the Model page is.
  * Returns { provider, model } or throws an Error saying why not.
  */
-export function pickPlanner({ candidates = [], fallbacks = [], providers = [], defaultModelOf = () => null, canPlan = () => true, tierOf = () => undefined, live = false, panel = 'the app' }) {
+export function pickPlanner({ candidates = [], fallbacks = [], providers = [], defaultModelOf = () => null, canPlan = () => true, tierOf = () => undefined, live = false, panel = 'the app', purpose = 'plan a mission', liveHint = "Live voice models can't plan; sign in to a text model on the Model page." }) {
   const pool = [...candidates];
   if (!pool.length) {
     for (const f of fallbacks) if (f?.provider && f?.model && canPlan(f.provider, f.model)) pool.push({ provider: f.provider, model: f.model });
@@ -21,7 +21,7 @@ export function pickPlanner({ candidates = [], fallbacks = [], providers = [], d
   }
   let best = null;
   for (const c of pool) { const r = COST_RANK[tierOf(c.model)] ?? -1; if (!best || r > best.r) best = { provider: c.provider, model: c.model, r }; }
-  if (!best) throw new Error(`No AI model is ready to plan a mission. Check the Model page in ${panel}.${live ? " Live voice models can't plan; sign in to a text model on the Model page." : ''}`);
+  if (!best) throw new Error(`No AI model is ready to ${purpose}. Check the Model page in ${panel}.${live ? ` ${liveHint}` : ''}`);
   return { provider: best.provider, model: best.model };
 }
 
@@ -32,5 +32,5 @@ export function pickPlanner({ candidates = [], fallbacks = [], providers = [], d
  */
 export function pickSide({ provider, model, isLive = () => false, canPlan = () => true, ...rest }) {
   if (!isLive(model)) return { provider, model };
-  return pickPlanner({ ...rest, canPlan: (p, id) => !isLive(id) && canPlan(p, id), live: true });
+  return pickPlanner({ purpose: 'summarise and remember the conversation', liveHint: "Live voice models can't do this; sign in to a text model on the Model page.", ...rest, canPlan: (p, id) => !isLive(id) && canPlan(p, id), live: true });
 }
