@@ -27,6 +27,7 @@ export function redact(text, { home = os.homedir(), user = safeUser() } = {}) {
     for (const h of new Set([home, home.replace(/\\/g, '/'), home.replace(/\\/g, '\\\\')])) s = s.replace(new RegExp(escapeRe(h), 'gi'), '~');
   }
   for (const [re, to] of KEYS) s = s.replace(re, to);
+  s = s.replace(/(?<![\w.+])\+\d[\d\s().-]{6,}\d/g, '<phone>'); // an international phone number
   if (user && user.length > 2) s = s.replace(new RegExp(`(?<![A-Za-z0-9])${escapeRe(user)}(?![A-Za-z0-9])`, 'gi'), '<user>');
   return s;
 }
