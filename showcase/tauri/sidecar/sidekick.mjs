@@ -91,6 +91,7 @@ import { createMissionApprovals, ACTION_CLASSES } from './approvals.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
 import { pickPlanner } from './plannerpick.mjs';
+import { loadPersonal, seedPersonal } from './personal.mjs';
 import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
 
@@ -1586,6 +1587,8 @@ const logLine = (kind, data) => {
   const line = `${now.toISOString()} ${kind} ${typeof data === 'string' ? data : JSON.stringify(data)}\n`;
   fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => fs.appendFile(path.join(LOG_DIR, `${day}.log`), line, { mode: 0o600 })).catch(() => {});
 };
+// Inbal's own file (personal.mjs): Instinct's number and a few facts, saved once so Jarvis knows them without being told. A failure logs only its name.
+try { seedPersonal(loadPersonal(), { instinct, addFact, listFacts, knowledge, log: logLine }).catch((e) => logLine('personal_seed_error', { kind: e?.name ?? 'Error' })); } catch (e) { logLine('personal_seed_error', { kind: e?.name ?? 'Error' }); }
 
 // ---------- problems ----------
 // Every error someone sees is worded by errors.mjs: one short line. The raw error goes to the log (scrubbed) and is

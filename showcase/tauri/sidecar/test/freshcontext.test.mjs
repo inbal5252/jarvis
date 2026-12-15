@@ -45,6 +45,6 @@ assert.equal(JSON.parse(await old.execute({})).app, 'Claude');
 
 // descriptions and the live note say: call again every time
 const shot = tools.find((x) => x.name === 'take_screenshot');
-for (const d of [gc.description, shot.description]) assert.match(d, /every time/i), assert.match(d, /never reuse/i);
+for (const d of [gc.description, shot.description]) { assert.match(d, /every time/i); assert.match(d, /never reuse/i); }
 assert.match(LIVE_NOTE, /call the tool again and ignore older ones/);
 console.log('freshcontext ok');
