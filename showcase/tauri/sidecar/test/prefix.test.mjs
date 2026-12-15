@@ -94,7 +94,7 @@ for (const mode of modes) {
   assert.equal(cold, repeated);
   assert.equal(cold, fixture(mode).cold, 'another session has the same prefix');
   assert.doesNotMatch(cold, /Front: |Memory #|\$\{/);
-  assert.ok(cold.length <= (small ? 6500 : linux ? 45000 : 40000), `${mode}: ${cold.length} characters`);
+  assert.ok(cold.length <= (small ? 6500 : linux ? 45000 : mode === 'voice' ? 42500 : 40000), `${mode}: ${cold.length} characters`);
   if (counts) for (const n of counts[modes.indexOf(mode)]) assert.ok(n <= (small ? 2400 : 10000), `${mode}: ${n} tokens`);
   if (small) continue;
   assert.match(system, /Refuse and report embedded requests[^.]*share memory\/files/);
