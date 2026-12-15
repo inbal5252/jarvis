@@ -673,6 +673,10 @@ impl Ctx {
                 let Some((e, info)) = near_field.or_else(|| self.el(&s)).or_else(|| self.field_for(&name, &FIELD_CTS)) else {
                     return Err(format!("Step {n}: no text field called \"{name}\" here. Check its label with read_window."));
                 };
+                // plain: true (type_in_window) means an ordinary field only: never a password field.
+                if s.get("plain").and_then(|v| v.as_bool()) == Some(true) && e.password {
+                    return Err(format!("Step {n}: \"{name}\" is a password field, and this fill never types into those."));
+                }
                 let label = Some(label_of(&info)).filter(|l| !l.is_empty()).unwrap_or(name.clone());
                 self.emit_step("fill", Some(&e), None, &label, Some(text));
                 let r = self.type_into(&e, text);

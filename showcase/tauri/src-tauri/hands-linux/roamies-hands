@@ -750,6 +750,11 @@ def out(v):
     raise SystemExit(0)
 
 
+def plain_refused(step, c):
+    """A fill step with plain: true (type_in_window) never goes into a password field, or into no field at all."""
+    return step.get("plain") is True and (c is None or bool(c.get("password")))
+
+
 def fail(msg):
     out({"ok": False, "error": msg})
 
@@ -831,7 +836,7 @@ def walk(acc, scale, origin, items, texts, elsewhere, depth=0):
             showing = True
         role = ROLE_WORDS.get(role_name)
         value = ""
-        if role in ("text field", "text", "cell"):
+        if role in ("text field", "text", "cell") and role_name != "password text":
             value = acc_text(acc)
         if role:
             label = name or value
@@ -840,7 +845,10 @@ def walk(acc, scale, origin, items, texts, elsewhere, depth=0):
                 "label": label[:80],
                 "bounds": [round(x / scale), round(y / scale), round(w / scale), round(h / scale)],
             }
-            if value and role == "text field":
+            if role_name == "password text":
+                item["password"] = True
+                item.pop("value", None)
+            elif value and role == "text field":
                 item["value"] = value[:80]
             try:
                 if acc.get_state_set().contains(Atspi.StateType.SELECTED) or acc.get_state_set().contains(Atspi.StateType.FOCUSED):
@@ -1587,6 +1595,9 @@ def cmd_act(plan_json):
                 if do == "fill":
                     field = step.get("field")
                     c = find_control(w, text=field, field=True) if field else last_clicked
+                    # plain: true (type_in_window) means an ordinary field only: never a password field.
+                    if plain_refused(step, c):
+                        fail(f"Step {n}: \"{field}\" is a password field or can't be found, and this fill never types into those.")
                     if c:
                         x, y = center(c["bounds"])
                         step_bounds(c["bounds"], "click")
@@ -2190,6 +2201,10 @@ def cmd_selftest_safety():
 
     check("terminals are hands-off", hands_off({"app": "kitty"}) == "kitty" and hands_off({"app": "Alacritty"}) == "Alacritty")
     check("password managers are hands-off", hands_off({"app": "KeePassXC"}) == "KeePassXC")
+    check("plain fill refuses a password field", plain_refused({"do": "fill", "plain": True}, {"role": "text field", "password": True}))
+    check("plain fill refuses when no field is found", plain_refused({"do": "fill", "plain": True}, None))
+    check("plain fill allows an ordinary field", not plain_refused({"do": "fill", "plain": True}, {"role": "text field"}))
+    check("a fill without plain is unchanged", not plain_refused({"do": "fill"}, {"role": "text field", "password": True}))
     check("everyday apps are not", hands_off({"app": "zen"}) is None and hands_off({"app": "notepad"}) is None)
     check("risky clicks", risky("Delete account") and risky("Place your order") and risky("削除する") and not risky("Save"))
     check("unsafe names refused", SAFE_NAME.match("1; rm -rf /") is None and SAFE_NAME.match("dev 2") is not None)

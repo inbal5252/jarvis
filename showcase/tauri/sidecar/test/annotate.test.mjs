@@ -1,7 +1,7 @@
 // annotate_copy: a note-written COPY of a PDF. Name rules, never overwriting, unsupported types, bad notes, checkWrite on the
 // output, and (where qpdf is installed) a real annotated copy of a small fixture PDF. Opening in Preview needs the Mac.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -91,6 +91,16 @@ else {
   // Latin-1 only: other characters become "?" and are counted.
   const r3 = await tool.execute({ source: src, notes: [{ x: 0.1, y: 0.1, text: 'café 日本' }] }, {});
   assert.match(r3, /2 characters outside basic Latin became "\?"/);
+  // A file that appears at the chosen name while qpdf works is never overwritten, and the message has no temp path.
+  {
+    const target = path.join(dir, 'Race (annotated).pdf');
+    fs.writeFileSync(path.join(dir, 'Race.pdf'), bytes);
+    let calls = 0;
+    const runner = (cmd, args) => { if (args[0] === '--show-npages' && /out\.pdf$/.test(args[1])) fs.writeFileSync(target, 'someone else'); calls++; return new Promise((res) => execFile(cmd, args, (err, stdout, stderr) => res({ err, stdout: String(stdout), stderr: String(stderr) }))); };
+    await assert.rejects(annotatePdf({ source: path.join(dir, 'Race.pdf'), out: target, notes: [note], runner }), (e) => /appeared while I was working, so I did not overwrite it/.test(e.message) && !/annotate-|tmp/.test(e.message));
+    assert.equal(fs.readFileSync(target, 'utf8'), 'someone else');
+    assert.ok(calls > 0);
+  }
   // Not a PDF with a .pdf name.
   fs.writeFileSync(path.join(dir, 'bad.pdf'), 'not a pdf');
   await assert.rejects(tool.execute({ source: path.join(dir, 'bad.pdf'), notes: [note] }, {}), /couldn't read that PDF/);

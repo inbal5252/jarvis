@@ -1138,38 +1138,57 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           if (!allowActions()) throw new Error(actionsOff);
           app = String(app).trim(); field = String(field).trim(); text = String(text);
           if (text.length > 500 || app.length > 100 || field.length > 200) return `That is too long to type into another app in one go (text up to 500 characters), so I did nothing.`;
-          if (/[\r\n]/.test(text)) return `I don't type line breaks into other apps (a new line can submit), so I did nothing.`;
+          // Line breaks and other control characters (a tab moves to the next control, often the submit button) are never typed.
+          if (/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(text)) return `I don't type line breaks, tabs or other control characters into other apps (they can submit), so I did nothing.`;
           // The same private and secret checks as the screen context: password managers, and anything named password, sign-in, token, key.
           if (isPrivateFront({ app, windowTitle: field }) || isPrivateFront({ app: '', windowTitle: app })) return `I won't type into ${app} "${field}": it holds passwords, secrets or sign-in details. Say so and let ${userName} type it.`;
           if (hasSensitiveNumber(text)) return `That text looks like a card or ID number, so I won't type it into another app.`;
           // Nobody is here to say yes: held, never run (a scheduled or app-started turn).
           if (instinctCtx().unattended) return `Nobody is here to say yes, so I held this: type into "${field}" in ${app}. It runs only when ${userName} is back and says yes.`;
-          // Look first (read-only): the field must exist exactly once and must not be a password field.
-          const spec = `app:${app}`;
-          const seen = await hands('ui', spec, 'controls').catch((e) => ({ error: String(e?.message ?? e) }));
-          if (seen.error) return `I couldn't look at ${app}: ${seen.error}`;
+          // The checks run twice: before the question, and again after the yes (the window can change while it is open).
+          // They judge the REAL window read from the helper (app, title, address), never only the words the model gave.
           const want = field.toLowerCase();
-          const fields = (Array.isArray(seen.controls) ? seen.controls : []).filter((c) => /field$|area$|combo box$/.test(String(c.role ?? '')));
-          if (fields.some((c) => c.role === 'password field' && String(c.label ?? '').toLowerCase().includes(want))) return `"${field}" in ${app} is a password field, and I never type into those.`;
-          if (Array.isArray(seen.controls) && seen.controls.length) {
+          const inspect = async () => {
+            const seen = await hands('ui', `app:${app}`, 'controls').catch((e) => ({ error: String(e?.message ?? e) }));
+            if (seen.error) return { say: `I couldn't look at ${app}: ${seen.error}` };
+            const win = seen.window;
+            if (!win || win.id == null) return { say: `I can't tell which window of ${app} to type in, so I typed nothing.` };
+            if (isPrivateFront({ app: win.app ?? app, windowTitle: win.title, url: win.url, path: win.path }, (p) => checkRead(p, HOME).level === BLOCK)) return { say: `I won't type into that ${win.app ?? app} window: it holds passwords, secrets or sign-in details.` };
+            const all = Array.isArray(seen.controls) ? seen.controls : [];
+            const fields = all.filter((c) => /field$|area$|combo box$/.test(String(c.role ?? '')));
+            // An app that doesn't show its fields can't be checked, so nothing is typed.
+            if (!fields.length) return { say: `I can't see the fields in ${app}, so I won't type there. Say so and let ${userName} type it.` };
             const hits = fields.filter((c) => String(c.label ?? '').toLowerCase().includes(want));
+            if (hits.some((c) => c.role === 'password field' || c.password === true)) return { say: `"${field}" in ${app} is a password field, and I never type into those.` };
             const exact = hits.filter((c) => String(c.label ?? '').toLowerCase() === want);
-            if (!hits.length) return `I can't find a field called "${field}" in ${app}, so I typed nothing. Read the window and name the field as it shows.`;
-            if (hits.length > 1 && exact.length !== 1) return `More than one field in ${app} matches "${field}" (${hits.slice(0, 5).map((c) => `"${c.label}"`).join(', ')}), so I typed nothing. Name the exact one.`;
-          }
+            if (!hits.length) return { say: `I can't find a field called "${field}" in ${app}, so I typed nothing. Read the window and name the field as it shows.` };
+            const pick = hits.length === 1 ? hits[0] : exact.length === 1 ? exact[0] : null;
+            if (!pick) return { say: `More than one field in ${app} matches "${field}" (${hits.slice(0, 5).map((c) => `"${c.label}"`).join(', ')}), so I typed nothing. Name the exact one.` };
+            if (!String(pick.label ?? '').trim()) return { say: `That field in ${app} has no label I can name, so I typed nothing.` };
+            return { win, label: String(pick.label), role: pick.role };
+          };
+          const first = await inspect();
+          if (first.say) return first.say;
           // Always asks: Skip Allow prompts never skips this one, and one yes covers this one fill only.
-          const answer = await ask({ placeholder: `Type "${text}" into the "${field}" field in ${app}? I will not press Return or submit.`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal);
+          const answer = await ask({ placeholder: `Type "${text}" into the "${first.label}" field in ${app}? I will not press Return or submit.`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal);
           if (!(answer === true || isYes(answer))) return `${userName} said no, so I typed nothing.`;
-          const act = tools.find((x) => x.name === 'act_in_app');
+          // After the yes: the same window, the same field, still private-free. Anything else and nothing is typed.
+          const again = await inspect();
+          if (again.say || String(again.win.id) !== String(first.win.id) || again.label !== first.label || (again.win.title ?? '') !== (first.win.title ?? '')) return `The ${app} window changed while I was asking, so I typed nothing. Ask again if you still want it.`;
+          agentChangesScreen();
+          // The fill goes to that very window, by the field's exact label, and never into a password field (plain: the helpers refuse those).
+          const id = String(first.win.id);
+          const plan = { window: /^\d+$/.test(id) ? Number(id) : id, steps: [{ do: 'fill', field: first.label, text, plain: true }] };
           try {
-            await act.execute({ target: app, steps: [{ do: 'fill', field, text }] }, ctx);
+            await hands('act', JSON.stringify(plan));
           } catch (e) {
             const m = String(e?.message ?? e);
-            if (/not found|no field|no (text )?field|couldn't find|could not find/i.test(m)) return `I can't find a field called "${field}" in ${app}, so I typed nothing.`;
+            if (/password/i.test(m)) return `"${first.label}" in ${app} is a password field, and I never type into those.`;
+            if (/not found|no field|no (text )?field|couldn't find|could not find|no text field/i.test(m)) return `I can't find a field called "${field}" in ${app}, so I typed nothing.`;
             if (/more than one|several|ambiguous|multiple/i.test(m)) return `More than one field in ${app} matches "${field}", so I typed nothing. Name the exact one.`;
             throw e;
           }
-          return `Typed it into "${field}" in ${app}. I did not submit it.`;
+          return `Typed it into "${first.label}" in ${app}. I did not submit it.`;
         },
       },
     ] : []),

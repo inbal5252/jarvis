@@ -179,13 +179,18 @@ export async function annotatePdf({ source, out, notes, runner = exec, qpdf = nu
     await writeFile(edited, q, 'latin1');
     // fix-qdf rewrites lengths and the xref table when it's there; otherwise qpdf rebuilds the table itself (exit 3 = warnings).
     let from = edited;
-    const fx = await new Promise((res) => { const c = execFile('fix-qdf', [], { maxBuffer: 64 << 20, encoding: 'buffer' }, (err, stdout) => res({ err, stdout })); c.stdin?.on('error', () => {}); c.stdin?.end(q.length ? Buffer.from(q, 'latin1') : ''); });
+    const fx = await new Promise((res) => { const c = execFile('fix-qdf', [], { maxBuffer: 64 << 20, encoding: 'buffer', timeout: 60_000 }, (err, stdout) => res({ err, stdout })); c.stdin?.on('error', () => {}); c.stdin?.end(q.length ? Buffer.from(q, 'latin1') : ''); });
     if (!fx.err && fx.stdout?.length) { await writeFile(fixed, fx.stdout); from = fixed; }
     const r2 = await runner(qpdf, [from, result]);
     if (r2.err && r2.err.code !== 3) throw new Error(`I couldn't save the annotated copy (${r2.stderr.trim().split('\n')[0] || 'qpdf failed'}).`);
     const chk = await runner(qpdf, ['--show-npages', result]);
     if (chk.err || Number(chk.stdout.trim()) !== pageCount) throw new Error('The annotated copy did not come out right, so I did not keep it.');
-    await copyFile(result, out, constants.COPYFILE_EXCL); // never overwrites
+    try {
+      await copyFile(result, out, constants.COPYFILE_EXCL); // never overwrites
+    } catch (e) {
+      // Plain words only: no temp path, and nothing of the other file touched.
+      throw new Error(e?.code === 'EEXIST' ? 'A file with that name appeared while I was working, so I did not overwrite it. Ask again and I will pick the next free name.' : `I couldn't save the annotated copy (${e?.code ?? 'write failed'}).`);
+    }
     return { pages: pageCount, notes: checked.notes.length, lost: lost.n, bytes: (await stat(out)).size };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});

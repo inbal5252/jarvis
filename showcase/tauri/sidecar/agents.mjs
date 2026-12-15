@@ -26,6 +26,7 @@ export const SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', '
 /** The tools an agent of this type gets, from the full set createTools made. */
 // A mission agent may also use the screen (look at windows, read and click in other apps) when the user allows it
 // (config.missionScreen, default on). Its asks still go through the mission's approvals (a click on a Pay or Send button is a class).
+// type_in_window must NEVER be added here: its one-yes-per-fill rule would be lost (a mission's approvals could give it a reusable class). test/typeinwindow.test.mjs guards this.
 export const MISSION_SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'open'];
 export const toolsFor = (type, all, { screen = false } = {}) => all.filter((t) => (screen && MISSION_SCREEN_TOOLS.includes(t.name)) || ((TYPE_TOOLS[type] ?? []).includes(t.name) && !SCREEN_TOOLS.includes(t.name)));
 
