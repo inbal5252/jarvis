@@ -21,7 +21,7 @@ if (a[0] === 'windows') o = wins;
 if (a[0] === 'wm') { const p = JSON.parse(a[1]); o = p.action === 'list' ? wins : { ok: true, text: p.action === 'monitors' ? 'eDP-1 1920x1200' : '1 2' }; }
 if (a[0] === 'pointer') o = { ok: true, done: 'dragged 24 steps' };
 if (a[0] === 'ui') o = { ok: true, window: win, controls: [], texts: ['Hello from the page'], note: '' };
-if (a[0] === 'act') o = { ok: true, done: JSON.parse(a[1]).steps.map((s) => s.do), window: win };
+if (a[0] === 'act') o = { ok: true, done: JSON.parse(a[1]).steps.map((s) => s.do === 'click' ? 'clicked "Send"' : s.do === 'noop' ? '' : s.do).filter(Boolean), window: win };
 if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1], window: win, pixels: [1000, 800] }; }
 if (a[0] === 'locate') o = { ok: true, window: win };
 // #238: a helper that dies before it answers, and the Python setup the helper is given.
@@ -84,6 +84,25 @@ fs.writeFileSync(log, '');
 const acted = await tool('act_in_app').execute({ target: 'Zen', steps: [{ do: 'tab', text: 'Docs' }] }, ctx);
 assert.equal(acted, 'In Zen: tab.');
 assert.deepEqual(JSON.parse(calls().find((c) => c[0] === 'act')[1]).steps, [{ do: 'tab', text: 'Docs' }]);
+
+
+// A click is only posted, never checked: the result says so instead of a bare success, and an empty list is not "done".
+{
+  const clicked = await tool('act_in_app').execute({ target: 'Zen', steps: [{ do: 'click', text: 'Send' }] }, ctx);
+  assert.equal(clicked, 'In Zen: clicked "Send" (ran; the effect was not checked).');
+  const none = await tool('act_in_app').execute({ target: 'Zen', steps: [{ do: 'noop' }] }, ctx);
+  assert.equal(none, 'In Zen: ran; the effect was not checked.');
+  assert.doesNotMatch(none, /\bdone\b/);
+}
+// open hands the link to the system and says only that.
+{
+  const bin = path.join(dir, 'bin'); fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'xdg-open'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  const opened = await tool('open').execute({ target: 'https://example.test/page' });
+  assert.match(opened, /handed the link to .*; not verified it loaded/i);
+  assert.doesNotMatch(opened, /^Opened/);
+}
 
 await assert.rejects(tool('run_command').execute({ command: 'hyprctl workspaces' }, ctx), /Use the window tools/);
 

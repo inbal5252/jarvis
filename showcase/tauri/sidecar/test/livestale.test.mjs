@@ -75,8 +75,10 @@ const pcms = (evs) => evs.filter((e) => e.type === 'audio').map((e) => e.pcm.toS
 {
   const WS = mockWS({ script: (s, m) => { if (m.setup) s.server({ setupComplete: {} }); else if (m.clientContent) setTimeout(() => s.server({ serverContent: { interrupted: true } }), 20); } });
   const live = mk(WS, { staleEndMs: 5 });
-  const evs = await collect(live.turn('hi'));
-  assert.deepEqual(evs.map((e) => e.type), ['interrupted']);
+  // ended at once (not waited out as stale); with nothing said it is an honest 'empty' error after the one resend
+  const err = await collect(live.turn('hi')).then(() => null, (e) => e);
+  assert.equal(err?.kind, 'empty');
+  assert.equal(WS.made.length, 2, 'resent once');
   live.close();
 }
 // talk key pressed mid-answer: audioStart must not drop a finished tool result or the end of the running turn

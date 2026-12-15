@@ -265,6 +265,23 @@ for (const style of ['drop', 'spread']) {
   advance(35000); assert.equal(R.notch.active, false);
   delete R.voiceOut;
 }
+// A turn that ends with no words and no sound is said out loud ("I didn't catch an answer"), not closed silently; only a
+// deliberate quiet end, or a reply that was heard, closes without a line.
+{
+  R.notch.close(); flush(); frames();
+  R.notch.begin(); R.notch.done();
+  assert.equal(R.notch.active, true, 'an empty turn stays up');
+  assert.equal(capsule.dataset.mode, 'error');
+  assert.match(capsule.querySelector('.nc-text').children.map((c) => c.textContent).join(''), /I didn.t catch an answer\. Ask me again\?/);
+  R.notch.close(); flush(); frames();
+  R.notch.begin(); R.notch.done({ quiet: true }); flush(); frames();
+  assert.equal(R.notch.active, false, 'a deliberate quiet end closes with no line');
+  R.voiceOut = { playing: () => false, finished: () => true, played: () => 2.5 };
+  R.notch.close(); flush(); frames();
+  R.notch.begin(); R.notch.done({ speech: 'h1' }); flush(); frames();
+  assert.equal(R.notch.active, false, 'a reply that was heard (voice only) closes quietly');
+  delete R.voiceOut;
+}
 // Regression (#134): Linux's WebKitGTK drew the liquid pour (SVG blur and threshold filters) as a solid black shape
 // that broke into stripes, so on Linux the capsule opens without it; elsewhere it still pours.
 for (const linux of [false, true]) {

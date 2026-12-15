@@ -817,7 +817,7 @@
       if (!st.folded && st.mode !== 'talk') setMode('reply', 'Answering');
       render(); show();
     },
-    done({ speech, rate: onRate } = {}) {
+    done({ speech, rate: onRate, quiet } = {}) {
       // A turn cut short by talking again ends while the mic is already on: the capsule stays listening.
       if (st.mode === 'listen' && st.open) return;
       st.speech = speech ?? null;
@@ -825,7 +825,13 @@
       if (st.prompt) return;
       const talking = speaking(), trimmed = st.text.trimEnd();
       if (st.text !== trimmed) { st.text = trimmed; render(); }
-      if (!st.text && !talking) { close(); return; }
+      if (!st.text && !talking) {
+        // Nothing to show and nothing playing: only a deliberate quiet end, or a reply that was heard (voice only), closes
+        // without a word. Anything else is a turn that produced nothing, and he is told so instead of the capsule vanishing.
+        const heard = (R.voiceOut?.played?.() ?? 0) > 0;
+        if (quiet || heard) close(); else this.fail("I didn't catch an answer. Ask me again?");
+        return;
+      }
       if (talking) { setMode('talk'); show(); }
       else if (!st.folded && st.mode !== 'error') setMode('done', DONE);
       if (st.text && st.mode !== 'error') announce(st.text);
