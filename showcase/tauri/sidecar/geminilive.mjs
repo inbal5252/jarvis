@@ -29,6 +29,7 @@ export const LIVE_IN_RATE = 16000; // the microphone, 16-bit mono
 export const LIVE_FRAME_MS = 1000;
 export const LIVE_DEFAULT_VOICE = 'Charon';
 export const LIVE_MODELS = [
+  { id: 'gemini-4-live', name: 'Gemini 4 Live' }, // released 2026-12-02; one endpoint with adjustable thinking, replaces both 3.8 Live models
   { id: 'gemini-3.8-live', name: 'Gemini 3.8 Live' },
   { id: 'gemini-3.8-live-extended-thinking', name: 'Gemini 3.8 Live (extended thinking)' },
 ];

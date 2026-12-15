@@ -42,6 +42,7 @@ const mk = (WebSocketImpl, extra = {}) => new GeminiLive({ getKey: async () => K
 // The models are in the picker, as Gemini models that can run on the Gemini key.
 assert.ok(isLiveModel('gemini-3.8-live') && isLiveModel('gemini-3.8-live-extended-thinking') && !isLiveModel('gemini-3.8-flash'));
 assert.equal(getModel('gemini-3.8-live')?.provider, 'gemini');
+assert.ok(isLiveModel('gemini-4-live') && getModel('gemini-4-live')?.provider === 'gemini', 'Gemini 4 Live is offered');
 assert.ok(getModelsForProvider('gemini').some((m) => m.id === 'gemini-3.8-live-extended-thinking'));
 assert.ok(getModelsForProvider('gemini').some((m) => m.id === 'gemini-3.8-flash'), 'the normal catalog is untouched');
 
