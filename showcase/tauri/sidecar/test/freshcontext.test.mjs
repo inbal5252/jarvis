@@ -26,6 +26,16 @@ await ctx.poll({ force: true }); assert.equal(ctx.getContext().app, 'Claude');
   release(); await first;
 }
 
+// every path of a forced poll answers: unchanged front, Jarvis front, failure, disabled
+{
+  let f = { app: 'Notes', windowTitle: 'a' }, on = true;
+  const c = createContext({ readFront: async () => { if (f instanceof Error) throw f; return f; }, enabled: () => on, now: () => t, setTimer: () => ({}), clearTimer: () => {}, gitRoot: () => null });
+  assert.equal(await c.poll({ force: true }), true);
+  assert.equal(await c.poll({ force: true }), true, 'same window: still a fresh read');
+  f = { app: 'Jarvis', windowTitle: '' }; assert.equal(await c.poll({ force: true }), true, 'Jarvis in front: the read happened');
+  f = new Error('x'); assert.equal(await c.poll({ force: true }), false);
+  on = false; f = { app: 'Notes', windowTitle: 'a' }; assert.equal(await c.poll({ force: true }), false);
+}
 // get_context: forced read first, fresh answer with checkedAt and fresh: true
 const noop = () => {};
 const base = { allowActions: () => false, ui: noop, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' };
@@ -38,7 +48,9 @@ let r = JSON.parse(await gc.execute({}));
 assert.equal(r.app, 'Steam'); assert.equal(r.fresh, true); assert.match(r.checkedAt, /\d/);
 front = { app: 'Claude', windowTitle: 'Chat' };
 r = JSON.parse(await gc.execute({}));
-assert.equal(r.app, 'Claude', 'a second call sees the new front window at once'); assert.deepEqual(calls, [{ force: true }, { force: true }]);
+assert.equal(r.app, 'Claude', 'a second call sees the new front window at once');
+r = JSON.parse(await gc.execute({})); assert.equal(r.fresh, true, 'unchanged front window: still fresh');
+r = JSON.parse(await gc.execute({})); assert.deepEqual(calls.slice(0, 2), [{ force: true }, { force: true }]);
 // without a poll function it still answers from the last check
 const old = createTools({ ...base, context: { getContext: () => live.getContext() } }).tools.find((x) => x.name === 'get_context');
 assert.equal(JSON.parse(await old.execute({})).app, 'Claude');

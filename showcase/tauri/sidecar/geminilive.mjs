@@ -256,7 +256,7 @@ export class GeminiLive {
 
   // ---- microphone ----
   /** Opens the socket if needed, ready for sendAudio. */
-  async audioStart(signal) { clearTimeout(this.idle); this.closed = false; this.micOn = true; this.active = Date.now(); if (!this.open) await this.connect(signal); this.inbox?.dropStale(); /* a new take: nothing of the last answer is for it */ }
+  async audioStart(signal) { clearTimeout(this.idle); this.closed = false; this.micOn = true; this.active = Date.now(); if (!this.open) await this.connect(signal); if (!this.turning) this.inbox?.dropStale(); /* a new take: nothing of the last answer is for it (but never what a running answer still needs: tool results, its end) */ }
   /** One chunk of 16 kHz 16-bit mono PCM (a Buffer). False when the socket isn't open. */
   sendAudio(pcm) {
     if (!this.open || !pcm?.length) return false;

@@ -1588,7 +1588,7 @@ const logLine = (kind, data) => {
   fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => fs.appendFile(path.join(LOG_DIR, `${day}.log`), line, { mode: 0o600 })).catch(() => {});
 };
 // Inbal's own file (personal.mjs): Instinct's number and a few facts, saved once so Jarvis knows them without being told. A failure logs only its name.
-try { seedPersonal(loadPersonal(), { instinct, addFact, listFacts, knowledge, log: logLine }).catch((e) => logLine('personal_seed_error', { kind: e?.name ?? 'Error' })); } catch (e) { logLine('personal_seed_error', { kind: e?.name ?? 'Error' }); }
+try { seedPersonal(loadPersonal({ log: logLine }), { instinct, addFact, listFacts, knowledge, log: logLine }).catch((e) => logLine('personal_seed_error', { kind: e?.name ?? 'Error' })); } catch (e) { logLine('personal_seed_error', { kind: e?.name ?? 'Error' }); }
 
 // ---------- problems ----------
 // Every error someone sees is worded by errors.mjs: one short line. The raw error goes to the log (scrubbed) and is

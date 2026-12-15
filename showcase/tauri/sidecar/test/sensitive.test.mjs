@@ -26,4 +26,6 @@ assert.equal(r.text, 'Call +1 (555) 555-0142, ref 12345678, card [REDACTED]');
 // memory folding: a phone number is an ordinary fact; a card number or a named secret is dropped
 const j = JSON.stringify({ facts: [{ text: 'Inbal\'s dentist is on +972 54 123 4567.' }, { text: 'Inbal\'s card is 4242 4242 4242 4242.' }, { text: 'Inbal\'s password is hunter2.' }] });
 assert.deepEqual(parseBrain(j).facts.map((f) => f.text), ['Inbal\'s dentist is on +972 54 123 4567.']);
+for (const bad of ['Inbal\'s account is acct 1234567890123.', 'Inbal\'s IBAN is GB82 WEST 1234 5698 7654 32.', 'Inbal\'s key is abcdefghijklmnopqrstuvwxyzabcdefgh.']) assert.deepEqual(parseBrain(JSON.stringify({ facts: [{ text: bad }] })).facts, [], bad);
+for (const ok of ['Inbal\'s phone is +1 (555) 555-0142.', 'Inbal\'s phone is 054-123-4567.', 'Inbal\'s order was 12345678.']) assert.equal(parseBrain(JSON.stringify({ facts: [{ text: ok }] })).facts.length, 1, ok);
 console.log('sensitive ok');

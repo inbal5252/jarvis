@@ -8,12 +8,25 @@ import { createTools } from '../tools.mjs';
 const NUM = '+15550100123';
 const file = JSON.stringify({ instinct: { address: '+1 (555) 010-0123' }, facts: ['Inbal likes oat milk.', 'Inbal lives in Haifa.'] });
 const rf = (text) => () => text;
+const okStat = () => ({ isFile: () => true, isSymbolicLink: () => false, uid: 501, mode: 0o100600 });
+const L = { lstat: okStat, uid: 501 };
 
 // loading: valid, missing, invalid
-assert.deepEqual(loadPersonal({ file: '/x', readFile: rf(file) }), { instinct: { address: '+1 (555) 010-0123' }, facts: ['Inbal likes oat milk.', 'Inbal lives in Haifa.'] });
-assert.equal(loadPersonal({ file: '/x', readFile: () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } }), null);
-for (const bad of ['', 'not json', '[1,2]', '"x"', 'null', '{}', '{"instinct":5,"facts":"no"}']) assert.equal(loadPersonal({ file: '/x', readFile: rf(bad) }), null, bad);
-assert.deepEqual(loadPersonal({ file: '/x', readFile: rf('{"facts":["a fact here",5,null,"b fact here"]}') }), { facts: ['a fact here', 'b fact here'] });
+assert.deepEqual(loadPersonal({ file: '/x', readFile: rf(file), ...L }), { instinct: { address: '+1 (555) 010-0123' }, facts: ['Inbal likes oat milk.', 'Inbal lives in Haifa.'] });
+assert.equal(loadPersonal({ file: '/x', ...L, readFile: () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } }), null);
+for (const bad of ['', 'not json', '[1,2]', '"x"', 'null', '{}', '{"instinct":5,"facts":"no"}']) assert.equal(loadPersonal({ file: '/x', readFile: rf(bad), ...L }), null, bad);
+assert.deepEqual(loadPersonal({ file: '/x', readFile: rf('{"facts":["a fact here",5,null,"b fact here"]}'), ...L }), { facts: ['a fact here', 'b fact here'] });
+// the file must be the owner's own: a regular file (no symlink), owned by this user, mode exactly 0600
+{
+  const logs = [];
+  const tryStat = (st) => loadPersonal({ file: '/x', readFile: rf(file), lstat: () => ({ isFile: () => true, uid: 501, mode: 0o100600, ...st }), uid: 501, log: (...a) => logs.push(a) });
+  assert.ok(tryStat({}));
+  for (const st of [{ mode: 0o100644 }, { mode: 0o100660 }, { mode: 0o100666 }, { mode: 0o100400 }, { uid: 0 }, { isFile: () => false }]) assert.equal(tryStat(st), null, JSON.stringify(st));
+  assert.equal(logs.length, 6); assert.deepEqual(logs[0], ['personal_seed_skipped', { reason: 'file permissions' }]);
+  assert.ok(!JSON.stringify(logs).includes('0100123') && !JSON.stringify(logs).includes('oat milk'));
+  const missing = []; // a missing file is simply nothing to do
+  assert.equal(loadPersonal({ file: '/x', readFile: rf(file), uid: 501, lstat: () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }); }, log: (...a) => missing.push(a) }), null); assert.equal(missing.length, 0);
+}
 // default path and the env override
 assert.equal(personalPath({}, '/Users/i'), path.join('/Users/i', 'Developer', 'jarvis-personal.json'));
 assert.equal(personalPath({ JARVIS_PERSONAL: '/tmp/p.json' }, '/Users/i'), '/tmp/p.json');
@@ -29,7 +42,7 @@ const make = () => {
   };
 };
 {
-  const m = make(), p = loadPersonal({ file: '/x', readFile: rf(file) });
+  const m = make(), p = loadPersonal({ file: '/x', readFile: rf(file), ...L });
   const r1 = await seedPersonal(p, m.deps);
   assert.equal(m.cfg.instinctAddress, NUM); assert.equal(m.cfg.instinctChannel, 'imessage');
   assert.deepEqual(m.added, ['Inbal likes oat milk.', 'Inbal lives in Haifa.']);

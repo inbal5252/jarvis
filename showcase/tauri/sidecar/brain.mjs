@@ -4,6 +4,7 @@
 import { Agent } from '@kenkaiiii/gg-agent';
 import { REDACTION_MARKER, environmentSecrets } from '@kenkaiiii/gg-ai';
 import { getLowestThinkingLevel, getModel, getSummaryModel } from '@kenkaiiii/gg-core';
+import { SAFE, checkFact } from './safety.mjs';
 import { hasSensitiveNumber, redactSensitive } from './sensitive.mjs';
 import { ClaudeCodeAgent } from './claudecode.mjs';
 import { agentEvents } from './agentstream.mjs';
@@ -128,7 +129,7 @@ function cleanFacts(list, knownIds) {
   return list.flatMap((f) => {
     if (!f) return [];
     const t = redact(typeof f === 'string' ? f : f?.text ?? '').replace(/\s+/g, ' ').trim();
-    if (t.length < 3 || t.length > 240 || t.includes(REDACTION_MARKER) || SECRETISH.test(t) || hasSensitiveNumber(t)) return [];
+    if (t.length < 3 || t.length > 240 || t.includes(REDACTION_MARKER) || SECRETISH.test(t) || hasSensitiveNumber(t) || checkFact(t).level !== SAFE) return []; // the same rules as remember_fact
     const replaces = typeof f?.replaces === 'string' && known.has(f.replaces) ? f.replaces : undefined;
     return [replaces ? { text: t, replaces } : { text: t }];
   });

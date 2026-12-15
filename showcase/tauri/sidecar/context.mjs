@@ -104,14 +104,14 @@ export function createContext({
   async function poll({ force = false } = {}) {
     let read = false;
     if (!enabled() || (!force && (reading || now() - lastRead < minReadGapMs))) return false;
-    reading = true; lastRead = now();
+    reading = true; lastRead = now(); // (a forced read can overlap one in flight; the first to finish clears `reading`, which is harmless)
     try {
       const front = await readFront();
       fails = 0;
       read = true;
-      if (!front?.app || /^(roamies|jarvis)$/i.test(clean(front.app))) return; // talking to Jarvis doesn't change what he is working in
+      if (!front?.app || /^(roamies|jarvis)$/i.test(clean(front.app))) return read; // talking to Jarvis doesn't change what he is working in
       const next = classify(front);
-      if (keyOf(next) === keyOf(current)) return;
+      if (keyOf(next) === keyOf(current)) return read;
       current = { ...next, since: now() };
       pending = true;
       if (debounceTimer) clearTimer(debounceTimer);

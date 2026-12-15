@@ -79,4 +79,18 @@ const pcms = (evs) => evs.filter((e) => e.type === 'audio').map((e) => e.pcm.toS
   assert.deepEqual(evs.map((e) => e.type), ['interrupted']);
   live.close();
 }
+// talk key pressed mid-answer: audioStart must not drop a finished tool result or the end of the running turn
+{
+  const WS = mockWS({ script: (s, m) => { if (m.setup) s.server({ setupComplete: {} }); } });
+  const live = mk(WS);
+  await live.audioStart();
+  live.turning = true; // an answer is running (its generator is suspended at a yield)
+  live.inbox.push({ t: 'toolDone', id: 'c1', r: { text: 'x' } }); live.inbox.push({ t: 'end' });
+  await live.audioStart();
+  assert.deepEqual(live.inbox.items.map((x) => x.t), ['toolDone', 'end']);
+  live.turning = false; live.inbox.push({ t: 'audio', pcm: Buffer.alloc(2), rate: 24000 });
+  await live.audioStart(); // idle: leftovers go
+  assert.deepEqual(live.inbox.items.map((x) => x.t), []);
+  live.close();
+}
 console.log('livestale ok');

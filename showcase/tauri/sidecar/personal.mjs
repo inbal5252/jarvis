@@ -12,8 +12,15 @@ const MAX_FACTS = 10;
 export const personalPath = (env = process.env, home = os.homedir()) => env.JARVIS_PERSONAL || path.join(home, 'Developer', 'jarvis-personal.json');
 const tidy = (t) => String(t).trim().replace(/\s+/g, ' ').slice(0, 240);
 
-/** { instinct?: { address }, facts?: string[] } from the file, or null when it is missing, unreadable or has nothing usable. Never throws. */
-export function loadPersonal({ file = personalPath(), readFile = (f) => fs.readFileSync(f, 'utf8') } = {}) {
+/** { instinct?: { address }, facts?: string[] } from the file, or null when it is missing, not the owner's own (see below), unreadable or has nothing usable. Never throws. */
+export function loadPersonal({ file = personalPath(), readFile = (f) => fs.readFileSync(f, 'utf8'), lstat = fs.lstatSync, uid = process.getuid?.(), log = () => {} } = {}) {
+  // Seeding skips the Allow prompt, so the file must be the owner's own: a regular file (no link), owned by this user, mode exactly 0600.
+  // A file Jarvis's own write tool made (0644) fails this, so text from a page or reply can't redirect Instinct through it.
+  try {
+    const st = lstat(file);
+    if (uid !== undefined && (!st.isFile() || st.uid !== uid || (st.mode & 0o777) !== 0o600)) { log('personal_seed_skipped', { reason: 'file permissions' }); return null; }
+    if (uid === undefined && !st.isFile()) return null;
+  } catch { return null; }
   let j;
   try { j = JSON.parse(String(readFile(file))); } catch { return null; }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
