@@ -136,4 +136,16 @@ for (const front of [
   assert.ok(reads() <= 5, `gave up after ${reads()} reads`);
   const before = reads(); await c.advance(60_000); assert.equal(reads(), before, 'no loop');
 }
+// the poller starts when the setting turns on after boot, with no second poller
+{
+  let on = false;
+  const { ctx, c, reads } = make({ app: 'Code', windowTitle: 'a' }, { enabled: () => on });
+  ctx.start(); await c.advance(10_000); assert.equal(reads(), 0);
+  on = true; ctx.start(); ctx.start(); ctx.start(); await c.advance(0);
+  assert.equal(reads(), 1); assert.equal(c.pending() <= 2, true, 'one poll timer (plus at most one debounce)');
+  await c.advance(30_000); assert.ok(reads() <= 12, `one poller only: ${reads()}`);
+  on = false; await c.advance(10_000); const r = reads(); await c.advance(10_000); assert.equal(reads(), r);
+  on = true; ctx.start(); await c.advance(0); assert.equal(reads(), r + 1, 'restarts after being off');
+  ctx.stop(); assert.equal(c.pending(), 0, 'no timers leaked');
+}
 console.log('context tests passed');

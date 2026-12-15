@@ -18,6 +18,7 @@ import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import * as workspaces from './workspaces.mjs';
 import { logCurrent } from './taskhistory.mjs';
 import { teamWorthy } from './plan.mjs';
+import { isPrivateFront } from './context.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 
@@ -261,6 +262,8 @@ export function typedAddress(target, steps) {
 // fragments are dropped (they can hold tokens), and long titles are cut.
 export function frontLine(f, who = 'The user') {
   if (!f?.app) return '';
+  // A password manager, secret-looking title or blocked path keeps its app name only (same rule as context.mjs).
+  if (isPrivateFront({ app: f.app, windowTitle: f.title, url: f.url, path: f.path }, (p) => checkRead(p, HOME).level === BLOCK)) f = { app: f.app };
   const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
   let url = '';
   try { if (f.url) { const u = new URL(f.url); url = /^https?:$/.test(u.protocol) ? cut(u.host + u.pathname.replace(/\/$/, ''), 120) : ''; } } catch { /* not a URL */ }

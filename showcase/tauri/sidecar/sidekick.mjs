@@ -267,7 +267,7 @@ let routed = null, defaultPick = null;
 let turnHeard = ''; // what Gemini Live heard so far this turn (a Live turn has no typed words); start_mission accepts it as the user's own words
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
-const saveConfig = () => { writeJson(CONFIG_PATH, savedConfig(), { backup: true }); try { syncLiveMic(); } catch { /* before the voice helper is set up */ } };
+const saveConfig = () => { writeJson(CONFIG_PATH, savedConfig(), { backup: true }); try { if (HANDS_OK) ctxAware.start(); } catch { /* before context awareness exists; start() is a no-op while it runs or is off */ } try { syncLiveMic(); } catch { /* before the voice helper is set up */ } };
 if (migratedSafety) saveConfig(); // keep the marker, so a later "off" is never switched back on
 
 // ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
@@ -774,7 +774,7 @@ const ctxAware = createContext({
   readFront: async () => { const f = await frontData(); return f ? { app: f.app, windowTitle: f.title ?? '', path: f.path } : null; },
   isBlockedPath: (p) => checkRead(p, HOME).level === 'block',
   isSpeaking: () => { try { return interaction.get().state === 'speaking'; } catch { return false; } },
-  enabled: () => config.contextAwareness !== false,
+  enabled: () => config.contextAwareness !== false, who: userName,
   onError: (e) => logLine('context-error', { error: String(e?.message ?? e).slice(0, 120) }),
 });
 if (HANDS_OK) ctxAware.start();

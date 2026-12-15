@@ -36,6 +36,15 @@ export function findGitRoot(p, exists = fs.existsSync) {
   return null;
 }
 
+/** True when a front window must not be shown to the model: password manager, secret-ish title or address, or a blocked path.
+ *  { app, windowTitle, path?, url? }; isBlockedPath(p) → true for BLOCK paths (a throwing checker counts as blocked). */
+export function isPrivateFront({ app = '', windowTitle = '', path: file = '', url = '' } = {}, isBlockedPath = () => false) {
+  const title = clean(windowTitle), where = String(url ?? '');
+  const bad = (p) => { try { return !!isBlockedPath(p); } catch { return true; } };
+  return PASSWORD_APPS.test(clean(app)) || SECRET_TITLE.test(title) || SECRET_TOKEN.test(title) || SECRET_TITLE.test(where) || SECRET_TOKEN.test(where)
+    || (!!file && bad(String(file))) || pathTokens(title).some(bad) || (/^file:/i.test(where) && bad(decodeURIComponent(where.replace(/^file:\/\//i, '')).replace(/[?#].*$/, '')));
+}
+
 /** The project a window belongs to ({ app, windowTitle, path? } → name | null): git root of the open file, else the title. */
 export function detectProject({ app = '', windowTitle = '', path: file = '' } = {}, { gitRoot = findGitRoot } = {}) {
   if (file) { const root = gitRoot(file); if (root) return path.basename(root) || null; }
@@ -73,8 +82,7 @@ export function createContext({
 
   function classify(front) {
     const app = clean(front.app), title = clean(front.windowTitle), file = front.path ? String(front.path) : '';
-    const blocked = PASSWORD_APPS.test(app) || SECRET_TITLE.test(title) || SECRET_TOKEN.test(title)
-      || (file && isBlockedPath(file)) || pathTokens(title).some((t) => { try { return isBlockedPath(t); } catch { return true; } });
+    const blocked = isPrivateFront({ app, windowTitle: title, path: file }, isBlockedPath);
     if (blocked) return { app, windowTitle: '', project: null, activity: 'private' };
     return { app, windowTitle: title.slice(0, 200), project: detectProject({ app, windowTitle: title, path: file }, { gitRoot }), activity: categoryOf(app) };
   }
