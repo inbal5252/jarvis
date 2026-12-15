@@ -352,7 +352,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -889,6 +889,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     finally { fs.unlink(file).catch(() => {}); }
   }
 
+  const wsNow = () => { try { return workspaces.activeId(); } catch { return 'everyday'; } };
   const tools = [
     {
       name: 'take_screenshot',
@@ -1287,7 +1288,43 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const f = await addFact(text, { ws: (() => { try { return workspaces.activeId(); } catch { return 'everyday'; } })() });
         onFacts(f);
         const isNew = !before.some((x) => x.id === f.id);
+        await knowledge?.remember({ id: f.id, text: f.text, source: 'fact' }, { workspaceId: wsNow() }).catch(() => {}); // explicit remember only
         return `${isNew ? 'Saved' : 'Already knew'}: ${f.text}${isNew && full ? ' (memory was full, so the oldest fact was dropped)' : ''}.`;
+      },
+    },
+    {
+      name: 'search_memory',
+      description: `Search ${userName}'s saved memory: remembered facts, notes and folders they asked you to index. query: a few words, or a question for a search by meaning. mode: auto (default), keyword or semantic. Say plainly if it says it fell back to a keyword search.`,
+      parameters: z.object({ query: z.string().min(2).max(200), mode: z.enum(['auto', 'keyword', 'semantic']).optional() }),
+      execute: async ({ query, mode }) => {
+        if (!knowledge) throw new Error('Memory search is not available right now.');
+        const hits = await knowledge.search(query, { mode: mode ?? 'auto', workspaceId: wsNow() });
+        if (!hits.length) return `Nothing in memory matches "${query}".${hits.note ? ` ${hits.note}` : ''}`;
+        return `${hits.note ? `${hits.note}\n` : ''}${hits.map((h) => `- ${clip(h.text.replace(/\s+/g, ' '), 300)} (${h.source})`).join('\n')}`;
+      },
+    },
+    {
+      name: 'search_conversations',
+      description: `Find something said in an earlier conversation with ${userName} (typed or spoken). query: a few words or a topic. mode: auto (default), keyword or semantic. Returns when and a snippet.`,
+      parameters: z.object({ query: z.string().min(2).max(200), mode: z.enum(['auto', 'keyword', 'semantic']).optional() }),
+      execute: async ({ query, mode }) => {
+        if (!convsearch) throw new Error('Conversation search is not available right now.');
+        const hits = await convsearch.search(query, { mode: mode ?? 'auto', workspaceId: wsNow() });
+        if (!hits.length) return `No earlier conversation matches "${query}".${hits.note ? ` ${hits.note}` : ''}`;
+        return `${hits.note ? `${hits.note}\n` : ''}${hits.map((h) => `- ${h.when ? new Date(h.when).toISOString().slice(0, 16).replace('T', ' ') : 'earlier'}: ${h.snippet}`).join('\n')}`;
+      },
+    },
+    {
+      name: 'index_folder',
+      description: `Read a folder under ${userName}'s home and add its text files to searchable memory, when they ask you to ("index my Notes folder"). Read-only on the folder; skips hidden files, secrets, binaries and big files. Say how many files were indexed and skipped.`,
+      parameters: z.object({ path: z.string().min(1).max(500) }),
+      execute: async ({ path: folder }) => {
+        if (!knowledge) throw new Error('Memory indexing is not available right now.');
+        const abs = expand(folder);
+        if (abs !== HOME && !abs.startsWith(HOME + path.sep)) throw new Error('I only index folders inside your home folder.');
+        const r = await knowledge.indexFolder(abs, { workspaceId: wsNow() });
+        if (r.ok === false) throw new Error(r.reason);
+        return `Indexed ${r.indexed} file${r.indexed === 1 ? '' : 's'} from ${folder}, skipped ${r.skipped} (hidden, secret, binary or too big).`;
       },
     },
     {
@@ -1321,6 +1358,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const f = await forgetFact(target);
         if (!f) throw new Error(`No fact with id ${target}.`);
         onFacts(f);
+        await knowledge?.forget(f.id).catch(() => {});
         return `Forgot: ${f.text}`;
       },
     },

@@ -81,6 +81,13 @@ export async function loadLatestSession() {
 
 export const saveSession = (s) => (s?.messages.length ? writeJson(path.join(SESSIONS, `${s.id}.json`), s) : Promise.resolve());
 
+/** The saved sessions, newest first (at most `limit`): what conversation search reads. */
+export async function readSessions(limit = KEEP_SESSIONS) {
+  let names = [];
+  try { names = (await fs.readdir(SESSIONS)).filter((n) => SESSION_FILE.test(n)).sort().reverse().slice(0, limit); } catch { return []; }
+  return names.map((n) => readJson(path.join(SESSIONS, n))).filter((s) => s?.version === 1 && Array.isArray(s.messages));
+}
+
 /** Keeps the newest sessions. Only touches files this module names, in this folder. */
 export async function pruneSessions() {
   let names;

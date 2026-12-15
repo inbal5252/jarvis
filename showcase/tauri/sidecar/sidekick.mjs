@@ -33,8 +33,10 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, factsFor, planFold,
-  touchFacts, forDisk, forProvider, isUserRequest, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
+  touchFacts, forDisk, forProvider, isUserRequest, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, readSessions, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
+import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
+import { createConvSearch } from './convsearch.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefDay, briefNote, briefTimeText, findCalendar, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
 import { parseLocation, todaysWeather } from './weather.mjs';
@@ -739,7 +741,10 @@ const coach = createCoach({
   check: (text) => enqueue(text),
   ended: (why) => say(why === 'failed' ? "I can't see your screen right now, so guide mode is off." : "That's my guide time up, so I've stopped watching your screen. Ask again if you want me to carry on.", 'happy'),
 });
+const knowledge = createKnowledge({ dir: path.join(DATA_DIR, 'knowledge'), embed: createGeminiEmbed({ getKey: brainGeminiKey }) });
+const convsearch = createConvSearch({ readSessions, embed: createGeminiEmbed({ getKey: brainGeminiKey }) });
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn } = createTools({
+  knowledge, convsearch,
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext() },
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
