@@ -200,6 +200,7 @@
     list: 'M10 6h11M10 12h11M10 18h11M3 6l1.2 1.2L7 4.5M3 12l1.2 1.2L7 10M3 18l1.2 1.2L7 16',
     snap: 'M8 3H4a1 1 0 00-1 1v4M16 3h4a1 1 0 011 1v4M21 16v4a1 1 0 01-1 1h-4M8 21H4a1 1 0 01-1-1v-4M9 12h6m-3-3v6',
     ask: 'M5 4h14a2 2 0 012 2v10a2 2 0 01-2 2h-9l-6 4v-4a2 2 0 01-1-2V6a2 2 0 012-2Z',
+    chat: 'M5 4h14a2 2 0 012 2v10a2 2 0 01-2 2h-9l-6 4v-4a2 2 0 01-1-2V6a2 2 0 012-2ZM8 9h8M8 13h5',
     globe: 'M22 12a10 10 0 11-20 0 10 10 0 0120 0M2 12h20M12 2c-6 4-6 16 0 20 6-4 6-16 0-20',
     screen: 'M3 4h18v13H3zM12 17v4M8 21h8',
     bad: 'M22 12a10 10 0 11-20 0 10 10 0 0120 0M12 7v6m0 4v.1',
@@ -216,7 +217,7 @@
     path.setAttribute('d', paths[name]); svg.append(path);
     return svg;
   };
-  for (const page of ['home', 'memory', 'abilities']) $(`nav-${page}`).prepend(icon(page));
+  for (const page of ['home', 'chat', 'memory', 'abilities']) $(`nav-${page}`).prepend(icon(page));
   $('head-quit').prepend(icon('power'));
   $('head-model').append(icon('down'));
   $('head-accounts').onclick = () => { ui.tabs.model = 'accounts'; show('model', true); };
@@ -402,12 +403,13 @@
   let question = '', request = 0, pending = null, usageOpen = false;
   function asked(id, error) {
     if (!pending || pending.id !== id) return;
-    clearTimeout(pending.timer);
-    if (!error && question === pending.draft) question = '';
+    const p = pending;
+    clearTimeout(p.timer);
+    if (!error) { if (p.chat) { if (chatInput && chatInput.value === p.draft) chatInput.value = ''; } else if (question === p.draft) question = ''; }
     pending = null;
-    if (tab === 'home') render('question');
+    if (p.chat) { if (tab === 'chat') render(); } else if (tab === 'home') render('question');
     if (error) note(error, true);
-    else hide();
+    else if (!p.chat) hide(); // a question from Home steps aside; the Chat tab stays so the answer can be read
   }
   function submitQuestion(e) {
     e.preventDefault();
@@ -420,6 +422,61 @@
     render('question');
     invoke('sidecar_send', { msg: { type: 'panel_ask', id, text } })
       .catch(() => asked(id, 'Could not send your question. Try again.'));
+  }
+  // ---------------------------------------------------------------- Chat
+  // Type to him here and he answers in text only (nothing is spoken from this tab). The list is the current conversation:
+  // the sidecar sends its last 30 messages (state.chat, only while this tab is open) and the turn running now. The input
+  // is one element kept across renders so a draft, focus and the caret survive live updates.
+  let chatInput = null, chatSig = '';
+  function submitChat(e) {
+    e?.preventDefault();
+    if (!state || state.busy || pending) return;
+    const text = chatInput.value.trim();
+    if (!text) return chatInput.focus();
+    if (state.status.state === 'off') return show('model', true);
+    const id = ++request;
+    pending = { id, draft: chatInput.value, chat: true, timer: setTimeout(() => asked(id, 'No confirmation. Check recent activity before retrying.'), 10000) };
+    chatControls();
+    invoke('sidecar_send', { msg: { type: 'panel_ask', id, text, chat: true } })
+      .catch(() => asked(id, 'Could not send your message. Try again.'));
+  }
+  const chatRows = () => {
+    const msgs = state.chat?.messages ?? [];
+    return msgs.length ? msgs.map((m) => el('li', { className: `msg ${m.role === 'user' ? 'me' : 'bot'}${m.pending ? ' pending' : ''}` },
+      el('span', { className: 'sr-only', textContent: m.role === 'user' ? 'You: ' : `${state.name}: ` }), el('p', { dir: 'auto', textContent: m.text })))
+      : [el('li', { className: 'chat-empty', textContent: `Type to ${state.name} here. He answers in text.` })];
+  };
+  // Busy: the indicator and Stop show, and sending waits.
+  function chatControls() {
+    const busy = state.busy;
+    $('chat-busy').hidden = !busy;
+    $('chat-stop').hidden = !busy;
+    $('chat-send').disabled = !!busy || !!pending;
+    chatInput.placeholder = busy ? `${state.name} is answering…` : `Message ${state.name}…`;
+  }
+  // The list is rebuilt only when its messages changed, and kept at the newest one.
+  function updateChat() {
+    const sig = JSON.stringify([state.name, state.chat?.messages ?? null]), list = $('chat-list');
+    if (sig !== chatSig) { chatSig = sig; list.replaceChildren(...chatRows()); list.scrollTop = list.scrollHeight; }
+    chatControls();
+  }
+  function chatPage() {
+    if (!chatInput) {
+      chatInput = el('textarea', { id: 'chat-input', rows: 2, maxLength: 2000, dir: 'auto', autocomplete: 'off' });
+      // Enter sends, Shift+Enter is a new line (and Enter while composing with an input method is left alone).
+      chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) submitChat(e); });
+    }
+    chatInput.setAttribute('aria-label', `Message ${state.name}`);
+    chatSig = JSON.stringify([state.name, state.chat?.messages ?? null]);
+    const list = el('ol', { id: 'chat-list', className: 'chat-list', role: 'log', tabIndex: 0, 'aria-label': `Conversation with ${state.name}` }, ...chatRows());
+    const page = el('div', { className: 'chat' }, list,
+      el('p', { id: 'chat-busy', className: 'chat-busy', role: 'status', hidden: !state.busy, textContent: `${state.name} is working…` }),
+      el('form', { className: 'chat-box', on: { submit: submitChat } }, chatInput,
+        el('button', { id: 'chat-stop', className: 'px btn ghost', type: 'button', hidden: !state.busy, 'data-k': 'chat-stop', 'aria-label': `Stop ${state.name}`, on: { click: () => act('stop') } }, icon('stop'), 'Stop'),
+        el('button', { id: 'chat-send', className: 'px btn primary', type: 'submit', disabled: !!state.busy || !!pending, 'data-k': 'chat-send', 'aria-label': 'Send message' }, icon('send'))));
+    chatInput.placeholder = state.busy ? `${state.name} is answering…` : `Message ${state.name}…`;
+    setTimeout(() => { const l = $('chat-list'); if (tab === 'chat' && l) l.scrollTop = l.scrollHeight; }, 0); // newest at the bottom once it is laid out
+    return [page];
   }
   // The camera button: off at every start, on until pressed again or a quiet spell passes. The red dot and "on" show it.
   const cameraButton = () => el('button', { type: 'button', className: `cam${state.camera ? ' on' : ''}`, 'data-k': 'camera', 'aria-pressed': String(!!state.camera),
@@ -1310,12 +1367,14 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
+  const PANES = { home, chat: chatPage, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
     const active = document.activeElement;
     head();
+    // The Chat tab updates in place: its input keeps focus, its draft and its caret.
+    if (tab === 'chat' && !focusKey && !animate && $('chat-list') && !$('pane-chat').hidden) return updateChat();
     const typing = active?.id === 'question' && tab === 'home' && !focusKey && !animate;
     // Refit around a focused search field without replacing it or moving its caret.
     if (active?.id === 'find-facts' && !focusKey && !animate && tab === 'memory' && ui.mtab === 'facts') return refreshFacts(false);
@@ -1399,6 +1458,7 @@
     if (!Object.hasOwn(PANES, name)) name = name === 'settings' ? 'model' : 'home';
     const changed = name !== tab;
     if (!changed && !focus) return;
+    if (changed && (tab === 'chat' || name === 'chat')) send({ type: 'chat_watch', on: name === 'chat' }); // the sidecar sends the messages only while the tab is open
     tab = name;
     disarm(); ui.key = null; ui.rec = null;
     for (const t of TABS) {
@@ -1477,6 +1537,7 @@
     // The Roamie switches on with the panel, and waves if it's been a while.
     if (avatar) { avatar.kit.vanish(null, true); setTimeout(() => { avatar.appear(); if (Date.now() - seen.opened > 10 * 60e3) setTimeout(() => avatar.act('wave'), 500); seen.opened = Date.now(); }, REDUCED.matches ? 0 : 120); }
     body.classList.toggle('from-bottom', !!fromBottom);
+    if (tab === 'chat') send({ type: 'chat_watch', on: true }); // the sidecar forgets it when the panel closes
     if (REDUCED.matches) return render(null, false);
     void body.offsetWidth;
     body.classList.add('opening');
@@ -1550,6 +1611,7 @@
         ...(q.has('local') ? [{ id: 'gpu-box', label: 'GPU box', custom: true, baseUrl: 'http://192.168.1.40:8000/v1', on: true, note: q.has('effort') ? '' : 'None marked as seeing images. Re-add to change.' }] : []),
       ],
       loggingIn: null,
+      chat: { messages: [{ role: 'user', text: 'What is on my list today?' }, { role: 'assistant', text: 'Two things: the dentist at 3 and the report due tonight.' }] },
       recent: [
         { at: at - 20e3, kind: 'did', text: 'Saved to memory' },
         { at: at - 25e3, kind: 'did', text: 'Searched the web' },
@@ -1643,6 +1705,15 @@
     setTimeout(() => window.__panel({ kind: 'state', state: s }), 0);
     return async (cmd, args) => {
       if (cmd !== 'sidecar_send') return null;
+      if (args.msg?.type === 'panel_ask' && args.msg.chat) {
+        const { text, id } = args.msg;
+        setTimeout(() => {
+          s.chat.messages.push({ role: 'user', text }); s.busy = true;
+          window.__panel({ kind: 'asked', id, error: null }); window.__panel({ kind: 'state', state: s });
+          setTimeout(() => { s.chat.messages.push({ role: 'assistant', text: 'This is the preview, so there is no real answer here.' }); s.busy = false; window.__panel({ kind: 'state', state: s }); }, 600);
+        }, 150);
+        return;
+      }
       if (args.msg?.type === 'panel_ask') {
         const { text, id } = args.msg;
         const error = q.has('fail') ? 'Could not send your question. Try again.' : null;
