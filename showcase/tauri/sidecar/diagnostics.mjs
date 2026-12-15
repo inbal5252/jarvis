@@ -42,7 +42,7 @@ function safeUser() {
 export function scrubConfig(value, key = '') {
   if (Array.isArray(value)) return value.map((v) => scrubConfig(v, key));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubConfig(v, k)]));
-  if (typeof value === 'string' && /key|token|secret|password|auth|cookie|name$|email/i.test(key) && !/^keys?$/i.test(key)) return value ? '<redacted>' : '';
+  if (typeof value === 'string' && /key|token|secret|password|auth|cookie|name$|email|address/i.test(key) && !/^keys?$/i.test(key)) return value ? '<redacted>' : '';
   return value;
 }
 
