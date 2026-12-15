@@ -24,3 +24,13 @@ export function pickPlanner({ candidates = [], fallbacks = [], providers = [], d
   if (!best) throw new Error(`No AI model is ready to plan a mission. Check the Model page in ${panel}.${live ? " Live voice models can't plan; sign in to a text model on the Model page." : ''}`);
   return { provider: best.provider, model: best.model };
 }
+
+/**
+ * The model for background calls (compaction, memory, lessons, skill learning): the chat model, unless that is a Live voice
+ * model (it only supports bidiGenerateContent, so a one-shot call fails): then the same non-Live choice the planner uses.
+ * `isLive(id)` says which ids are Live; the rest are pickPlanner's arguments.
+ */
+export function pickSide({ provider, model, isLive = () => false, canPlan = () => true, ...rest }) {
+  if (!isLive(model)) return { provider, model };
+  return pickPlanner({ ...rest, canPlan: (p, id) => !isLive(id) && canPlan(p, id), live: true });
+}

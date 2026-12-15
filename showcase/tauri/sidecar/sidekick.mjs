@@ -91,7 +91,7 @@ import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals, ACTION_CLASSES } from './approvals.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
-import { pickPlanner } from './plannerpick.mjs';
+import { pickPlanner, pickSide } from './plannerpick.mjs';
 import { loadPersonal, seedPersonal } from './personal.mjs';
 import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
@@ -1449,8 +1449,13 @@ function applyPendingFold() {
 
 // ---------- the memory pass ----------
 // Facts come only from here: what the fold call returns, and a pass over a conversation as it ends.
+// A Live chat model can't do one-shot calls (it only supports bidiGenerateContent): those use a text model (plannerpick.mjs).
 async function sideRoute() {
-  return { provider: config.provider, model: config.model, cc: await claudeCodeRoute(), credsFor: (m) => credsFor(config.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING };
+  const r = pickSide({
+    provider: config.provider, model: config.model, isLive: isLiveModel, fallbacks: (config.fallbacks ?? []).map(parseSpec).filter(Boolean),
+    providers: [...signedIn].filter(([, on]) => on).map(([p]) => p), defaultModelOf: (p) => getDefaultModel(p)?.id, canPlan: crewSpec, tierOf: (id) => getModel(id)?.costTier, panel: PANEL,
+  });
+  return { provider: r.provider, model: r.model, cc: await claudeCodeRoute(r.provider), credsFor: (m) => credsFor(r.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING };
 }
 async function learnFacts(facts) {
   const added = [];
