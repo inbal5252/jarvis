@@ -345,6 +345,8 @@ export function createMissions({
   // After a restart: a mission cut off (still planning/running on disk) is marked stopped and REPORTED; a finished one that was never told
   // is reported too. It is not resumed: its agents are gone and the half-done work can't be trusted, so the owner is told and decides.
   async function recover() {
+    // Nothing runs after a restart: whatever mission line or "retrying" the overlay still shows is stale.
+    try { onStatus({ phase: 'reset' }); } catch (e) { warn('status listener failed', e); }
     const list = await loadMissions();
     const fixed = [];
     for (const m of Array.isArray(list) ? list : []) {
@@ -364,7 +366,8 @@ export function createMissions({
   return {
     start, stop, current, currentTaskId: () => cur?.state.taskId ?? null, detail,
     // For a pill that (re)loads while a mission runs: where it is now.
-    snapshot: () => (cur && !cur.finalized ? { phase: 'step', mission: cur.state.id, label: clip(cur.lastLabel?.replace(/^\w+:/, '') || 'Working on the mission', 90), steps: { done: cur.state.steps?.done ?? 0, total: cur.stepsTotal ?? 0 } } : null),
+    // With no mission it is an explicit reset, so an overlay that outlived the sidecar forgets a mission that no longer exists.
+    snapshot: () => (cur && !cur.finalized ? { phase: 'step', mission: cur.state.id, label: clip(cur.lastLabel?.replace(/^\w+:/, '') || 'Working on the mission', 90), steps: { done: cur.state.steps?.done ?? 0, total: cur.stepsTotal ?? 0 } } : { phase: 'reset' }),
     awaitingApproval: () => !!cur && awaiting, setAwaiting: (v) => { awaiting = !!v; },
     liveText,
     news: () => items.filter((i) => !i.told),

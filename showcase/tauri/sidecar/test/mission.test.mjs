@@ -336,7 +336,7 @@ for (const [o, status, task] of [['done', 'done', 'done'], ['direct', 'done', 'd
   // Task History: an interrupted mission's task is finished as stopped, not left "running" until the stale sweep.
   assert.deepEqual(r.finished.map(([id, f]) => [id, f.status, f.result.mission]), [['t-a', 'stopped', 'stopped'], ['t-b', 'stopped', 'stopped']]);
   assert.equal(r.begun.length, 0);
-  assert.deepEqual(r.status.map((e) => [e.phase, e.mission]), [], 'no pill events for a mission that is long gone');
+  assert.deepEqual(r.status.map((e) => [e.phase, e.mission]), [['reset', undefined]], 'the overlay is told to forget any mission it still shows (it may have outlived the sidecar)');
 }
 { // a finishTask that throws does not stop the others being recovered
   const r = rig({ leftovers: [{ id: 'm-aaaa', taskId: 't-a', status: 'running', objective: 'x', endedAt: null }, { id: 'm-bbbb', taskId: 't-b', status: 'running', objective: 'y', endedAt: null }] });
@@ -345,6 +345,18 @@ for (const [o, status, task] of [['done', 'done', 'done'], ['direct', 'done', 'd
   const origErr = console.error; console.error = () => {};
   try { assert.deepEqual(await m.recover(), ['m-aaaa', 'm-bbbb']); } finally { console.error = origErr; }
   assert.equal(n, 2);
+}
+
+// ---- snapshot(): where the mission is now, or an explicit reset when there is none (a reloaded overlay must clear a stale one)
+{
+  const r = rig();
+  assert.deepEqual(JSON.parse(JSON.stringify(r.m.snapshot())), { phase: 'reset' });
+  const st = r.m.start(OBJ);
+  r.runs[0].onProgress(planned(2)); r.runs[0].onProgress({ type: 'step_start', id: 's1', title: 'A', agent: 'scout' });
+  const snap = r.m.snapshot();
+  assert.equal(snap.phase, 'step'); assert.equal(snap.mission, st.id); assert.equal(snap.label, 'Step 1 of 2: A');
+  r.m.stop('you'); await until(() => r.m.current() === null, 'ended');
+  assert.deepEqual(JSON.parse(JSON.stringify(r.m.snapshot())), { phase: 'reset' }, 'after the end: reset again');
 }
 
 // ---- live status for the pill (onStatus): what the mission is doing, step i of n, and the end

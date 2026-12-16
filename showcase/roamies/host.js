@@ -644,7 +644,7 @@
     // agents' panel learns which missions are still running (a failed attempt of one is "retrying").
     if (m.kind === 'work') {
       Roamie.agentHome?.mission?.(m);
-      if (Roamie.notch?.enabled) { if (m.phase === 'end') Roamie.notch.workEnd('mission', m); else Roamie.notch.work(m.label, 'mission'); }
+      if (Roamie.notch?.enabled) { if (m.phase === 'reset') Roamie.notch.workReset?.(); else if (m.phase === 'end') Roamie.notch.workEnd('mission', m); else Roamie.notch.work(m.label, 'mission'); }
       return;
     }
     if (m.kind === 'size') { for (const t of Roamie.tiles ?? []) t.creature.setForm?.(m.size); return; }

@@ -848,6 +848,13 @@
       if (word == null) { this.fail(msg || 'The mission did not work out.'); return; }
       fresh(); st.text = msg; render(); setMode('done', word); show(); announce(msg); linger();
     },
+    // The sidecar restarted: no mission exists any more. Its label goes; a turn on top is left alone, otherwise the capsule folds.
+    workReset() {
+      if (!st.mission) return;
+      const showing = st.shown === st.mission;
+      st.mission = null;
+      if (showing) { st.shown = null; if (!st.prompt && !R.notch._busy?.() && !st.lingerAt) close(); }
+    },
     // Paused (amber): waiting on something outside it, like the connection coming back. The next turn clears it.
     pause(words) {
       if (st.prompt) return;

@@ -526,6 +526,7 @@
     // The mission engine's progress (sidecar mission.mjs): which missions are still running, so a failed attempt of
     // one shows as "retrying", and a failed row turns into a failure once its mission has ended.
     mission(e) {
+      if (e?.phase === 'reset') { activeMissions.clear(); for (const r of rows.values()) paint(r); countLine(); return; } // the sidecar restarted: nothing runs
       if (!e?.mission) return;
       if (e.phase === 'end') activeMissions.delete(e.mission); else activeMissions.add(e.mission);
       for (const r of rows.values()) paint(r);

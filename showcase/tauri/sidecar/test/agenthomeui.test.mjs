@@ -170,6 +170,13 @@ const LONG = 'Got stuck (nothing happened for 3 minutes)';
   // a failed row's state never goes back to working through an update
   home.event({ type: 'update', agent: A({ id: 'a2', state: 'working' }) });
   assert.deepEqual(states(), ['failed']);
+  // the sidecar restarted: no mission runs any more, so nothing is "retrying" for ever (a reset clears every running mission)
+  home.event({ type: 'fail', agent: A({ id: 'a9', step_id: 's9', state: 'failed', reason: LONG }) });
+  home.mission({ phase: 'start', mission: 'm-7' });
+  home.event({ type: 'fail', agent: A({ id: 'a10', mission: 'm-7', step_id: 's1', state: 'failed', reason: LONG }) });
+  assert.ok(states().includes('retrying'));
+  home.mission({ phase: 'reset' });
+  assert.ok(!states().includes('retrying'), 'reset: retrying rows show what they are, failed');
 }
 
 const src = fs.readFileSync(new URL('../../../roamies/agent-home.js', import.meta.url), 'utf8');

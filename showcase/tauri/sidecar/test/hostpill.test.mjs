@@ -14,7 +14,7 @@ const any = () => new Proxy(function () {}, {
 const agent = { visible: false, pos: { x: 0, y: 0 }, typing: () => false, working: noop, setAuto: noop, hand: { end: noop, begin: noop }, think: () => any(), say: () => any(), tool: () => any(), hide: noop, show: noop, act: noop, hush: noop, pen: {} };
 const calls = [];
 const rec = (n) => (...a) => { calls.push([n, ...a]); };
-const notch = { enabled: true, speaking: false, active: true, close: rec('close'), begin: rec('begin'), think: rec('think'), text: rec('text'), tool: rec('tool'), work: rec('work'), workEnd: rec('workEnd'), pause: rec('pause'),
+const notch = { workReset: rec('workReset'), enabled: true, speaking: false, active: true, close: rec('close'), begin: rec('begin'), think: rec('think'), text: rec('text'), tool: rec('tool'), work: rec('work'), workEnd: rec('workEnd'), pause: rec('pause'),
   yieldTo: rec('yieldTo'), done: rec('done'), fail: rec('fail'), reset: rec('reset'), heard: rec('heard'), hello: rec('hello'), listen: rec('listen'), level: rec('level') };
 const homeCalls = [];
 const agentHome = { mission: (m) => homeCalls.push(['mission', m.phase, m.mission]), setPos: (dx, dy) => homeCalls.push(['setPos', dx, dy]), hatch: noop, hatchOff: noop, event: noop };
@@ -72,6 +72,9 @@ window.__roamieHost({ kind: 'work', phase: 'end', mission: 'm-1', status: 'faile
 assert.equal(calls.slice(-1)[0][0], 'workEnd'); assert.equal(calls.slice(-1)[0][1], 'mission'); assert.equal(calls.slice(-1)[0][2].status, 'failed');
 assert.deepEqual(homeCalls.slice(-1)[0], ['mission', 'end', 'm-1']);
 
+window.__roamieHost({ kind: 'work', phase: 'reset' });
+assert.equal(calls.slice(-1)[0][0], 'workReset', 'a reset reaches the capsule');
+assert.deepEqual(homeCalls.slice(-1)[0], ['mission', 'reset', undefined], 'and the panel');
 // the saved spot of the agents' panel
 window.__roamieHost({ kind: 'home_pos', dx: -120, dy: 40 });
 assert.deepEqual(homeCalls.slice(-1)[0], ['setPos', -120, 40]);

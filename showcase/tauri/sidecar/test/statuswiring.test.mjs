@@ -22,4 +22,5 @@ assert.match(sk, /speakLine\("I didn't catch that\. Say it again\?"/);
 assert.match(sk, /onDown: \(text, kind\) => tellLiveDown\(text, kind\)/);
 assert.match(sk, /if \(kind === 'offline'\) connWatch\.start\(\)/, 'only a network failure starts the watch: a rejected key never says the connection is back');
 assert.match(sk, /onSilent: \(\) => ui\(\{ kind: 'agent', e: \{ type: 'take_silent' \} \}\)/, 'a silent take clears the capsule');
+assert.match(sk, /const w = missions\.snapshot\(\); if \(w\) ui\(\{ kind: 'work', \.\.\.w \}\)/, 'ui_ready always sends the snapshot (a reset when there is no mission)');
 console.log('statuswiring ok');

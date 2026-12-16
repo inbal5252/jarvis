@@ -3537,7 +3537,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'sound', on: config.sound });
     ui({ kind: 'keep_replies', on: !!config.keepReplies });
     if (config.homePos) ui({ kind: 'home_pos', dx: config.homePos.dx, dy: config.homePos.dy });
-    try { const w = missions.snapshot(); if (w) ui({ kind: 'work', ...w }); } catch { /* the overlay reloaded mid-mission: it hears the next step instead */ }
+    try { const w = missions.snapshot(); if (w) ui({ kind: 'work', ...w }); } // a reset when no mission runs catch { /* the overlay reloaded mid-mission: it hears the next step instead */ }
     ui({ kind: 'volume', v: volumeNow() / 100 });
     notchUi();
     ui({ kind: 'size', size: sizeNow() });

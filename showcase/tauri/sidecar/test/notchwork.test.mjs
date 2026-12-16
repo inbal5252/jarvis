@@ -149,4 +149,16 @@ R.notch.close(true); flush();
 R.notch._busy = () => true;
 R.notch.work('Step 1 of 1: x', 'mission'); R.notch.begin(); R.notch.workEnd('mission', { status: 'failed', text: 'bad' });
 assert.equal(mode(), 'think');
+// a reset (the sidecar restarted, no mission any more): the mission label goes and the capsule folds; a turn on top is left alone
+R.notch._busy = null;
+R.notch.close(true); flush();
+R.notch.work('Step 3 of 5: Write', 'mission');
+assert.equal(R.notch.active, true);
+R.notch.workReset(); flush(); tick(1000);
+assert.equal(R.notch.active, false, 'a stale mission label does not keep the capsule up');
+R.notch.work('Step 3 of 5: Write', 'mission'); R.notch.begin(); R.notch.tool('Searching the web');
+R.notch.workReset();
+assert.equal(label.textContent, 'Searching the web', 'a turn on top is not disturbed');
+R.notch.text('ok'); R.notch.done(); flush(); tick(120_000); frames(); flush(); tick(1000);
+assert.equal(R.notch.active, false, 'and once it is read, nothing brings the old mission back');
 console.log('notchwork tests: passed');
