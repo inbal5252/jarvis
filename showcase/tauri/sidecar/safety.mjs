@@ -718,10 +718,73 @@ const MCP_RISKY_MORE = /(?:^|_)(order|subscri\w*|book|enroll\w*|registration|add
 const MCP_READING = /^(read|list|get|search|find|fetch|view|show|check|describe|count|query|lookup|peek|preview|status)_/;
 const snake = (s) => String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-z0-9]+/gi, '_').toLowerCase();
 
-/** A call to a connected server's tool: { name, annotations }. A read-only tool (readOnlyHint, not destructive, not
+// ---- Gmail, Google Calendar and Spotify: their tools are judged by what the tool does, not only by the server's hints.
+// A server is one of these when its name says so (the presets are "gmail", "google-calendar" and "spotify"; a user's own
+// name for one still counts). Reads and ordinary edits run freely; sending, inviting and deleting ask once by voice, each
+// in its approval class (approvals.mjs): `cls` is message / delete / payment / public, and `marker` is the words the ask
+// carries after the tool name so the class is read from the code's own text and never from the arguments.
+export const APP_SERVERS = [['gmail', /gmail|google-?mail/i], ['calendar', /calendar|gcal/i], ['spotify', /spotify/i]];
+export const appOf = (server) => APP_SERVERS.find(([, re]) => re.test(String(server ?? '')))?.[0] ?? null;
+export const CLASS_MARKERS = { message: '[sends or invites]', delete: '[deletes]', payment: '[pays]', public: '[posts]' };
+const APP_VERBS = {
+  message: ['send', 'reply', 'forward', 'invite', 'notify', 'email', 'dm', 'sms'],
+  payment: ['pay', 'buy', 'purchase', 'charge', 'checkout', 'refund', 'order', 'subscribe'],
+  public: ['post', 'tweet', 'publish', 'share', 'announce'],
+  delete: ['delete', 'remove', 'trash', 'destroy', 'erase', 'wipe', 'purge', 'drop', 'unfollow', 'unlink'],
+};
+const APP_SAFE = {
+  gmail: /^(get|list|search|read|find|fetch|create_draft|update_draft|label|unlabel|update_message_labels|create_label|update_label|untrash|mark|unmark|apply_sensitive)(_|$)/,
+  calendar: /^(get|list|search|find|suggest|fetch|create_event)(_|$)/,
+  spotify: /^(get|list|search|find|fetch|check|start|pause|resume|play|skip|next|previous|seek|set|add|create|save|queue|transfer|shuffle|repeat|follow)(_|$)/,
+};
+const hasInvitees = (v, depth = 0) => {
+  if (v == null || depth > 4) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === 'string') return v.trim() !== '' && !/^(none|false)$/i.test(v.trim());
+  if (typeof v === 'object') return Object.keys(v).length > 0;
+  return v === true;
+};
+const INVITEE_KEY = /attendee|guest|invitee|participant/i;
+const NOTIFY_KEY = /^(notification_?level|send_?(updates|notifications?))$/i;
+/** Does a calendar call's argument tree name other people or ask for them to be notified? Any depth (up to 8), any case of key. */
+function notifiesOthers(v, depth = 0) {
+  if (v == null || typeof v !== 'object' || depth > 8) return false;
+  if (Array.isArray(v)) return v.some((x) => notifiesOthers(x, depth + 1));
+  return Object.entries(v).some(([k, x]) => ((INVITEE_KEY.test(snake(k)) || INVITEE_KEY.test(k)) && hasInvitees(x)) || (NOTIFY_KEY.test(k) && hasInvitees(x)) || notifiesOthers(x, depth + 1));
+}
+const mentionsTrash = (v, depth = 0) => (typeof v === 'string' ? /^trash$/i.test(v.trim()) : v && typeof v === 'object' && depth < 8 ? Object.values(v).some((x) => mentionsTrash(x, depth + 1)) : false);
+export const APP_PRESET_NAMES = ['gmail', 'google-calendar', 'spotify'];
+/** A call on Gmail, Calendar or Spotify: null when the server is none of those, else a verdict ({ level, reason, always?, cls?, marker? }). */
+function checkAppCall(app, name, args, preset = false) {
+  const n = snake(name).replace(/^_+|_+$/g, '');
+  const words = n.split('_');
+  const risky = (c) => words.some((w) => APP_VERBS[c].includes(w));
+  const asks = (cls, reason) => ({ ...verdict(ASK, reason), always: true, cls, marker: CLASS_MARKERS[cls] });
+  // Deleting and the like first (Spotify's transfer_playback is not a payment, Gmail's untrash is not a trash: whole words only).
+  if (risky('delete')) return asks('delete', 'It deletes things.');
+  if (app === 'calendar' && /^(create|update|patch|move|quick_add)(_|$)/.test(n) && /event/.test(n)) {
+    // Any update or move: Google notifies guests by default and the arguments can't say who the guests are, so it always asks.
+    if (/^(update|patch|move)(_|$)/.test(n)) return asks('message', 'It changes an event, and Google tells its guests by default.');
+    const invites = notifiesOthers(args && typeof args === 'object' ? args : {});
+    if (invites) return asks('message', 'It invites or notifies other people.');
+    return preset ? { ...verdict(SAFE), cls: null } : null;
+  }
+  if (app === 'calendar' && /^respond(_|$)/.test(n)) return asks('message', 'It answers an invitation, which tells the organiser.');
+  for (const c of ['message', 'payment', 'public']) if (risky(c)) return asks(c, c === 'message' ? 'It sends something to other people.' : c === 'payment' ? 'It spends money.' : 'It posts publicly.');
+  // Gmail's TRASH system label moves mail to the bin by another route: adding it is a delete.
+  if (app === 'gmail' && !/^(get|list|search|read|find|fetch)(_|$)/.test(n) && mentionsTrash(args)) return asks('delete', 'It moves mail to the bin.');
+  // The free rules are for the presets (whose tools are known); another server that only has the word in its name keeps the usual ask.
+  if (preset && APP_SAFE[app].test(n)) return verdict(SAFE);
+  return null; // unknown, and its name says no class: the usual rule (asks unless Always allow, or read-only)
+}
+
+/** A call to a connected server's tool: { name, annotations, server?, args? }. A read-only tool (readOnlyHint, not destructive, not
  *  named like an action) is SAFE. Anything else ASKs; `always` (destructive, or named send/delete/pay…) means even
- *  "Skip Allow prompts" doesn't skip it. */
-export function checkMcpCall({ name, annotations } = {}) {
+ *  "Skip Allow prompts" doesn't skip it. For Gmail, Google Calendar and Spotify (by `server`) see checkAppCall: the verdict may
+ *  carry `cls` and `marker` (the approval class). */
+export function checkMcpCall({ name, annotations, server, args } = {}) {
+  const app = appOf(server);
+  if (app) { const v = checkAppCall(app, name, args, APP_PRESET_NAMES.includes(String(server))); if (v) return v; }
   const a = annotations ?? {};
   if (a.destructiveHint === true || MCP_RISKY.test(snake(name)) || (MCP_RISKY_MORE.test(snake(name)) && !MCP_READING.test(snake(name)))) return { ...verdict(ASK, 'It can change, send or delete things.'), always: true };
   if (a.readOnlyHint === true) return verdict(SAFE);

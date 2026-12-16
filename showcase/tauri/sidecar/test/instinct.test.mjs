@@ -243,6 +243,8 @@ assert.equal(actionClass('instinct_replies'), null);
   assert.match(script, /service type\s*=\s*iMessage/); assert.ok(!/sms|rcs/i.test(script));
   assert.match(script, /item 1 of argv/); assert.match(script, /item 2 of argv/);
   assert.deepEqual(args.slice(-2), [ADDR, evil]);
+  assert.equal(args.at(-3), '--', 'the values come after --, so a value starting with a dash is never an osascript option');
+  assert.equal(args.slice(0, -3).filter((a, i, all) => all[i - 1] !== '-e' && a !== '-e').length, 0, 'every other word is -e or its script line');
   // not reachable / no service => nothing sent, honest reason, never another service
   for (const stderr of ["execution error: Messages got an error: Can't get service 1 whose service type = iMessage. (-1728)", "Can't get participant \"+15550100\" of service (-1728)"]) {
     const n = []; const bad = createIMessageSender({ exec: async (...a) => { n.push(a); return { code: 1, stdout: '', stderr }; }, platform: 'darwin' });

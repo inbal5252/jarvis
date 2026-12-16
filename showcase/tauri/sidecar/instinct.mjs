@@ -127,7 +127,7 @@ export function createIMessageSender({ exec = runInput, platform = process.platf
     if (service !== 'iMessage') return { sent: false, reason: 'Only iMessage is allowed here.' };
     if (platform !== 'darwin') return { sent: false, reason: 'Texting Instinct only works on a Mac.' };
     if (!normalizeAddress(address) || !text) return { sent: false, reason: 'There was no valid number or text to send.' };
-    const r = await exec('osascript', SEND_SCRIPT.flatMap((l) => ['-e', l]).concat([address, text]), '', 30_000);
+    const r = await exec('osascript', SEND_SCRIPT.flatMap((l) => ['-e', l]).concat(['--', address, text]), '', 30_000);
     if (r.code === 0) return { sent: true };
     if (/-1728|Can't get/i.test(r.stderr)) return { sent: false, reason: NOT_REACHABLE };
     return { sent: false, reason: "Messages couldn't send it." };
