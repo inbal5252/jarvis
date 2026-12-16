@@ -142,7 +142,12 @@ export function classify(text, extra = {}) {
   if (/^Type "[\s\S]*" into the "[^"]*" field in /.test(t)) return { cls: null, clipped: false };
   if ((m = /^Click "([^"]*)"/.exec(t))) return { cls: classOfName(m[1]), clipped: false };
   // "<server>: <tool> {json}": only the tool name counts.
-  if ((m = /^[^\s:{}]+:\s+([A-Za-z0-9_.\-]+)(?:\s|$)/.exec(t))) return { cls: classOfName(m[1]), clipped: false };
+  if ((m = /^[^\s:{}]+:\s+([A-Za-z0-9_.\-]+)(?:\s|$)/.exec(t))) {
+    // Gmail, Calendar and Spotify asks (mcp.mjs) carry their class in words right after the tool name; the arguments come after it, so they can't forge it.
+    const mk = /^\s*\[(sends or invites|deletes|pays|posts)\](?:\s|$)/.exec(t.slice(m[0].length - (/\s$/.test(m[0]) ? 1 : 0)));
+    if (mk) return { cls: { 'sends or invites': 'message', deletes: 'delete', pays: 'payment', posts: 'public' }[mk[1]], clipped: false };
+    return { cls: classOfName(m[1]), clipped: false };
+  }
   // Anything else (a bare tool name, or a short sentence): judge the words of the first line.
   return { cls: classOfName(t.split('\n')[0].slice(0, 120)), clipped: false };
 }
