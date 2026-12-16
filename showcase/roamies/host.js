@@ -200,8 +200,10 @@
       send({ type: 'menu', id: 'stop', via });
       Roamie.voiceOut?.stop();
     }
-    N().close();
+    N().close(true); // stopped on purpose: the capsule really goes (a mission's label too)
   };
+  // Tools the capsule is showing a label for this turn; when the last one ends it says it is putting the answer together.
+  const pillTools = new Set();
   // An answer that turns into points (or cites sources) reads better on the card than in a bubble.
   const LISTY = /\n\s*(?:[-*•]|\d+[.)])\s+\S|\n\s*sources?\s*:/i;
   const panel = () => {
@@ -401,11 +403,13 @@
       }
       case 'tool':
         if (listen?.open || silentTurn) break;
-        // Tools with nothing to show (listing commitments) don't interrupt the bubble.
-        if (!e.anim) break;
+        // Tools with nothing to show (listing commitments) don't interrupt the bubble; in the capsule every tool now
+        // carries a label of its own (sidecar statusline.mjs), so none of them leaves it on "Thinking".
+        if (!e.anim && !(e.label && notchOn())) break;
         if (notchOn()) {
-          if (e.anim.tool === 'web') { fromWeb = true; if (research) { research = 'looking'; panel()?.status(webStatus(e.anim)); break; } }
-          N().tool(toolWords(e.anim));
+          if (e.anim?.tool === 'web') { fromWeb = true; if (research) { research = 'looking'; panel()?.status(webStatus(e.anim)); break; } }
+          pillTools.add(e.id);
+          N().tool(e.label || toolWords(e.anim));
           break;
         }
         endTalk();
@@ -419,6 +423,12 @@
         break;
       case 'tool_end':
         settle(e.id, e.isError);
+        // The last tool is done and no words yet: it is putting the answer together, not "Thinking".
+        if (notchOn() && !silentTurn && pillTools.delete(e.id) && !pillTools.size && responding) N().tool('Putting it together');
+        break;
+      // Waiting on something outside it (the connection coming back): amber, with the reason.
+      case 'paused':
+        if (notchOn() && !silentTurn) N().pause(e.label);
         break;
       // A drawing's next segment (beats with their places already on screen), or clearing what's drawn.
       case 'draw':
@@ -456,7 +466,7 @@
         if (!capR()) a.act(e.action);
         break;
       case 'done': {
-        responding = false;
+        responding = false; pillTools.clear();
         a.working?.(false);
         // The answer went to the research card, not the bubble: nothing in the bubble to rate.
         const inBubble = !research;
@@ -478,7 +488,7 @@
       case 'error': {
         const wasSilent = silentTurn; silentTurn = false;
         dropAutoListen();
-        responding = false;
+        responding = false; pillTools.clear();
         a.working?.(false);
         if (agentish) { agentish = false; Roamie.agentHome?.hatchOff(); }
         if (research) panel()?.fail(e.message);
@@ -547,7 +557,17 @@
       Roamie.sfx?.play('heard');
     } else if (m.type === 'state' && m.state === 'idle') {
       // Nothing was heard (or it was cancelled): no answer is coming for that talk.
-      if (m.cancelled || !heardText) { waveTurn = false; if (notchOn() && !responding && !ask && !N().speaking) N().close(); }
+      if (m.cancelled || !heardText) {
+        waveTurn = false;
+        // A live take (raw audio) is never transcribed here, so "nothing heard" is not known: the capsule goes on to
+        // Thinking and the sidecar answers, or says it did not catch it. Only a cancelled take, or one that never
+        // gets an answer (30 s), closes it.
+        if (notchOn() && !m.cancelled && Roamie.live && !responding && !ask) {
+          N().think();
+          const take = listenTake;
+          setTimeout(() => { if (take === listenTake && !responding && !ask && N()?.active && !N().speaking) N().close(); }, 30000);
+        } else if (notchOn() && !responding && !ask && !N().speaking) N().close();
+      }
       heardText = false;
       listen?.close(); listen = null;
       if (heard) { const h = heard; setTimeout(() => { if (heard === h) { h.close(); heard = null; } }, 4000); }
@@ -612,10 +632,17 @@
     if (m.kind === 'coach') { Roamie.guide?.set(m); return; }
     if (m.kind === 'camera_frame_request') { const data = Roamie.camera?.frame(); if (data) send({ type: 'camera_frame', data }); return; }
     if (held) { held.q.push(m); return; }
-    if (m.kind === 'notch') { if (Roamie.notch) { Roamie.notch.enabled = !!m.on; if (m.style) Roamie.notch.style = m.style; if (!m.on) Roamie.notch.close(); else sendRoamieAway(); } return; }
+    if (m.kind === 'notch') { if (Roamie.notch) { Roamie.notch.enabled = !!m.on; if (m.style) Roamie.notch.style = m.style; if (!m.on) Roamie.notch.close(true); else sendRoamieAway(); } return; }
     if (m.kind === 'sound') { if (Roamie.sfx) Roamie.sfx.enabled = m.on; return; }
     if (m.kind === 'keep_replies') { Roamie.keepReplies = !!m.on; return; }
     if (m.kind === 'home_pos') { Roamie.agentHome?.setPos(m.dx, m.dy); return; }
+    // The mission engine's progress (sidecar mission.mjs): the capsule shows the current step until it ends, and the
+    // agents' panel learns which missions are still running (a failed attempt of one is "retrying").
+    if (m.kind === 'work') {
+      Roamie.agentHome?.mission?.(m);
+      if (Roamie.notch?.enabled) { if (m.phase === 'end') Roamie.notch.workEnd('mission', m); else Roamie.notch.work(m.label, 'mission'); }
+      return;
+    }
     if (m.kind === 'size') { for (const t of Roamie.tiles ?? []) t.creature.setForm?.(m.size); return; }
     if (m.kind === 'look') {
       for (const t of Roamie.tiles ?? []) t.creature.setLook?.(m.look);
@@ -722,7 +749,7 @@
     const a = getAgent();
     if (!a || !up()) return;
     if (ask) { finishAsk(null); return; }
-    if (hearing) { hearing = false; send({ type: 'listen_cancel' }); if (notchOn()) N().close(); return; }
+    if (hearing) { hearing = false; send({ type: 'listen_cancel' }); if (notchOn()) N().close(true); return; }
     if (notchOn() && (responding || N().speaking || Roamie.voiceOut?.playing())) {
       stopCapsule('esc');
       if (Roamie.panel?.isOpen) Roamie.panel.close();
@@ -733,7 +760,7 @@
     if (Roamie.ink?.busy) { Roamie.ink.clear({ all: true }); send({ type: 'ink_cleared' }); return; }
     if (Roamie.panel?.isOpen) Roamie.panel.close();
     endTalk(); listen?.close(); listen = null;
-    Roamie.notch?.close();
+    Roamie.notch?.close(true);
     if (a.visible) a.hide();
   }
   // Share one wakeup; cards can still take clicks even with nothing holding Esc.

@@ -70,6 +70,7 @@ import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL,
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity, describe as describeTool } from './activity.mjs';
+import { statusFor } from './statusline.mjs';
 import { createInteractionState } from './interactionstate.mjs';
 import { createContext } from './context.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
@@ -815,7 +816,7 @@ tools.push({
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
 const agents = createAgents({
-  fork, ui: (m) => { ui(m); try { const a = m?.kind === 'agents' && m.e?.agent; if (a) { if (a.state === 'working') agentsWorking.set(a.id, a.title || 'An agent'); else agentsWorking.delete(a.id); istate('agentWorking', agentsWorking.size ? [...agentsWorking.values()].at(-1) : null); } } catch { /* never break the agents */ } }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
+  fork, ui: (m) => { ui(m); try { const a = m?.kind === 'agents' && m.e?.agent; if (a) { if (a.state === 'working') agentsWorking.set(a.id, a.title || 'An agent'); else agentsWorking.delete(a.id); istate('agentWorking', agentsWorking.size ? [...agentsWorking.values()].at(-1) : null); if (a.mission && a.step_id && a.doing && a.state === 'working') missions.detail(a.mission, a.step_id, a.doing); } } catch { /* never break the agents */ } }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, missionScreen: () => !!config.allowActions && config.missionScreen !== false, image: () => turnImage,
@@ -904,6 +905,8 @@ function deliverMission(state) {
 const tokenCarries = new Map(); // mission id -> createTokenCarry()
 const missions = createMissions({
   orchestrator, approvals, startTask, logEvent, finishTask, deliver: deliverMission,
+  // What the mission is doing now (step i of n, what its agent is doing) goes to the capsule and the agents' panel; its end too, in full.
+  onStatus: (e) => ui({ kind: 'work', ...e }),
   // Per mission, a carry keeps the count from dropping when a reworked agent's own counter restarts (agents.mjs resets it on continue).
   liveTokens: (id) => {
     let c = tokenCarries.get(id);
@@ -2017,7 +2020,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         logCurrent('step', { name: e.name, args: redactArgs(e.name, e.args ?? {}) });
         toolNames.set(e.toolCallId, e.name);
         if (process.env.ROAMIES_USAGE) { toolT.set(e.toolCallId, Date.now()); console.error(`[tool] ${e.name} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`); }
-        ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}) } });
+        ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}), label: statusFor(e.name, e.args ?? {}) } });
         if (activity.start(e.toolCallId, e.name, e.args ?? {})) panel();
       } else if (e.type === 'tool_call_end') {
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
@@ -2029,7 +2032,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
         ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } });
       }
-      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); istate('toolStart', e.id, toolLabel('web_search', {})); }
+      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}), label: statusFor('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); istate('toolStart', e.id, toolLabel('web_search', {})); }
       else if (e.type === 'server_tool_result') { ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolUseId ?? e.id, isError: false } }); activity.end(e.toolUseId ?? e.id, false); panel(); istate('toolEnd', e.toolUseId ?? e.id); }
       else if (e.type === 'error') throw e.error;
     }
@@ -3515,6 +3518,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'sound', on: config.sound });
     ui({ kind: 'keep_replies', on: !!config.keepReplies });
     if (config.homePos) ui({ kind: 'home_pos', dx: config.homePos.dx, dy: config.homePos.dy });
+    try { const w = missions.snapshot(); if (w) ui({ kind: 'work', ...w }); } catch { /* the overlay reloaded mid-mission: it hears the next step instead */ }
     ui({ kind: 'volume', v: volumeNow() / 100 });
     notchUi();
     ui({ kind: 'size', size: sizeNow() });

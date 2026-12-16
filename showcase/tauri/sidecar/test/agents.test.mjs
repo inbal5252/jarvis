@@ -640,6 +640,16 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
     assert.equal(pubOf(n2.id).mission, null);
     assert.match(mgr.statusText(m1.id), /^Step: /, 'the text a Copy chip copies: the title, then what it says');
     assert.equal(mgr.statusText('nope'), null);
+    // What its tools are doing shows on its row (until it plans a stage itself) and goes to the mission's pill line.
+    children[2].emit('message', { t: 'tool', name: 'type_in_window', label: 'Typing in Google Docs' });
+    await wait(400);
+    assert.equal(pubOf(m1.id).doing, 'Typing in Google Docs');
+    assert.equal(pubOf(m1.id).step, 'Typing in Google Docs', 'no plan yet: the row says what the tool is doing');
+    children[2].emit('message', { t: 'plan', text: 'Writing the intro' });
+    children[2].emit('message', { t: 'tool', name: 'act_in_app', label: 'Clicking in Notes' });
+    await wait(400);
+    assert.equal(pubOf(m1.id).step, 'Writing the intro', 'its own plan line is not replaced');
+    assert.equal(pubOf(m1.id).doing, 'Clicking in Notes');
   }
   assert.deepEqual(models[2], { noTurn: true });
   const m2 = await mgr.start({ subagent: 'scout', brief: 'Scout it.', mission });
