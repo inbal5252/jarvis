@@ -1825,6 +1825,11 @@ const proactiveDesk = newsDesk({
   gates: deskGates, news: () => (live.on || !config.onboarded ? [] : proactive.news()), markTold: (ids) => proactive.markTold(ids),
   enqueue: () => {}, say: (text, mood) => speakLine(text, mood), signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
 });
+// Looking again: shortly after start, then every minute, one at a time (the desk above only says what this finds).
+let proactiveLooking = false;
+const proactiveLook = async () => { if (proactiveLooking) return; proactiveLooking = true; try { await proactive.refresh(); } finally { proactiveLooking = false; } };
+setInterval(() => proactiveLook().catch(() => {}), 60_000).unref?.();
+setTimeout(() => proactiveLook().catch(() => {}), 20_000).unref?.();
 const stir = () => { desk.stir(); missionDesk.stir(); proactiveDesk.stir(); };
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;

@@ -60,17 +60,22 @@ assert.match(note, /never creates, changes, deletes/);
 assert.doesNotMatch(timedBriefNote({ name: 'Inbal', now: NOW }), /unfinished/, 'nothing open: nothing said');
 
 // --- reading the calendar calls only a read tool
-const calls = [];
+const calls = []; let lastArgs = null;
 const fakeMcp = (names, state = 'connected', name = 'google-calendar') => ({
   status: () => [{ name, enabled: true, state }],
   tools: async () => names.map((n) => ({ name: n, description: 'calendar events', schema: { properties: { timeMin: {}, timeMax: {}, calendarId: {} } }, annotations: null })),
-  tool: async (server, n) => ({ execute: async (args) => { calls.push(n); return JSON.stringify({ items: [{ id: 'e1', summary: 'Standup', start: { dateTime: '2026-12-16T09:30:00+01:00' }, end: { dateTime: '2026-12-16T10:00:00+01:00' } }, { id: 'e2', summary: 'Holiday', start: { date: '2026-12-16' }, end: { date: '2026-12-17' } }] }); } }),
+  tool: async (server, n) => ({ execute: async (args) => { calls.push(n); lastArgs = args; return JSON.stringify({ items: [{ id: 'e1', summary: 'Standup', start: { dateTime: '2026-12-16T09:30:00+01:00' }, end: { dateTime: '2026-12-16T10:00:00+01:00' } }, { id: 'e2', summary: 'Holiday', start: { date: '2026-12-16' }, end: { date: '2026-12-17' } }] }); } }),
 });
-let r = await readTodayEvents(fakeMcp(['create_event', 'delete_event', 'update_event', 'list_events', 'respond_to_event']), NOW);
-assert.equal(r.state, 'ok'); assert.deepEqual(calls, ['list_events'], 'only the read tool was called'); assert.deepEqual(r.events.map((e) => e.title), ['Standup'], 'all-day entries are not clashes');
+let r = await readTodayEvents(fakeMcp(['get_event', 'search_events', 'create_event', 'delete_event', 'update_event', 'list_events', 'respond_to_event']), NOW);
+assert.equal(lastArgs.timeMin, undefined, 'not the Gmail-style names'); assert.equal(lastArgs.timeMax, undefined);
+assert.match(lastArgs.startTime, /^2026-12-16T00:00:00$/, 'local time, no Z'); assert.match(lastArgs.endTime, /^2026-12-17T12:00:00$/);
+assert.equal(lastArgs.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone, "the system's time zone");
+assert.ok(!JSON.stringify(lastArgs).includes('Z"'), 'never UTC');
+assert.equal(r.state, 'ok'); assert.deepEqual(calls, ['list_events'], 'list_events first even when get_event is listed before it');
+assert.deepEqual(calls, ['list_events'], 'only the read tool was called'); assert.deepEqual(r.events.map((e) => e.title), ['Standup'], 'all-day entries are not clashes');
 calls.length = 0;
-r = await readTodayEvents(fakeMcp(['create_event', 'update_event']), NOW);
-assert.equal(r.state, 'error'); assert.deepEqual(calls, [], 'no read tool: nothing is called, never a write');
+r = await readTodayEvents(fakeMcp(['get_event', 'search_events', 'create_event', 'update_event']), NOW);
+assert.equal(r.state, 'error'); assert.deepEqual(calls, [], 'no list_events: nothing is called (get_event needs an id, search_events has no time window), never a write');
 assert.equal((await readTodayEvents(fakeMcp(['list_events'], 'needs-login'), NOW)).state, 'none', 'not signed in is "not connected"');
 assert.deepEqual(parseEvents('garbage'), []);
 
@@ -123,10 +128,46 @@ await p.refresh(); assert.equal(speak().id, 'soon:a');
 clock += 3 * 60_000; await p.refresh(); assert.equal(p.news().length, 0, 'a routine one waits for the gap');
 // --- wiring in the source (the sidecar cannot start in a test)
 import { readFileSync } from 'node:fs';
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const src = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), panelSrc = readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');
 assert.match(src, /gates: deskGates, news: \(\) => \(live\.on \|\| !config\.onboarded \? \[\] : proactive\.news\(\)\)/, 'the same quiet gates as the news desk, held during Live');
 assert.match(src, /proactiveDesk\.tick\(\)/); assert.match(src, /id\.startsWith\('proactive:'\)/);
 assert.match(src, /!m\.area && proactiveByVoice\(m\.text\)/); assert.match(src, /if \(proactiveByVoice\(h\)\) return;/);
 assert.match(src, /open: facts\.open, held: facts\.held/, 'the timed briefing carries the unfinished work and held approvals');
 assert.match(panelSrc, /act\(`proactive:\$\{x\}`\)/, 'the settings control');
+
+// --- the REAL sidekick path: the proactive block and the 1 s desk tick are cut out of sidekick.mjs and run with fakes.
+// Nothing here calls refresh() by hand: the timers sidekick.mjs sets up must do it.
+{
+  const { runInNewContext } = await import('node:vm');
+  const slice = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); assert.ok(i >= 0 && j > i, `missing in sidekick.mjs: ${a}`); return src.slice(i, j); };
+  const block = slice('// Proactive suggestions (proactive.mjs)', 'const stir = ');
+  const tickLine = src.slice(src.indexOf('setInterval(() => { try { missions.overdue()'), src.indexOf('\n', src.indexOf('setInterval(() => { try { missions.overdue()')));
+  let t0 = at(16, 9), cfg = { onboarded: true }, spoken = [], intervals = [], timeouts = [];
+  const mkTimer = (list) => (fn, ms) => { list.push({ fn, ms }); return { unref() {} }; };
+  const clockNow = () => t0;
+  const D = class extends Date { constructor(...a) { super(...(a.length ? a : [t0])); } static now() { return t0; } };
+  const ctx = {
+    createProactive: (o) => createProactive({ ...o, now: clockNow }), newsDesk, levelOf, readTodayEvents, Date: D, Promise, Intl, console,
+    config: cfg, saveConfig() {}, mcp: { status: () => [], tools: async () => [], tool: async () => { throw new Error('none'); } },
+    listTasks: async () => [yTask, { ...yTask, id: 't-b', instruction: 'Second' }, { ...yTask, id: 't-c', instruction: 'Third' }, { ...yTask, id: 't-d', instruction: 'Fourth' }],
+    listItems: () => ({ today: [], later: [] }), listJobs: () => [], missions: { undelivered: () => [], overdue() {}, news: () => [], markTold() {} },
+    live: { on: false }, deskGates: () => gates, speakLine: (x) => spoken.push(x), userName: 'Inbal', missionDesk: { tick() {} },
+    setInterval: mkTimer(intervals), setTimeout: mkTimer(timeouts), clearTimeout() {},
+  };
+  // a controllable clock for the desk and the pacing
+  ctx.Date = D;
+  runInNewContext(`${block}\nvar proactiveDesk_ = proactiveDesk, proactive_ = proactive;`, ctx);
+  runInNewContext(tickLine.replace('proactiveDesk.tick()', 'proactiveDesk_.tick()'), ctx);
+  const tick = intervals.find((i) => i.ms === 1000).fn, refresh = intervals.find((i) => i.ms === 60_000);
+  assert.ok(refresh, 'sidekick.mjs sets a 60 s refresh timer'); assert.ok(timeouts.length >= 1, 'and a first look soon after start');
+  tick(); assert.equal(spoken.length, 0, 'nothing before the first look');
+  timeouts[0].fn(); await sleepMs(30);   // the first look, as sidekick's own timer runs it
+  tick(); await sleepMs(1600); tick();
+  assert.equal(spoken.length, 1, 'one suggestion is spoken once it is quiet');
+  assert.match(spoken[0], /Yesterday's task did not finish/);
+  // the cap: three a day, however many minutes go by
+  for (let i = 0; i < 6; i++) { t0 += MIN_GAP_MS + 1000; refresh.fn(); await sleepMs(30); tick(); await sleepMs(1600); tick(); }
+  assert.equal(spoken.length, 3, 'capped at the daily limit of three'); assert.equal(new Set(spoken).size, 3);
+}
 console.log('proactive tests: passed');

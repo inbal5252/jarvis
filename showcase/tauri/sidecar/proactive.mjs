@@ -106,22 +106,20 @@ export function briefingFacts(context = {}, history = {}) {
 }
 
 /** Reads today's events from the calendar connection with READ-ONLY tools; never calls anything else.
- *  → { state: 'ok'|'none'|'error', events, server }. mcp: { status(), tools(server, q), tool(server, name) }. */
-const READ_TOOL = /^(list|get|search|find|read)[_-]?(calendar[_-]?)?events?$|^events?[_-]?(list|get|search)$/i;
-const WRITE_WORD = /create|update|delete|remove|insert|patch|move|respond|accept|decline|quick|import|send|write|add/i;
+ *  → { state: 'ok'|'none'|'error', events, server }. mcp: { status(), tools(server, q), tool(server, name) }.
+ *  Only Google's list_events is used: its startTime/endTime are local ISO times with no offset and no trailing Z, plus the
+ *  IANA timeZone (taken from the system). get_event needs an id and search_events has no time window, so neither is a fallback. */
+const localIso = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 export async function readTodayEvents(mcp, now = Date.now()) {
   let server = null;
   try { server = await findCalendar(mcp); } catch { server = null; }
   if (!server) return { state: 'none', events: null, server: null };
   try {
     const tools = await mcp.tools(server, 'events');
-    const pick = tools.find((t) => READ_TOOL.test(t.name) && !WRITE_WORD.test(t.name) && !(t.annotations && t.annotations.readOnlyHint === false));
+    const pick = tools.find((t) => t.name === 'list_events' && !(t.annotations && t.annotations.readOnlyHint === false));
     if (!pick) return { state: 'error', events: null, server };
-    const d = new Date(now), from = new Date(d.getFullYear(), d.getMonth(), d.getDate()), to = new Date(from.getTime() + 36 * 36e5);
-    const props = Object.keys(pick.schema?.properties ?? {});
-    const key = (re, dflt) => props.find((p) => re.test(p)) ?? dflt;
-    const args = { [key(/^(time[_-]?min|start[_-]?(time|min|date)?|from)$/i, 'timeMin')]: from.toISOString(), [key(/^(time[_-]?max|end[_-]?(time|max|date)?|to)$/i, 'timeMax')]: to.toISOString() };
-    if (props.includes('calendarId')) args.calendarId = 'primary';
+    const d = new Date(now), from = new Date(d.getFullYear(), d.getMonth(), d.getDate()), to = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12);
+    const args = { startTime: localIso(from.getTime()), endTime: localIso(to.getTime()), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, orderBy: 'startTime', pageSize: 50 };
     const t = await mcp.tool(server, pick.name);
     const out = await t.execute(args, {});
     return { state: 'ok', events: parseEvents(out), server };
@@ -134,8 +132,8 @@ export function parseEvents(out) {
   if (typeof v === 'string') { const i = v.search(/[[{]/); try { v = JSON.parse(i >= 0 ? v.slice(i) : v); } catch { return []; } }
   const list = Array.isArray(v) ? v : Array.isArray(v?.items) ? v.items : Array.isArray(v?.events) ? v.events : [];
   const ms = (x) => { const s = typeof x === 'string' ? x : x?.dateTime ?? x?.date; const n = s ? Date.parse(s) : NaN; return Number.isFinite(n) ? n : NaN; };
-  return list.map((e, i) => ({ id: String(e.id ?? i), title: String(e.summary ?? e.title ?? 'an event'), start: ms(e.start), end: ms(e.end), allDay: !!e.start?.date && !e.start?.dateTime }))
-    .filter((e) => Number.isFinite(e.start) && !e.allDay).map((e) => ({ ...e, end: Number.isFinite(e.end) ? e.end : e.start }));
+  return list.map((e, i) => ({ id: String(e.id ?? i), title: String(e.summary ?? e.title ?? 'an event'), start: ms(e.start), end: ms(e.end), allDay: !!e.start?.date && !e.start?.dateTime, status: e.status }))
+    .filter((e) => Number.isFinite(e.start) && !e.allDay && e.status !== 'cancelled').map((e) => ({ ...e, end: Number.isFinite(e.end) ? e.end : e.start }));
 }
 
 /**
