@@ -592,7 +592,7 @@
     if (st.open && !st.retractT && !st.prompt && st.mode !== 'listen' && st.mode !== 'error') {
       if (talking && (playing || st.speech != null || st.mode === 'talk')) setMode('talk');
       else if (!talking && st.mode === 'talk') {
-        const status = st.lingerAt ? DONE : 'Answering';
+        const status = st.lingerAt ? doneWord() : 'Answering';
         setMode(st.lingerAt ? 'done' : 'reply', st.folded && st.text ? st.text.replace(/\s+/g, ' ').trim() : status);
       }
     }
@@ -734,7 +734,7 @@
     st.folded = !st.folded;
     if (st.folded) st.preFoldW = st.minW; else st.minW = st.preFoldW ?? 0;
     st.lingerAt &&= performance.now();
-    if (st.mode !== 'talk') setMode(st.mode, st.folded ? st.text.replace(/\s+/g, ' ').trim() : st.mode === 'done' ? DONE : 'Answering');
+    if (st.mode !== 'talk') setMode(st.mode, st.folded ? st.text.replace(/\s+/g, ' ').trim() : st.mode === 'done' ? doneWord() : 'Answering');
     refit();
   });
   addEventListener('resize', () => { st.layoutDirty = true; refit(); });
@@ -791,6 +791,8 @@
     refit();
   };
   const DONE = 'Done';
+  // "Done" only when nothing in the turn failed: a reply written after a failed step says so.
+  const doneWord = () => (st.toolFailed ? 'Finished, something failed' : DONE);
   const linger = () => {
     // Long enough to read it: about a third of a second a word, between 3 and 14 seconds.
     const words = (st.text.match(/\S+/g) ?? []).length;
@@ -892,7 +894,7 @@
       if (!st.folded && st.mode !== 'talk') setMode('reply', 'Answering');
       render(); show();
     },
-    done({ speech, rate: onRate, quiet, silent } = {}) {
+    done({ speech, rate: onRate, quiet, silent, toolFailed } = {}) {
       // A guide check that said nothing: the capsule was never opened for it, so there is nothing to close or flash.
       if (silent && !st.open && !st.text) return;
       // A turn cut short by talking again ends while the mic is already on: the capsule stays listening.
@@ -901,6 +903,7 @@
       // Regression: lingering under a prompt let the next status wipe the Allow buttons. Answering it lingers instead.
       if (st.prompt) return;
       st.work = null; // the turn is over: its label goes (a mission's stays)
+      st.toolFailed = !!toolFailed;
       const talking = speaking(), trimmed = st.text.trimEnd();
       if (st.text !== trimmed) { st.text = trimmed; render(); }
       if (!st.text && !talking) {
@@ -911,7 +914,7 @@
         return;
       }
       if (talking) { setMode('talk'); show(); }
-      else if (!st.folded && st.mode !== 'error') setMode('done', DONE);
+      else if (!st.folded && st.mode !== 'error') setMode('done', doneWord());
       if (st.text && st.mode !== 'error') announce(st.text);
       linger();
       if (st.text && typeof onRate === 'function' && st.mode !== 'error') rate(onRate);

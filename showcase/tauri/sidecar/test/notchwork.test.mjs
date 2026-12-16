@@ -161,4 +161,12 @@ R.notch.workReset();
 assert.equal(label.textContent, 'Searching the web', 'a turn on top is not disturbed');
 R.notch.text('ok'); R.notch.done(); flush(); tick(120_000); frames(); flush(); tick(1000);
 assert.equal(R.notch.active, false, 'and once it is read, nothing brings the old mission back');
+// "Done" only when nothing in the turn failed (a reply written after a failed tool is not "Done")
+R.notch._busy = null; R.notch.close(true); flush(); tick(1000);
+R.notch.begin(); R.notch.text('I will type it now.'); R.notch.done({ toolFailed: true }); flush();
+assert.equal(mode(), 'done'); assert.equal(label.textContent, 'Finished, something failed');
+R.notch.close(true); flush(); tick(1000);
+R.notch.begin(); R.notch.text('All set.'); R.notch.done({ toolFailed: false }); flush();
+assert.equal(label.textContent, 'Done', 'a clean turn still says Done');
+R.notch.close(true); flush(); tick(1000);
 console.log('notchwork tests: passed');

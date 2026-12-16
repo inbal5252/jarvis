@@ -204,6 +204,7 @@
   };
   // Tools the capsule is showing a label for this turn; when the last one ends it says it is putting the answer together.
   const pillTools = new Set();
+  let turnToolFailed = false; // a tool failed in this turn: its end is not "Done" in the capsule
   // An answer that turns into points (or cites sources) reads better on the card than in a bubble.
   const LISTY = /\n\s*(?:[-*•]|\d+[.)])\s+\S|\n\s*sources?\s*:/i;
   const panel = () => {
@@ -327,7 +328,7 @@
     }
     switch (e.type) {
       case 'start':
-        dropAutoListen();
+        dropAutoListen(); turnToolFailed = false;
         // A new request: no tool of an earlier one is still running, whatever was missed (a cut-off call). Its tag
         // ends instead of staying up, with this request's tags queued behind it.
         for (const j of [current, ...jobs]) if (j && j.result === undefined) { j.result = false; j.h?.done(true); }
@@ -423,6 +424,7 @@
         break;
       case 'tool_end':
         settle(e.id, e.isError);
+        if (e.isError && !silentTurn) turnToolFailed = true;
         // The last tool is done and no words yet: it is putting the answer together, not "Thinking".
         if (notchOn() && !silentTurn && pillTools.delete(e.id) && !pillTools.size && responding) N().tool('Putting it together');
         break;
@@ -483,7 +485,7 @@
         const onRate = e.rate ? (good) => send({ type: 'feedback', good }) : null;
         const wasSilent = silentTurn; silentTurn = false;
         if (wasSilent) { /* a guide check: the capsule was never opened for it */ }
-        else if (notchOn()) N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(e.silent ? { silent: true } : {}), ...(onRate ? { rate: onRate } : {}) });
+        else if (notchOn()) { N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(e.silent ? { silent: true } : {}), ...(onRate ? { rate: onRate } : {}), ...(turnToolFailed ? { toolFailed: true } : {}) }); turnToolFailed = false; }
         else if (onRate && inBubble) a.rate?.(onRate);
         if (e.listen) waitThenListen(e.listen);
         reportSaid(e.speech);

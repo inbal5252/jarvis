@@ -58,6 +58,12 @@ ev({ type: 'done' });
 const m = calls.length; ev({ type: 'tool_end', id: 't1' });
 assert.equal(calls.length, m);
 
+// a tool that failed in the turn: the capsule is told, so the end is not "Done"; the next turn starts clean
+reset(); ev({ type: 'start' }); ev({ type: 'tool', id: 'f1', label: 'Typing in Google Docs' }); ev({ type: 'tool_end', id: 'f1', isError: true }); ev({ type: 'text', text: 'Let me type it now.' }); ev({ type: 'done' });
+assert.equal(calls.filter((c) => c[0] === 'done').at(-1)[1].toolFailed, true);
+reset(); ev({ type: 'start' }); ev({ type: 'tool', id: 'f2', label: 'Looking at your screen' }); ev({ type: 'tool_end', id: 'f2', isError: false }); ev({ type: 'done' });
+assert.ok(!calls.filter((c) => c[0] === 'done').at(-1)[1].toolFailed, 'a clean turn is not marked');
+
 // paused, for a lost connection
 reset(); ev({ type: 'start' }); ev({ type: 'paused', label: 'Waiting for the connection' });
 assert.deepEqual(calls.slice(-1)[0], ['pause', 'Waiting for the connection']);
