@@ -105,6 +105,23 @@ assert.equal(A.clipboardIsText('«class PNGf», 5000'), false);
   assert.equal(r3.isError, false);
   assert.equal(readState().field, 'hello worldsomething else');
 }
+// C1: the model follows the cancel message and reads the window first; the retry then resolves to window:7, not "Notes". The ledger must still know.
+{
+  reset({ delay: 4000 });
+  const m = make();
+  const ac = new AbortController();
+  const first = live(m, { target: 'Notes', steps: [{ do: 'type', text: 'hello world' }] }, ac.signal);
+  await new Promise((r) => setTimeout(r, 800));
+  ac.abort(); await first;
+  await new Promise((r) => setTimeout(r, 300));
+  state({ field: 'hello world' });
+  await m.tools.find((t) => t.name === 'read_window').execute({ target: 'Notes' }, {});
+  const n0 = acts().length;
+  const r = await live(m, { target: 'Notes', steps: [{ do: 'type', text: 'hello world' }] });
+  assert.equal(acts().length, n0, 'no second type after read_window');
+  assert.equal(readState().field, 'hello world', 'typed once, not "hello worldhello world"');
+  assert.match(r.text, /Not typed again|already in/);
+}
 // Cancelled, the field is readable and the text is NOT there (nothing landed): the retry types it.
 {
   reset({ delay: 0 });

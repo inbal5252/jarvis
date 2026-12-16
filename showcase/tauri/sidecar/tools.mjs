@@ -1283,7 +1283,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           }
           };
           // ---- typing: no blind repeats, Docs body, paste ----
-          const lkey = t.startsWith('window:') ? t : `app:${t}`;
+          // The ledger is keyed by the app (what the window resolved to), never by how it was addressed: "Notes" and window:7 after a read_window are one place.
+          const lkey = String((sameApp && lastRead.app) || (t.startsWith('window:') ? (lastRead?.app ?? t) : t)).toLowerCase();
           const prep = await prepareTyping(mapped, { t, spec, asked, target: lkey });
           if (prep.stop) return prep.stop;
           const typingSteps = prep.steps.filter(isTyping);
