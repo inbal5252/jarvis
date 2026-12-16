@@ -118,7 +118,7 @@ const TEXT_CAP = 20_000;
  * The arguments are parsed with the tool's own zod schema, as the agent loop does, and the tool gets a ctx with the
  * abort signal and the call id, so its confirmations (`ask`) can be cancelled by the user or the server.
  */
-export async function runLiveTool(tools, call, { signal, allow = null } = {}) {
+export async function runLiveTool(tools, call, { signal, allow = null, takes = null } = {}) {
   const tool = liveAllows(call?.name, allow) ? tools.find((t) => t.name === call.name) : null;
   if (!tool) return { text: `There is no tool called ${call?.name}.`, isError: true, images: [] };
   try {
@@ -133,8 +133,10 @@ export async function runLiveTool(tools, call, { signal, allow = null } = {}) {
     const images = blocks.filter((b) => b?.type === 'image' && b.data).map((b) => ({ mimeType: b.mediaType || 'image/jpeg', data: b.data }));
     let text = redactSensitive(blocks.filter((b) => b?.type === 'text').map((b) => b.text).join('\n'), secrets()); // keys and card numbers go; phone numbers, prices and the like stay readable
     if (text.length > TEXT_CAP) text = `${text.slice(0, TEXT_CAP)}\n…(${text.length - TEXT_CAP} more characters)`;
-    if (images.length) text = `${text ? `${text}\n` : ''}${images.length === 1 ? 'The picture' : 'The pictures'} just came in as live video: look at what you see now.`;
-    return { text: text || 'Done.', isError: false, images };
+    // takes (the live session's counter): a screenshot is numbered and timed, and replaces every earlier one.
+    const take = images.length && takes && call.name === 'take_screenshot' ? takes.next() : null;
+    if (images.length) text = `${text ? `${text}\n` : ''}${take ? `Screenshot #${take.n} at ${take.time} replaces all earlier screenshots. Answer from this one only. It came in as live video.` : `${images.length === 1 ? 'The picture' : 'The pictures'} just came in as live video: look at what you see now.`}`;
+    return { text: text || 'Done.', isError: false, images, ...(take ? { tagged: true } : {}) };
   } catch (e) {
     if (signal?.aborted) return { text: 'Stopped.', isError: true, images: [] };
     return { text: redactValue(String(e?.issues ? 'Invalid arguments for this tool.' : e?.message ?? e), secrets()), isError: true, images: [] };

@@ -320,6 +320,7 @@ const liveChat = createLiveChat({
   getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data),
   frames: { on: () => camera.on, frame: async () => { const i = await camera.sample(); return i ? { mimeType: i.mediaType, data: i.data } : null; } },
   onInterrupt: () => speech.stop(),
+  takeNote: () => liveTurnNote(), // his state goes in as a take starts (before activityStart), never after it ends
 });
 const onLiveModel = () => config.provider === 'gemini' && isLiveModel(config.model);
 // The live session as configured now. While its socket is closed its replay history is rebuilt from the saved chat, so it
@@ -345,6 +346,7 @@ const liveStateNote = () => {
   const sig = sigOf(lp.memory), changed = sig !== liveMemSig; liveMemSig = sig;
   return `${LIVE_OPEN}\n${lp.turn}${changed ? `\nMemory #${sig} (the newest memory section is current):\n${lp.memory}` : ''}\n${LIVE_CLOSE}`;
 };
+const liveTurnNote = () => [liveStateNote(), camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)'].filter(Boolean).join('\n');
 const liveTextOn = () => config.liveAudio === false || config.liveTranscript !== false;
 const speech = createSpeaker({
   beatStore: { read: (name) => readJson(path.join(BEAT_DIR, `${name}.json`)), write: (name, data) => writeJson(path.join(BEAT_DIR, `${name}.json`), data) },
@@ -1886,8 +1888,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (liveOut && camera.on) camera.set(true, 'live'); // talking to it counts as using the camera
     const events = liveOut ? liveEvents(liveSession(audioIn ? '' : text), audioIn ? text : image ? content[0].text : sent, {
       player: liveOut, signal: ctl.signal, audio: audioIn, images: !audioIn && image ? [{ mimeType: image.mediaType, data: image.data }] : [],
-      note: audioIn ? '' : [liveStateNote(), camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)'].filter(Boolean).join('\n'),
-      runTool: (call, signal) => runLiveTool(tools, call, { signal }),
+      note: audioIn ? '' : liveTurnNote(), // a spoken take's state went in before its activityStart (takeNote)
+      runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() } }),
     }) : agentEvents(agent.prompt(content));
     for await (const e of events) {
       watch.event(e);
