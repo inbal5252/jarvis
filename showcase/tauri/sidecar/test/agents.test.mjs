@@ -409,8 +409,10 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   fs.writeFileSync(path.join(live.dir, '.agent.json'), JSON.stringify({ ...json, state: 'working' }));
   const again = mk();
   await again.loaded;
-  assert.equal(again.get(live.id).state, 'stopped');
-  assert.equal(again.get(live.id).reason, 'Roamies closed');
+  // A plain agent cut off by a restart is reported to the owner (failed, untold), not silently stopped. A mission's agents report to the mission.
+  assert.equal(again.get(live.id).state, 'failed');
+  assert.match(again.get(live.id).reason, /^Roamies closed before it finished/);
+  assert.ok(again.news().some((n) => n.id === live.id && n.kind === 'failed' && /Roamies closed/.test(n.reason)), 'it is in the news');
   assert.equal(again.get(a.id).title, 'Dog brand landing page', 'earlier agents are known again');
   again.stopAll();
   await tick();

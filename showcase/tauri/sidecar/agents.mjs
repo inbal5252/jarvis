@@ -311,7 +311,12 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       const a = await fs.promises.readFile(path.join(dirOf, name, '.agent.json'), 'utf8').then(JSON.parse, () => null);
       if (!a?.id || agents.has(a.id) || !AGENT_TYPES.includes(a.type)) continue;
       Object.assign(a, { dir: path.join(dirOf, name), folder: name, ask: null, workFrom: null });
-      if (a.state === 'working' || a.state === 'waiting') { a.state = 'stopped'; a.reason = 'Roamies closed'; a.ended = a.ended ?? now(); a.seen = true; a.told = true; await record(a); }
+      if (a.state === 'working' || a.state === 'waiting') {
+        // A mission's agent reports to its mission (which says so after a restart); a plain one is news for the owner: failed, not told yet.
+        if (a.mission) { a.state = 'stopped'; a.reason = 'Roamies closed'; a.seen = true; a.told = true; }
+        else { a.state = 'failed'; a.reason = 'Roamies closed before it finished, so it did not complete'; a.seen = false; a.told = false; }
+        a.ended = a.ended ?? now(); a.result = null; await record(a);
+      }
       if (now() - (a.ended ?? a.started ?? 0) < 30 * 24 * 3600_000) agents.set(a.id, a);
     }
   })().catch((e) => log('agents_load', { error: String(e.message) }));
