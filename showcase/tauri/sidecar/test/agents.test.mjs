@@ -602,7 +602,8 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
     get missionAsk() { return withMissionAsk ? (a, q, signal) => { asked.push({ id: a.id, q, signal }); return missionAsk(a, q, signal); } : undefined; },
   };
   const openRule = (p, h, o) => checkOpen(String(p).replace(home, '/Users/ken'), '/Users/ken', o);
-  const mgr = createAgents({ fork, ui: () => {}, config, root: path.join(home, 'Roamies'), userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen: openRule, checkLink }, home, now: () => 1 });
+  const uiSeen = [];
+  const mgr = createAgents({ fork, ui: (m) => uiSeen.push(m), config, root: path.join(home, 'Roamies'), userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen: openRule, checkLink }, home, now: () => 1 });
   const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
   const endIt = async (c, ok = true) => { if (ok) c.emit('message', { t: 'finish', result: { outcome: 'ok', files: [], report: null } }); c.emit('message', { t: 'end', ok }); c.emit('close', 0, null); await wait(); };
 
@@ -631,6 +632,15 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(children[2].sent[0].content, 'Brief from Ken:\nDo the step.', 'no user words');
   assert.equal(mgr.get(m1.id).request, undefined);
   assert.deepEqual(mgr.get(m1.id).mission, mission);
+  {
+    // The overlay groups rows by mission and step: the public copy carries both; a plain agent carries none.
+    const pubOf = (id) => uiSeen.filter((u) => u.e?.agent?.id === id).at(-1).e.agent;
+    assert.equal(pubOf(m1.id).mission, 'm-1');
+    assert.equal(pubOf(m1.id).step_id, 's1');
+    assert.equal(pubOf(n2.id).mission, null);
+    assert.match(mgr.statusText(m1.id), /^Step: /, 'the text a Copy chip copies: the title, then what it says');
+    assert.equal(mgr.statusText('nope'), null);
+  }
   assert.deepEqual(models[2], { noTurn: true });
   const m2 = await mgr.start({ subagent: 'scout', brief: 'Scout it.', mission });
   assert.deepEqual(models[3], { spec: 'anthropic:m1', slot: 'agents', noTurn: true });

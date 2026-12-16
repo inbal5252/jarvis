@@ -280,6 +280,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
     id: a.id, title: a.title, type: a.type, sub: a.subLabel ?? null, state: a.state, step: a.step ?? '', tool: a.tool ?? null, started: a.started, ended: a.ended ?? null,
+    mission: a.mission?.id ?? null, step_id: a.mission?.stepId ?? null,
     workMs: a.workMs + (a.state === 'working' && a.workFrom ? now() - a.workFrom : 0), live: a.state === 'working',
     ask: a.ask ? { question: a.ask.question } : null, reason: a.reason ?? null,
     result: a.result ? { outcome: a.result.outcome, needs_you: a.result.needs_you, files: a.result.files.map((f) => ({ name: f.name, rel: f.rel, what: f.what, dir: !!f.dir })),
@@ -581,6 +582,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     return true;
   }
   function dismiss(id) { const a = agents.get(String(id)); if (!a) return; a.seen = true; if (!procs.has(a.id)) saveState(a); }
+  // The whole of what a row says, for its Copy chip (the row clips long text to a line).
+  const statusText = (id) => { const a = agents.get(String(id)); return a ? `${a.title}: ${a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.state === 'waiting' ? 'Waiting for a yes' : a.step || a.state}` : null; };
 
   async function steer(id, message) {
     const a = agents.get(String(id)), p = procs.get(String(id));
@@ -642,7 +645,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
 
   return {
     onEnd: (fn) => { endListeners.add(fn); return () => endListeners.delete(fn); },
-    tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report,
+    tools, loaded, check, stop, answer, openFile, openFolder, dismiss, statusText, steer, report,
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
     running: () => running().length,
     news: () => agentNews([...agents.values()], { launchAt }),

@@ -18,6 +18,8 @@
     if (kind) return { folder: 'Open folder', file: 'Open file', url: 'Open page' }[kind] ?? null;
     return result?.files?.length ? 'Open folder' : null;
   };
+  // What a row says it is doing, in full (the CSS clips a closed row to one line; an open one shows all of it).
+  R.agentStatusText = (a) => (a.state === 'waiting' ? 'Waiting for your yes' : a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.step || 'Starting');
   if (typeof document === 'undefined') return;
 
   const css = `
@@ -54,6 +56,11 @@
 .ah-title { font-size: 13px; line-height: 1.35; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ah-status { font-size: 11px; line-height: 1.35; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ah-row[data-state="failed"] .ah-status { color: var(--note); }
+/* A click on the status opens it: the whole text wraps (a failed row starts open), with a Copy chip under it. */
+.ah-status { cursor: pointer; }
+.ah-row.open .ah-status { white-space: normal; overflow: auto; overflow-wrap: anywhere; text-overflow: clip; max-height: 6.2em; user-select: text; }
+.ah-copy { display: none; align-self: flex-start; margin-top: 4px; height: 20px; padding: 0 8px; font-size: 10.5px; }
+.ah-row.open .ah-copy { display: inline-grid; }
 .ah-x, .ahs-x { all: unset; border-radius: var(--roam-radius); box-sizing: border-box; width: 26px; height: 26px; display: grid; place-items: center; color: var(--ink-3); cursor: pointer; flex: none; transition: color .12s var(--ease), background-color .12s var(--ease); }
 .ah-x:hover, .ahs-x:hover { color: var(--ink); background: #0d2a2a; }
 .ah-x:active, .ahs-x:active { color: var(--ink); background: #12302e; }
@@ -184,7 +191,7 @@
   const refit = () => { for (const s of shelves) fitNames(s.el); };
   document.fonts?.load('400 11px "Martian Mono"').then(refit, () => {});
   document.fonts?.addEventListener?.('loadingdone', refit);
-  const statusOf = (a) => (a.state === 'waiting' ? 'Waiting for your yes' : a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.step || 'Starting');
+  const statusOf = R.agentStatusText;
   function makeRow(a) {
     const el = mk('li', 'ah-row shut'), inner = mk('div', 'ah-row-in'), line = mk('div', 'ah-line');
     const mini = mk('canvas', 'ah-mini'); mini.setAttribute('aria-hidden', 'true');
@@ -197,9 +204,15 @@
     yes.type = no.type = 'button';
     const askIn = mk('div', 'ah-ask-in'), askPad = mk('div', 'ah-ask-pad');
     btns.append(yes, no); askPad.append(q, btns); askIn.append(askPad); ask.append(askIn);
-    text.append(title, status); line.append(mini, text, x); inner.append(line, ask); el.append(inner);
-    const row = { id: a.id, el, mini, ctx: mini.getContext('2d'), title, status, x, ask, q, yes, no, agent: a, pose: 'work', poseAt: now(), hidden: false, seed: Math.random() * 6 };
+    const copy = mk('button', 'ah-chip ah-copy', 'Copy'); copy.type = 'button';
+    text.append(title, status, copy); line.append(mini, text, x); inner.append(line, ask); el.append(inner);
+    const row = { id: a.id, el, mini, ctx: mini.getContext('2d'), title, status, x, ask, q, yes, no, copy, agent: a, pose: 'work', poseAt: now(), hidden: false, seed: Math.random() * 6, open: false, toggled: false };
     row.d = sizeCanvas(mini, 32);
+    status.addEventListener('click', () => { row.toggled = true; row.open = !row.open; el.classList.toggle('open', row.open); });
+    copy.addEventListener('click', () => {
+      send({ type: 'agent_copy', id: row.id });
+      copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+    });
     x.addEventListener('click', () => {
       if (row.agent.state === 'failed') { send({ type: 'agent_dismiss', id: row.id }); removeRow(row, 'stop'); return; }
       if (armed !== row) { arm(row); return; }
@@ -229,6 +242,8 @@
     if (!row.x.disabled || a.state === 'failed') row.status.textContent = statusOf(a);
     row.status.title = row.status.textContent;
     const failed = a.state === 'failed';
+    // A failure is read in full from the start (until they close it themselves).
+    if (failed && !row.toggled && !row.open) { row.open = true; row.el.classList.add('open'); }
     if (failed && armed === row) disarm();
     row.x.setAttribute('aria-label', armed === row ? `Confirm: stop ${a.title}` : `${failed ? 'Dismiss' : 'Stop'} ${a.title}`);
     if (failed) row.x.disabled = false;
