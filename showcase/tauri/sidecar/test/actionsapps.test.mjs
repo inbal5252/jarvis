@@ -14,7 +14,7 @@ fs.appendFileSync(LOG, JSON.stringify(a) + '\\n');
 const st = JSON.parse(fs.readFileSync(SF, 'utf8'));
 const save = () => fs.writeFileSync(SF, JSON.stringify(st));
 const win = { id: 7, app: 'Dictionary', title: st.title ?? 'Dictionary', bounds: [0, 0, 1000, 800] };
-const ctl = () => { const c = []; if (st.searchField) c.push({ id: 3, role: 'search field', label: '', value: st.query ?? '' }); if (st.cmdfFocus && st.cmdfPressed) c.push({ id: 4, role: 'text field', label: 'Find', value: st.query ?? '', focused: true }); return c; };
+const ctl = () => { const c = []; if (st.searchField) c.push({ id: 3, role: 'search field', label: '', value: st.query ?? '' }); if (st.cmdfFocus && st.cmdfPressed) c.push({ id: 4, role: 'text field', label: st.cmdfLabel ?? 'Find', value: st.query ?? '', focused: true }); return c; };
 if (a[0] === 'locate') { console.log(JSON.stringify({ ok: true, window: win })); process.exit(0); }
 if (a[0] === 'ui') { console.log(JSON.stringify({ ok: true, window: win, controls: ctl(), texts: st.query && !st.noResult ? ['human: a person', st.query] : [] })); process.exit(0); }
 if (a[0] === 'capture') {
@@ -143,6 +143,12 @@ assert.deepEqual(A.macOpenArgs({ isUrl: false, isPath: false, target: 'Spotify' 
   const r = await make().tool('act_in_app').execute({ target: 'Dictionary', steps: [{ do: 'search', text: 'tree' }] }, {});
   assert.match(r, /I could not search Dictionary for "tree"\. I tried: Cmd\+F\. What failed: no search field took the focus after Cmd\+F/);
   assert.ok(!acts().some((p) => p.steps.some((s) => s.do === 'fill' || s.key === 'return')), 'nothing typed, nothing submitted');
+}
+{ // I6: Cmd+F leaves a compose field focused (a chat box): it is not a search field, so nothing is typed and Return is never pressed
+  state({ cmdfFocus: true, cmdfLabel: 'Message' }); fs.writeFileSync(LOG, '');
+  const r = await make().tool('act_in_app').execute({ target: 'Dictionary', steps: [{ do: 'search', text: 'tree' }] }, {});
+  assert.match(r, /no search field took the focus after Cmd\+F/);
+  assert.ok(!acts().some((p) => p.steps.some((s) => s.do === 'fill' || s.key === 'return')), 'no typing, no Return');
 }
 { // the field was filled but the window does not show the result: not claimed
   state({ searchField: true, noResult: true });

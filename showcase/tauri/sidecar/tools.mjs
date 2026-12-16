@@ -1032,7 +1032,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       try {
         await act([{ do: 'key', key: 'cmd+f' }, { do: 'wait', seconds: 0.4 }]);
         const after = await hands('ui', `window:${win.id}`, 'controls');
-        const focused = (Array.isArray(after.controls) ? after.controls : []).find((c) => c.focused && (isSearch(c) || /field$|combo box$/.test(String(c.role ?? ''))));
+        const focused = (Array.isArray(after.controls) ? after.controls : []).find((c) => c.focused && isSearch(c)); // only a SEARCH field: a compose or chat box would send the query
         if (!focused) failure = 'no search field took the focus after Cmd+F';
         else await act([{ do: 'fill', id: focused.id, text: q }, { do: 'key', key: 'return' }]);
       } catch (e) { failure = String(e?.message ?? e); }
