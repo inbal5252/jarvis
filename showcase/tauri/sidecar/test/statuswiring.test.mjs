@@ -16,4 +16,7 @@ assert.match(sk, /onTrouble: \(line\) => ui\(\{ kind: 'agent', e: \{ type: 'paus
 assert.match(sk, /ui\(\{ kind: 'agent', e: \{ type: 'error', message: text, speech: v\?\.id \?\? null \} \}\)/, 'and gets the error on the same path a failed typed turn uses');
 assert.match(sk, /createConnWatch\(\{ probe: dnsProbe\(\)/, 'and he is told when it is back');
 assert.match(sk, /probe: dnsProbe\(\)/);
+assert.match(sk, /err\?\.live === true && err\.kind === 'unclear'/, 'an unclear take is not a failure');
+assert.match(sk, /lastFailed = !unclear/);
+assert.match(sk, /speakLine\("I didn't catch that\. Say it again\?"/);
 console.log('statuswiring ok');

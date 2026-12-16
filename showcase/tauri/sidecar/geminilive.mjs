@@ -64,6 +64,9 @@ const IDLE_MS = 5 * 60_000;
 const CONNECT_MS = 12_000;
 const LOOK_MS = 15_000; // an automatic take_screenshot that has not answered by then is given up on
 const SILENCE_MS = 45_000; // nothing at all from the server during a turn
+// A spoken take that gets no sign of an answer (no words heard, no audio, no text, no tool) in this long was not understood:
+// it ends as "unclear" instead of leaving "Thinking" up for the 45 s above. Any message from the server restarts it.
+const FIRST_RESPONSE_MS = 10_000;
 const TOOL_WAIT_MS = 10 * 60_000; // a tool may wait on the owner's yes/no
 const FRAME_SETTLE_MS = 400; // Live takes in video at about one frame a second: a picture needs a moment before the answer that depends on it
 const STALE_END_MS = 600; // an empty turnComplete this soon after the send is a leftover of the previous turn (first audio takes ~0.4 s)
@@ -203,8 +206,8 @@ export class GeminiLive {
    */
   constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
-    modelPrefix = 'models/', connectMs = CONNECT_MS, connectBudgetMs = connectMs + 3000, probe = null, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 } }) {
-    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, connectBudgetMs, probe, silenceMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
+    modelPrefix = 'models/', connectMs = CONNECT_MS, connectBudgetMs = connectMs + 3000, probe = null, silenceMs = SILENCE_MS, firstResponseMs = FIRST_RESPONSE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 } }) {
+    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, connectBudgetMs, probe, silenceMs, firstResponseMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
     this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = ''; // failedTyped: [{ k, at }]
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
     this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0; this.takeWs = null; this.shotTurn = null;
@@ -578,7 +581,9 @@ export class GeminiLive {
           inbox.dropBefore(this.cutAt); // answers made before his take ended are not for this question
         }
         for (;;) {
-          const it = await inbox.next(calls.size ? TOOL_WAIT_MS : this.silenceMs, signal);
+          // Not understood yet: a spoken take with nothing at all from him or the model so far waits only the first-response time.
+          const unheard = audio && !calls.size && !got && !called.size && !modelText && !heard.trim() && !signal?.aborted;
+          const it = await inbox.next(calls.size ? TOOL_WAIT_MS : unheard ? this.firstResponseMs : this.silenceMs, signal);
           if (it.t === 'abort') {
             diag.ended = 'abort';
             // A take in flight (or one that just ended) is on this socket: never cut it. A typed turn's old answer is not wanted: close.
@@ -589,6 +594,7 @@ export class GeminiLive {
             }
             return;
           }
+          if (it.t === 'silence' && unheard) { diag.ended = 'unclear'; throw liveError("I didn't catch that.", { kind: 'unclear', got }); } // the socket stays: the conversation goes on
           if (it.t === 'silence') { diag.ended = 'silence'; this.closeSocket(); throw liveError('Gemini Live stopped answering. Try again.', { kind: 'silence', got }); }
           if (it.t === 'close') { diag.ended = 'close'; throw Object.assign(liveError(closeMessage(it.code, it.reason).text, { kind: closeMessage(it.code, it.reason).kind, got }), { dropped: true }); }
           if (it.t === 'error') throw liveError(this.errorLine(it), { kind: 'error', got });
@@ -719,7 +725,7 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
         // A stale socket (the server closed it while idle, or asked us to go) fails before anything of this turn arrived:
         // reopen once and resend. Anything later is reported, so a half-spoken answer isn't repeated. Streamed speech can't be resent.
         if (attempt === 0 && !audio && !got && !signal?.aborted && (e.dropped || e.kind === 'empty' || (!e.live && !got))) { this.log('live_retry', { kind: e.kind ?? null }); this.closeSocket(); retry = true; continue; }
-        this.closeSocket();
+        if (e.kind !== 'unclear') this.closeSocket(); // not understood: the session is fine, he just says it again
         const msg = e.live ? e.message : "Couldn't reach Gemini Live. Check your internet and try again.";
         throw liveError(this.scrub(msg), { kind: e.kind ?? 'error', got });
       } finally {

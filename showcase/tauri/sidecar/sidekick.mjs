@@ -2063,7 +2063,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
-    lastFailed = true;
+    // Live could not make out the take: not a failure. He is asked to say it again; nothing is recorded as failed.
+    const unclear = !controller.signal.aborted && !stalled && err?.live === true && err.kind === 'unclear';
+    lastFailed = !unclear;
     hatchOff();
     if (controller.signal.aborted) voice?.abort(); else { spoken?.flush(); voice?.end(); }
     // A usage limit: note when it resets, and carry the request on with the next model that's free. The next model
@@ -2080,6 +2082,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       }
     }
     if (retryNext) ui({ kind: 'agent', e: { type: 'done', ...silentFlag(text) } });
+    else if (unclear) { logLine('live_unclear', { turn }); ui({ kind: 'agent', e: { type: 'done', quiet: true, ...silentFlag(text) } }); speakLine("I didn't catch that. Say it again?", 'concerned'); }
     else if (controller.signal.aborted && quiet) ui({ kind: 'agent', e: { type: 'done', quiet: true, ...silentFlag(text) } });
     else {
       const msg = stalled ? stallMessage() : controller.signal.aborted ? 'Okay, stopping.' : err?.live ? err.message : aloud(problem('reply', err, { who: PROVIDER_LABELS[config.provider] }));
