@@ -29,7 +29,8 @@ assert.equal(isGuideCheck(check), true);
 assert.deepEqual(silentFlag(check), { silent: true });
 for (const t of ['(Reminder: call mum)', 'what is on my screen', '', null, '(System, not Sam: something else)']) { assert.equal(isGuideCheck(t), false, String(t)); assert.deepEqual(silentFlag(t), {}); }
 assert.match(sidekick, /type: 'start', \.\.\.silentFlag\(text\)/, 'start event carries the flag');
-assert.equal((sidekick.match(/type: 'done', (quiet: true, )?\.\.\.silentFlag\(text\)/g) ?? []).length, 2, 'both done events carry the flag');
+assert.equal((sidekick.match(/type: 'done', (quiet: true, )?\.\.\.silentFlag\(text\)/g) ?? []).length, 3, 'every done event carries the flag (incl. retryNext)');
+assert.equal((sidekick.match(/type: 'error', message: [^,]+, \.\.\.silentFlag\(text\)/g) ?? []).length, 2, 'both error events carry the flag');
 assert.match(hostJs, /e\.silent/, 'host.js reads the flag');
 assert.match(hostJs.match(/case 'start':[\s\S]*?case 'heard'/)[0], /silent/, 'start skips begin() when silent');
 assert.match(notchJs, /silent/, 'notch.js done skips the close/flash when silent');

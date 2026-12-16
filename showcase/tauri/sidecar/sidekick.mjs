@@ -1979,7 +1979,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     autoTurn = listen ? turn : null;
     rated = !stalled && !controller.signal.aborted && !!turnWords && learn.ok + learn.bad > 0;
     const rate = rated && learningOn();
-    ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: voice?.id ?? null } : { type: 'done', ...silentFlag(text), speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
+    ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), ...silentFlag(text), speech: voice?.id ?? null } : { type: 'done', ...silentFlag(text), speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
@@ -2000,12 +2000,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         retryNext = { text, image, note, byVoice, listenAfter, news, textOnly, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1, fix } };
       }
     }
-    if (retryNext) ui({ kind: 'agent', e: { type: 'done' } });
+    if (retryNext) ui({ kind: 'agent', e: { type: 'done', ...silentFlag(text) } });
     else if (controller.signal.aborted && quiet) ui({ kind: 'agent', e: { type: 'done', quiet: true, ...silentFlag(text) } });
     else {
       const msg = stalled ? stallMessage() : controller.signal.aborted ? 'Okay, stopping.' : err?.live ? err.message : aloud(problem('reply', err, { who: PROVIDER_LABELS[config.provider] }));
       console.error('prompt failed', err);
-      ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null } });
+      ui({ kind: 'agent', e: { type: 'error', message: msg, ...silentFlag(text), speech: voice?.id ?? null } });
     }
   } finally {
     watch?.stop();
