@@ -159,7 +159,9 @@ export const appName = (s) => { const n = String(s ?? '').trim(); return /^[\p{L
 export const pkillArgs = (name) => ['-9', '-x', '--', name];
 export const isRunning = async (name) => (await appctl.osascript(`application "${name}" is running`)) === 'true';
 export const frontApp = async () => appctl.osascript('tell application "System Events" to name of first application process whose frontmost is true');
-const sameApp = (a, b) => { const x = normText(a), y = normText(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+// Exact name, case-insensitive: "Notes" is never "Sticky Notes". A near match is reported by focusApp, not accepted.
+const sameApp = (a, b) => { const x = normText(a), y = normText(b); return !!x && x === y; };
+const nearApp = (a, b) => { const x = normText(a), y = normText(b); return !!x && !!y && x !== y && (x.includes(y) || y.includes(x)); };
 
 /** Quits an app and only says so when it is gone. { state: 'quit' | 'not_running' | 'still_running' | 'force_quit' }. */
 export async function quitApp(name, { force = false } = {}) {
@@ -179,6 +181,8 @@ export async function focusApp(name) {
   await appctl.osascript(`tell application "${name}" to activate`);
   const inFront = await pollUntil(async () => sameApp(await frontApp().catch(() => ''), name), { timeoutMs: timing.focusMs, everyMs: timing.every, sleep: sleepMs });
   if (inFront) return { state: 'front', wasRunning: was };
+  const nowFront = await frontApp().catch(() => '');
+  if (nearApp(nowFront, name)) return { state: 'ambiguous', front: nowFront, wasRunning: was };
   return { state: (await isRunning(name).catch(() => false)) ? 'launching' : 'failed', wasRunning: was };
 }
 /** After `open -a`: waits a few seconds for the app to be running. */

@@ -122,6 +122,14 @@ function fakeMac({ running = [], front = '', stubborn = [], frontAfter = 0, kill
   assert.doesNotMatch(r, /is in front now/);
 }
 
+{ // M1: exact name only: "Notes" is not "Sticky Notes"; the near match is reported and he is asked
+  fakeMac({ running: ['Notes', 'Sticky Notes'], front: 'Sticky Notes', frontAfter: 9999 });
+  const r = await make().tool('focus_app').execute({ app: 'Notes' }, {});
+  assert.doesNotMatch(r, /is in front now/);
+  assert.match(r, /"Sticky Notes" is in front, not "Notes"[\s\S]*Which one/);
+  fakeMac({ running: ['Notes'], front: 'Notes' });
+  assert.match(await make().tool('focus_app').execute({ app: 'notes' }, {}), /in front now: checked/, 'case-insensitive exact');
+}
 // ---- open: a Finder reveal and "running" waits ----
 assert.deepEqual(A.macOpenArgs({ isUrl: false, isPath: true, reveal: true, target: '~/Desktop/hi.txt', expanded: '/Users/x/Desktop/hi.txt' }), ['-R', '/Users/x/Desktop/hi.txt']);
 assert.deepEqual(A.macOpenArgs({ isUrl: false, isPath: true, reveal: false, target: 'p', expanded: '/p' }), ['/p']);

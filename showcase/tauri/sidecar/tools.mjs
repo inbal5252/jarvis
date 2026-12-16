@@ -1415,6 +1415,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           agentChangesScreen();
           const r = await focusApp(name);
           if (r.state === 'front') return `${name} is in front now: checked.`;
+          if (r.state === 'ambiguous') return `"${r.front}" is in front, not "${name}": a different app with a similar name. I did not confirm ${name}. Which one did you mean?`;
           if (r.state === 'launching') return `${name} is running but not in front yet (still launching, or another window kept the focus). I have not confirmed it is focused: wait a moment and call focus_app again, or take_screenshot.`;
           return `I could not bring ${name} to the front: it is not running and did not start. Say so.`;
         },
