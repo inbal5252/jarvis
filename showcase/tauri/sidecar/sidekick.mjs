@@ -182,6 +182,7 @@ const DEFAULTS = {
   replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
   cameraPreview: true, cameraPreviewCorner: 'bottom-left', cameraPreviewSize: 'medium', // the camera's self-view on screen (camera.mjs previewSettings)
   keepReplies: false, // replies, and the card, stay on screen until clicked away or Esc (#213)
+  homePos: null, // where the agents' panel was dragged to: { dx, dy } from its corner (agent-home.js), null = the corner
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
   tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini' or 'voicestudio' (the VoiceStudio app on this computer)
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
@@ -3513,6 +3514,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });
     ui({ kind: 'keep_replies', on: !!config.keepReplies });
+    if (config.homePos) ui({ kind: 'home_pos', dx: config.homePos.dx, dy: config.homePos.dy });
     ui({ kind: 'volume', v: volumeNow() / 100 });
     notchUi();
     ui({ kind: 'size', size: sizeNow() });
@@ -3576,6 +3578,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'agent_open') agents.openFile(String(m.id), String(m.path ?? '')).catch((e) => console.error('agent open', e));
   else if (m.type === 'agent_folder') agents.openFolder(String(m.id), { files: m.files === true }).catch((e) => console.error('agent folder', e));
   else if (m.type === 'agent_dismiss') agents.dismiss(String(m.id));
+  else if (m.type === 'home_pos') { const dx = Math.round(Number(m.dx)), dy = Math.round(Number(m.dy)); if (Number.isFinite(dx) && Number.isFinite(dy) && Math.abs(dx) < 20000 && Math.abs(dy) < 20000) { config.homePos = dx || dy ? { dx, dy } : null; saveConfig(); } }
   else if (m.type === 'agent_copy') { const t = agents.statusText(String(m.id)); if (t) copyText(t, shellCall).catch(() => {}); }
 }).on('close', () => {
   // The app quit (or is restarting for an update): save a reply still running, let the last saves land, never hang.

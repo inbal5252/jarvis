@@ -8,10 +8,19 @@
   const R = window.Roamie;
   const INSET = 12;
   // Its top-left for its size [w, h] inside the safe area { top, right, bottom, left } of a [w, h] viewport.
-  R.agentHomePlace = (size, safe, view) => {
+  // `offset` {dx, dy} is how far it was dragged from that default corner (stored that way, not as a screen spot, so
+  // another screen size or a moved screen still lands it in view); the result is clamped into the safe area, and at
+  // least its header stays on screen. No (or an invalid) offset: the corner.
+  const HEAD = 44;
+  const num = (v) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : 0);
+  R.agentHomeClamp = (size, safe, view, offset) => {
     const s = safe ?? { top: 0, right: 0, bottom: 0, left: 0 };
-    return [Math.round(Math.max(s.left + INSET, view[0] - s.right - INSET - size[0])), Math.round(s.top + INSET)];
+    const minX = s.left + INSET, x0 = Math.max(minX, view[0] - s.right - INSET - size[0]), y0 = s.top + INSET;
+    const maxY = Math.max(y0, view[1] - s.bottom - INSET - Math.min(Number.isFinite(size[1]) ? size[1] : HEAD, HEAD));
+    const x = Math.min(x0, Math.max(minX, x0 + num(offset?.dx))), y = Math.min(maxY, Math.max(y0, y0 + num(offset?.dy)));
+    return { x: Math.round(x), y: Math.round(y), dx: Math.round(x - x0), dy: Math.round(y - y0) };
   };
+  R.agentHomePlace = (size, safe, view, offset) => { const c = R.agentHomeClamp(size, safe, view, offset); return [c.x, c.y]; };
   // The made panel's open button: where it worked (a folder, a file, a page), else its files; null for neither.
   R.agentOpenLabel = (result) => {
     const kind = result?.place?.kind;
@@ -37,7 +46,8 @@
 .ah.on { opacity: 1; transition-duration: .22s; animation: ah-unfold .22s var(--ease); }
 @keyframes ah-unfold { from { transform: scale(.9); } }
 .ah.gone { display: none; }
-.ah-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px 8px 14px; border-bottom: 1px solid #12302e; }
+.ah-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px 8px 14px; border-bottom: 1px solid #12302e; cursor: grab; touch-action: none; user-select: none; }
+.ah.drag .ah-head { cursor: grabbing; }
 .ah-dot { width: 6px; height: 6px; flex: none; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 .ah-count { flex: 1; min-height: 1.3em; font-size: 11px; line-height: 1.3; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
 .ah-rows { list-style: none; margin: 0; padding: 0; }
@@ -162,6 +172,33 @@
   const mount = () => { if (!col.isConnected) document.body.append(col, live); };
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
   const say = (text) => { live.textContent = ''; setTimeout(() => { live.textContent = text; }, 30); };
+
+  // ---------- moving it: drag the header; double-click the header to put it back in the corner ----------
+  let off = { dx: 0, dy: 0 }, drag = null, rects = null, rectsAt = 0;
+  try { const s = JSON.parse(localStorage.getItem('roamie.homePos') ?? 'null'); if (s) off = { dx: num(s.dx), dy: num(s.dy) }; } catch { /* no storage */ }
+  const keepPos = () => {
+    try { localStorage.setItem('roamie.homePos', JSON.stringify(off)); } catch { /* no storage */ }
+    send({ type: 'home_pos', dx: off.dx, dy: off.dy });
+  };
+  const clampNow = () => R.agentHomeClamp([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight], off);
+  head.addEventListener('pointerdown', (e) => {
+    if (e.button || e.target?.closest?.('button')) return;
+    drag = { x: e.clientX, y: e.clientY, dx: off.dx, dy: off.dy, id: e.pointerId };
+    try { head.setPointerCapture?.(e.pointerId); } catch { /* not capturable */ }
+    home.classList.add('drag');
+    e.preventDefault?.();
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const c = R.agentHomeClamp([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight], { dx: drag.dx + e.clientX - drag.x, dy: drag.dy + e.clientY - drag.y });
+    off = { dx: c.dx, dy: c.dy };
+    rects = null; // the click-through region follows the panel while it moves
+    place();
+  });
+  const endDrag = () => { if (!drag) return; drag = null; home.classList.remove('drag'); keepPos(); };
+  head.addEventListener('pointerup', endDrag);
+  head.addEventListener('pointercancel', endDrag);
+  head.addEventListener('dblclick', () => { off = { dx: 0, dy: 0 }; rects = null; place(); keepPos(); });
 
   const rows = new Map(); // id → row
   const shelves = []; // newest first
@@ -469,6 +506,9 @@
     send: null,
     hatch(at) { mount(); if (!away) startHatch(at); },
     hatchOff: endHatch,
+    // The saved spot from the sidecar's config (the same on every screen); not while it is being dragged.
+    setPos(dx, dy) { if (drag) return; off = { dx: num(dx), dy: num(dy) }; rects = null; place(); },
+    get pos() { return { ...off }; },
     // Ctrl+Alt+S: the corner goes with the sidekick and comes back on the next summon, even if agents ran meanwhile.
     hide() { away = true; endHatch(); col.style.display = 'none'; },
     show() { away = false; col.style.display = ''; place(); showHome(); },
@@ -523,7 +563,6 @@
   R.agentHome = api;
 
   // ---------- clicks on a click-through overlay ----------
-  let rects = null, rectsAt = 0;
   const visibleRects = () => {
     if (rects && performance.now() - rectsAt < 100) return rects;
     rects = []; rectsAt = performance.now();
@@ -536,7 +575,7 @@
   R.homeRects = () => visibleRects();
   // Top right of the screen this overlay is on, inside its safe area; again when it moves to another screen.
   const place = () => {
-    const [x, y] = R.agentHomePlace([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight]);
+    const [x, y] = R.agentHomePlace([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight], off);
     col.style.transform = `translate(${x}px, ${y}px)`;
     // A short screen: the oldest shelves go rather than running off its bottom.
     const room = innerHeight - (R.safe?.bottom ?? 0) - INSET - y;
