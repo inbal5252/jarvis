@@ -63,4 +63,12 @@ for (const executionMode of [undefined, 'sequential']) {
   await assert.rejects(wf.execute({ path: 'report.docx', content: 'text' }, {}), /not plain text/);
   assert.equal(fs.existsSync(path.join(work, 'report.docx')), false, 'nothing written to a packaged format');
 }
+// I-3: a late result goes through the same redaction as a normal one.
+{
+  const ctl = new AbortController(); let release; const late = [];
+  const t = tool('leak', () => new Promise((resolve) => { release = () => resolve('card 4111 1111 1111 1111 and key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789'); }));
+  const p = runLiveTool([t], { name: 'leak', args: {} }, { signal: ctl.signal, onLate: (x) => late.push(x) });
+  await new Promise((r) => setTimeout(r, 10)); ctl.abort(); await p; release(); await new Promise((r) => setTimeout(r, 10));
+  assert.equal(late.length, 1); assert.doesNotMatch(late[0].text, /4111 1111 1111 1111/); assert.doesNotMatch(late[0].text, /sk-ant-api03-abcdefgh/);
+}
 console.log('effects tests: passed');

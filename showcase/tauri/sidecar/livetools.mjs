@@ -133,7 +133,7 @@ export async function runLiveTool(tools, call, { signal, allow = null, takes = n
     // Stopped while it runs: "Stopped." goes back now and the tool has the same signal to cancel itself. One that finishes anyway
     // is reported through onLate, so its effect is never silent.
     let stoppedFirst = false;
-    const exec = async () => { const r = await tool.execute(parsed, ctx); if (stoppedFirst) { try { onLate?.({ name: call.name, text: typeof r === 'string' ? r : String(r?.content ?? '') }); } catch { /* reporting never throws */ } } return r; };
+    const exec = async () => { const r = await tool.execute(parsed, ctx); if (stoppedFirst) { try { onLate?.({ name: call.name, text: redactSensitive(typeof r === 'string' ? r : Array.isArray(r?.content) ? r.content.map((b) => b?.text ?? '').join('\n') : String(r?.content ?? ''), secrets()).slice(0, 2000) }); } catch { /* reporting never throws */ } } return r; };
     const running = tool.executionMode === 'sequential' ? inLane(exec, signal) : exec();
     running.catch(() => {});
     const raw = signal ? await Promise.race([running, new Promise((_, no) => { const stop = () => { stoppedFirst = true; no(new Error('Stopped.')); }; if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true }); })]) : await running;
