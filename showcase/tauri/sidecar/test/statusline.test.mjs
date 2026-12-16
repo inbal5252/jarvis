@@ -33,11 +33,20 @@ is('window_control', { action: 'list' }, 'Checking your windows');
 is('quit_app', { app: 'System Settings' }, 'Quitting System Settings');
 is('focus_app', { app: 'Spotify' }, 'Switching to Spotify');
 is('open', { target: 'Spotify' }, 'Opening Spotify');
+is('open', { target: '/Users/me/Documents/salary-2026.pdf' }, 'Opening a file');
+is('open', { target: 'salary-2026.pdf' }, 'Opening a file');
 is('open', { target: 'https://docs.google.com/document/d/abc' }, 'Opening docs.google.com');
 is('start_mission', { objective: 'write an essay' }, 'Starting a mission');
 is('send_agent', { title: 'Secret thing', brief: 'x' }, 'Handing off to a helper');
 is('run_command', { command: 'rm -rf ~/secret' }, 'Running a command');
-is('write_file', { path: '/Users/me/Desktop/hi.txt', content: 'x' }, 'Saving hi.txt');
+is('write_file', { path: '/Users/me/Desktop/hi.txt', content: 'x' }, 'Saving a file');
+is('read_file', { path: '/Users/me/salary-2026.pdf' }, 'Reading a file');
+is('list_files', { dir: '/Users/me/Taxes' }, 'Looking in a folder');
+is('schedule_job', { title: 'Email my landlord about the deposit' }, 'Scheduling a job');
+is('use_skill', { name: 'my-secret-skill' }, 'Following a skill');
+is('save_skill', { name: 'my-secret-skill' }, 'Learning a skill');
+// names that exist on every object are not tools
+for (const n of ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'valueOf']) is(n, {}, 'Working');
 is('search_memory', { query: 'my bank' }, 'Checking my notes');
 is('no_such_tool', {}, 'Working');
 is(undefined, undefined, 'Working');
@@ -58,7 +67,7 @@ assert.deepEqual(generic.filter((n) => !['spotify', 'gmail'].includes(n)), [], '
 // What was typed, searched, run or written never shows.
 const SECRET = 'hunter2-SECRET';
 for (const [n, a] of [['type_in_window', { app: 'Notes', field: SECRET, text: SECRET }], ['act_in_app', { target: 'Notes', steps: [{ do: 'type', text: SECRET }, { do: 'fill', field: SECRET, text: SECRET }] }], ['run_command', { command: SECRET }], ['web_search', { query: SECRET }],
-  ['write_file', { path: `/x/${SECRET}/y`, content: SECRET }], ['notify', { title: SECRET, text: SECRET }], ['start_mission', { objective: SECRET }], ['send_agent', { title: SECRET, brief: SECRET }], ['search_memory', { query: SECRET }], ['remember_fact', { fact: SECRET }],
+  ['write_file', { path: `/x/${SECRET}/y.txt`, content: SECRET }], ['read_file', { path: `/x/${SECRET}.pdf` }], ['open', { target: `${SECRET}.pdf` }], ['schedule_job', { title: SECRET }], ['use_skill', { name: SECRET }], ['save_skill', { name: SECRET }], ['notify', { title: SECRET, text: SECRET }], ['start_mission', { objective: SECRET }], ['send_agent', { title: SECRET, brief: SECRET }], ['search_memory', { query: SECRET }], ['remember_fact', { fact: SECRET }],
   ['ask_instinct', { text: SECRET }], ['schedule_task', { instruction: SECRET }], ['play_music', { action: 'play_uri', uri: SECRET }], ['use_connection', { server: 'gmail', tool: 'send_message', args: { body: SECRET } }]]) {
   assert.ok(!statusFor(n, a).includes(SECRET), `${n} leaks`);
 }

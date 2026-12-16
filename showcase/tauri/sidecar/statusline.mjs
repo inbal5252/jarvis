@@ -41,7 +41,14 @@ const TABLE = {
   annotate_copy: () => 'Marking up a copy',
   web_fetch: (a) => `Reading ${host(a.url)}`,
   web_search: () => 'Searching the web',
-  open: (a) => { const t = String(a.target ?? ''); if (/^https?:\/\//i.test(t)) return `Opening ${host(t)}`; const w = app(t.split(/[\\/]+/).filter(Boolean).at(-1)); return w ? `Opening ${w}` : 'Opening something'; },
+  open: (a) => { const t = String(a.target ?? ''); if (/^https?:\/\//i.test(t)) return `Opening ${host(t)}`; if (/[\\/]/.test(t) || /\.\w{1,5}$/.test(t)) return 'Opening a file'; const w = app(t); return w ? `Opening ${w}` : 'Opening something'; },
+  read_file: () => 'Reading a file',
+  write_file: () => 'Saving a file',
+  list_files: () => 'Looking in a folder',
+  schedule_job: () => 'Scheduling a job',
+  use_skill: () => 'Following a skill',
+  save_skill: () => 'Learning a skill',
+  forget_skill: () => 'Forgetting a skill',
   start_mission: () => 'Starting a mission',
   stop_mission: () => 'Stopping the mission',
   mission_status: () => 'Checking the mission',
@@ -90,7 +97,7 @@ export function statusFor(name, args = {}) {
   const a = args && typeof args === 'object' ? args : {};
   const n = String(name ?? '');
   try {
-    const own = TABLE[n]?.(a);
+    const own = Object.hasOwn(TABLE, n) ? TABLE[n](a) : null;
     if (own) return clip(own, 60);
     const d = describe(n, a)?.[0];
     if (d) return clip(d, 60);
