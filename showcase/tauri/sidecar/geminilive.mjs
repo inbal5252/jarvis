@@ -19,8 +19,19 @@
 // - Microphone: audioStart()/sendAudio()/audioEnd() stream 16 kHz PCM as realtimeInput.audio; the server's own activity
 //   detection decides when the owner has finished. turn(null, { audio: true }) then waits for the answer.
 
+import dns from 'node:dns/promises';
 import { isRetryWords, lookupIntent, normText as normWords, textFromThisTurn, unknownDo } from './actions.mjs';
 
+// A cheap "is the network there at all" check for a connect: false only when the name lookup fails the way it does with
+// Wi-Fi off (no network, no resolver), within about 1.5 s. A slow or odd answer is "unknown", so the normal path decides.
+const OFFLINE_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH', 'ECONNREFUSED']);
+export const dnsProbe = (host = 'generativelanguage.googleapis.com', ms = 1500, lookup = (h) => dns.lookup(h)) => async () => {
+  let timer;
+  try {
+    await Promise.race([lookup(host), new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
+    return true;
+  } catch (e) { return !OFFLINE_CODES.has(e?.code); } finally { clearTimeout(timer); }
+};
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 // Ephemeral tokens work only on the Constrained endpoint.
 export const LIVE_TOKEN_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
@@ -192,8 +203,8 @@ export class GeminiLive {
    */
   constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
-    modelPrefix = 'models/', connectMs = CONNECT_MS, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 } }) {
-    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
+    modelPrefix = 'models/', connectMs = CONNECT_MS, connectBudgetMs = connectMs + 3000, probe = null, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 } }) {
+    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, connectBudgetMs, probe, silenceMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
     this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = ''; // failedTyped: [{ k, at }]
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
     this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0; this.takeWs = null; this.shotTurn = null;
@@ -218,10 +229,18 @@ export class GeminiLive {
 
   async mintToken(key, signal) {
     if (typeof this.fetchImpl !== 'function') throw liveError("Couldn't open Gemini Live.");
-    const r = await this.fetchImpl(this.tokenUrl, {
-      method: 'POST', headers: { 'x-goog-api-key': key, 'content-type': 'application/json' }, signal,
-      body: JSON.stringify({ uses: 1, expireTime: new Date(Date.now() + 30 * 60_000).toISOString(), newSessionExpireTime: new Date(Date.now() + 60_000).toISOString() }),
-    });
+    // Never waits longer than a connect attempt: offline, this fetch used to hang until the whole turn gave up.
+    const limit = AbortSignal.timeout(this.connectMs), both = signal ? AbortSignal.any([signal, limit]) : limit;
+    let r;
+    try {
+      r = await this.fetchImpl(this.tokenUrl, {
+        method: 'POST', headers: { 'x-goog-api-key': key, 'content-type': 'application/json' }, signal: both,
+        body: JSON.stringify({ uses: 1, expireTime: new Date(Date.now() + 30 * 60_000).toISOString(), newSessionExpireTime: new Date(Date.now() + 60_000).toISOString() }),
+      });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      throw liveError("Couldn't reach Gemini Live. Check your internet connection.", { kind: 'connect' });
+    }
     if (!r.ok) throw liveError(r.status === 400 || r.status === 401 || r.status === 403 ? "Gemini didn't accept the API key for Live. Check it on the Model page." : `Gemini Live couldn't start (error ${r.status}).`, { kind: r.status === 429 ? 'limit' : 'key' });
     const name = (await r.json())?.name;
     if (!name) throw liveError("Gemini Live couldn't start (no token came back).");
@@ -229,14 +248,19 @@ export class GeminiLive {
   }
 
   // Opens the socket in the given auth mode; resolves when it's open, rejects { handshake: true } if it never opened.
-  openSocket(url, headers) {
+  openSocket(url, headers, signal) {
     return new Promise((resolve, reject) => {
       let ws, opened = false;
       const timer = setTimeout(() => { try { ws?.close(); } catch {} reject(Object.assign(new Error('timeout'), { handshake: true })); }, this.connectMs);
+      // The whole connect gave up (its budget ran out) or was stopped: a socket that opens after that is closed at once, never kept.
+      // (Only while it is opening: once it is open, stopping a turn never closes the session's socket.)
+      const onAbort = () => { clearTimeout(timer); try { ws?.close(); } catch {} reject(Object.assign(new Error('stopped'), { handshake: true })); };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) return reject(Object.assign(new Error('stopped'), { handshake: true }));
       try { ws = headers ? new this.WebSocketImpl(url, { headers }) : new this.WebSocketImpl(url); } catch (e) { clearTimeout(timer); return reject(Object.assign(e, { handshake: true })); }
       const inbox = new Inbox();
       let chain = Promise.resolve();
-      ws.addEventListener('open', () => { opened = true; clearTimeout(timer); this.ws = ws; this.inbox = inbox; resolve(ws); });
+      ws.addEventListener('open', () => { opened = true; clearTimeout(timer); signal?.removeEventListener('abort', onAbort); if (signal?.aborted) { try { ws.close(); } catch {} return reject(Object.assign(new Error('stopped'), { handshake: true })); } this.ws = ws; this.inbox = inbox; resolve(ws); });
       ws.addEventListener('message', (ev) => { chain = chain.then(() => this.onMessage(ev.data, inbox)).catch(() => {}); });
       ws.addEventListener('error', () => { if (!opened) { clearTimeout(timer); reject(Object.assign(new Error('handshake'), { handshake: true })); } });
       ws.addEventListener('close', (ev) => {
@@ -303,20 +327,32 @@ export class GeminiLive {
   send(obj) { this.ws.send(JSON.stringify(obj)); }
 
   // Connects (header auth, then an ephemeral token if the handshake is refused), sends setup and waits for setupComplete.
+  // Bounded: the whole thing (key, handshake, token fallback, setup, one resume retry) gives up after connectBudgetMs
+  // with "Couldn't reach Gemini Live", whatever hangs underneath; and offline it fails at once (the probe).
   async connect(signal) {
+    const budget = new AbortController();
+    const both = signal ? AbortSignal.any([signal, budget.signal]) : budget.signal;
+    let timer;
+    const over = new Promise((_, reject) => { timer = setTimeout(() => { budget.abort(); reject(liveError("Couldn't reach Gemini Live. Check your internet connection.", { kind: 'connect' })); }, this.connectBudgetMs); });
+    try { return await Promise.race([this.connectOnce(both, false), over]); }
+    catch (e) { if (budget.signal.aborted) this.closeSocket(); throw e; }
+    finally { clearTimeout(timer); }
+  }
+  async connectOnce(signal, retried) {
     this.closeSocket(); this.goAway = false; this.act = false;
     this.key = await this.getKey();
     if (!this.key) throw liveError('Add a Gemini API key on the Model page to use Gemini Live.', { kind: 'key' });
+    if (!retried && this.probe && (await Promise.resolve(this.probe()).catch(() => true)) === false) throw liveError("There is no internet connection, so I can't reach Gemini Live.", { kind: 'offline' });
     try {
-      if (this.auth === 'header') await this.openSocket(this.endpoint, { 'x-goog-api-key': this.key });
-      else await this.openSocket(`${this.tokenEndpoint}?access_token=${encodeURIComponent(await this.mintToken(this.key, signal))}`);
+      if (this.auth === 'header') await this.openSocket(this.endpoint, { 'x-goog-api-key': this.key }, signal);
+      else await this.openSocket(`${this.tokenEndpoint}?access_token=${encodeURIComponent(await this.mintToken(this.key, signal))}`, undefined, signal);
     } catch (e) {
       if (!e.handshake) throw e;
       if (this.auth === 'header' && !signal?.aborted) {
         // Refused (or unsupported) with the header: log which, then try an ephemeral token.
         this.log('live_auth_fallback', { code: e.code ?? null, reason: this.scrub(e.reason ?? e.message) });
         this.auth = 'token';
-        try { await this.openSocket(`${this.tokenEndpoint}?access_token=${encodeURIComponent(await this.mintToken(this.key, signal))}`); }
+        try { await this.openSocket(`${this.tokenEndpoint}?access_token=${encodeURIComponent(await this.mintToken(this.key, signal))}`, undefined, signal); }
         catch (e2) { this.auth = 'header'; throw e2.live ? e2 : liveError(this.refusal(e2), { kind: 'connect' }); }
       } else throw liveError(this.refusal(e), { kind: 'connect' });
     }
@@ -327,7 +363,7 @@ export class GeminiLive {
     if (resumed && (first.t === 'close' || first.t === 'error')) { // the old handle is no good (expired): start over with a replay
       this.log('live_resume_failed', { kind: first.t });
       this.handle = null;
-      return this.connect(signal);
+      return this.connectOnce(signal, true); // once: a fresh start with a replay, inside the same budget
     }
     if (first.t !== 'setup') throw liveError(first.t === 'close' ? closeMessage(first.code, first.reason).text : first.t === 'error' ? this.errorLine(first) : "Gemini Live didn't answer when starting.", { kind: first.t === 'close' ? closeMessage(first.code, first.reason).kind : 'setup' });
     if (replay) {

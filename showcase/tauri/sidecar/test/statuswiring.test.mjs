@@ -12,4 +12,8 @@ assert.match(sk, /missions\.snapshot\(\)/, 'a reloaded overlay is told where the
 assert.match(sk, /m\.type === 'home_pos'/); assert.match(sk, /m\.type === 'agent_copy'/);
 assert.match(run, /label: statusFor\(e\.name, e\.args\)/, 'agent workers send the label');
 assert.match(ag, /a\.doing = one\(m\.label, 60\)/);
+assert.match(sk, /onTrouble: \(line\) => ui\(\{ kind: 'agent', e: \{ type: 'paused', label: line \} \}\)/, 'the capsule hears a lost connection while he is still talking');
+assert.match(sk, /ui\(\{ kind: 'agent', e: \{ type: 'error', message: text, speech: v\?\.id \?\? null \} \}\)/, 'and gets the error on the same path a failed typed turn uses');
+assert.match(sk, /createConnWatch\(\{ probe: dnsProbe\(\)/, 'and he is told when it is back');
+assert.match(sk, /probe: dnsProbe\(\)/);
 console.log('statuswiring ok');

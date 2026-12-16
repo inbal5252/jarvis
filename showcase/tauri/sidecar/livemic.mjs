@@ -10,8 +10,10 @@ const MAX_BUFFERED = 16000 * 2 * 10;
 
 // onDown(text): called when a take could not reach Live (the socket would not open, or dropped during the take). It is the owner's only
 // signal that nothing was heard, so it always says what happened and that the words were lost. No turn is started on a dead socket.
-export function createLiveMic({ session, active, startTurn, log = () => {}, onDown = () => {} }) {
-  let open = false, ready = null, buffered = [], size = 0, took = 0, failure = null;
+// onTrouble(line): the moment a take finds Live unreachable (a second or two after it began, not when he lets go), so the
+// capsule can say so while he is still talking instead of vanishing; the full telling still comes once, from onDown, at the end.
+export function createLiveMic({ session, active, startTurn, log = () => {}, onDown = () => {}, onTrouble = () => {} }) {
+  let open = false, ready = null, buffered = [], size = 0, took = 0, failure = null, warned = false;
   const down = (kind, detail) => {
     log('live_mic_error', { kind });
     try { onDown(`${detail ? `${detail} ` : ''}Gemini Live is not connected, so I did not hear that. Please say it again in a moment.`.trim()); } catch { /* telling is best effort */ }
@@ -25,8 +27,11 @@ export function createLiveMic({ session, active, startTurn, log = () => {}, onDo
       if (open || !active()) return;
       const s = session();
       if (!s) return;
-      open = true; took = 0; failure = null; drop();
-      ready = s.audioStart().then(() => { if (open) flush(s); }).catch((e) => { failure = { kind: e?.kind ?? 'connect', detail: e?.live ? String(e.message ?? '') : '' }; drop(); /* the take stays open until it ends, so end() reports it */ });
+      open = true; took = 0; failure = null; warned = false; drop();
+      ready = s.audioStart().then(() => { if (open) flush(s); }).catch((e) => {
+        failure = { kind: e?.kind ?? 'connect', detail: e?.live ? String(e.message ?? '') : '' }; drop(); /* the take stays open until it ends, so end() reports it */
+        if (open && !warned) { warned = true; try { onTrouble(failure.kind === 'offline' ? 'No internet connection' : 'Cannot reach Gemini Live'); } catch { /* telling is best effort */ } }
+      });
     },
     /** One chunk from the helper. */
     chunk(b64) {

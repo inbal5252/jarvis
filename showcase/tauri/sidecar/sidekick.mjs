@@ -9,7 +9,7 @@ import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
 import { createCamera, previewSettings, PREVIEW_CORNERS, PREVIEW_SIZES } from './camera.mjs';
 import { createCoach, intervalFromConfig, silentFlag } from './coach.mjs';
-import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
+import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, dnsProbe, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
 import { liveDeclarations, runLiveTool } from './livetools.mjs';
 import { errorClass, stopWhy } from './toolerrors.mjs';
 import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
@@ -71,6 +71,7 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity, describe as describeTool } from './activity.mjs';
 import { statusFor } from './statusline.mjs';
+import { createConnWatch } from './connwatch.mjs';
 import { createInteractionState } from './interactionstate.mjs';
 import { createContext } from './context.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
@@ -326,6 +327,7 @@ const liveChat = createLiveChat({
   getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data),
   frames: { on: () => camera.on, frame: async () => { const i = await camera.sample(); return i ? { mimeType: i.mediaType, data: i.data } : null; } },
   onInterrupt: () => speech.stop(),
+  probe: dnsProbe(), // Wi-Fi off: say so within a second or two instead of after a long connect
   takeNote: () => liveTurnNote(), // his state goes in as a take starts (before activityStart), never after it ends
 });
 const onLiveModel = () => config.provider === 'gemini' && isLiveModel(config.model);
@@ -2893,8 +2895,19 @@ const liveMic = createLiveMic({
   active: () => pcmMode && liveMicOn(),
   startTurn: () => { speech.stop(); enqueue(AUDIO_TURN_TEXT, { interrupt: true, byVoice: true }); },
   log: (kind, data) => logLine(kind, data),
-  onDown: (text) => speakLine(text, 'concerned'), // Live is down: said by the local voice, since Live cannot speak
+  onDown: (text) => tellLiveDown(text), // Live is down: said by the local voice (Live cannot speak) and shown in the capsule as an error
+  onTrouble: (line) => ui({ kind: 'agent', e: { type: 'paused', label: line } }), // while he is still talking: amber "No internet connection"
 });
+// Live could not be reached: the capsule shows the error (the same path a failed typed turn uses, so it cannot be dropped
+// the way a plain say() is while the capsule is busy), it is said aloud, and a watch tells him when the connection is back.
+function tellLiveDown(text) {
+  if (onboarding) return speakLine(text, 'concerned');
+  const v = config.replies === 'voice' ? speech.start() : null;
+  if (v) { v.say(text); v.end(); }
+  ui({ kind: 'agent', e: { type: 'error', message: text, speech: v?.id ?? null } });
+  try { connWatch.start(); } catch { /* the watch is a courtesy */ }
+}
+const connWatch = createConnWatch({ probe: dnsProbe(), onBack: () => { if (!busy) speakLine("The connection is back. You can talk to me again.", 'happy'); } });
 function onVoice(m) {
   if (m.type === 'voice_state') { if (m.state === 'listening') istate('listening', true); else { istate('listening', false); if (m.state === 'processing') istate('thinking', true); else if (m.state === 'idle' && !busy) istate('thinking', false); } }
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
