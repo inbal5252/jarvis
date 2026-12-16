@@ -247,3 +247,18 @@ console.log('freshscreen ok');
   s3.close();
   assert.ok(!/\?\? \{ n: 1/.test(readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8')), 'sidekick has no {n:1} fallback');
 }
+
+// ---- j: no voice state note while an answer is generating ----
+{
+  const WS = mockWS((sock, m) => { if (m.setup) return sock.server({ setupComplete: {} }); });
+  const s = mk(WS, { takeNote: () => 'front app: Safari' });
+  await s.audioStart(); s.turning = true; // an answer is running
+  s.sendAudio(Buffer.alloc(20, 1));
+  const sent = WS.made[0].sent.filter((m) => !m.setup);
+  assert.equal(sent.some((m) => m.clientContent), false, 'no note while turning');
+  assert.ok(sent[0].realtimeInput?.activityStart && sent[1].realtimeInput?.audio, 'activityStart then audio');
+  assert.equal(sent.length, 2);
+  assert.equal(s.takeOpen, true); assert.equal(s.takeStampN, 0);
+  s.turning = false; s.close();
+}
+

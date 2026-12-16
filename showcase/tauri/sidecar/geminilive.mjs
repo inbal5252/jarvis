@@ -355,9 +355,9 @@ export class GeminiLive {
   /** One chunk of 16 kHz 16-bit mono PCM (a Buffer). False when the socket isn't open. */
   sendAudio(pcm) {
     if (!this.open || !pcm?.length) return false;
-    if (!this.takeOpen) { // a take is starting: nothing is generating now, so his state goes in before it (a clientContent after activityEnd would interrupt the answer)
+    if (!this.takeOpen) { // a take is starting: his state goes in before it, never while an answer is generating (a clientContent then interrupts it, or lands between a toolCall and its toolResponse)
       this.takeOpen = true;
-      const note = this.takeNote?.();
+      const note = this.turning ? null : this.takeNote?.();
       if (note) { this.turnNo++; this.takeStampN = this.turnNo; this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: `${stateStamp(this.turnNo)}\n${note}` }] }], turnComplete: false } }); } else this.takeStampN = 0;
     }
     if (this.manualActivity && !this.act) { this.act = true; this.send({ realtimeInput: { activityStart: {} } }); }
