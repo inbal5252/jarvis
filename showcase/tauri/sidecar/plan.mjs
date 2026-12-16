@@ -19,7 +19,7 @@ export class PlanError extends Error {
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) : t; };
 
 /** The system prompt for the planning call. Asks for JSON only. */
-export function planPrompt(userName = 'the user', crewIds = []) {
+export function planPrompt(userName = 'the user', crewIds = [], { screen = false } = {}) {
   const ids = new Set(crewIds ?? []);
   const mine = STEP_AGENTS.filter((s) => ids.has(s.id));
   const list = (mine.length ? mine : STEP_AGENTS).map((s) => `- ${s.id}: ${s.hint}`).join('\n');
@@ -38,7 +38,9 @@ Rules:
 - "criteria": 1 to ${PLAN_LIMITS.criteria} checkable statements for each step that say when it is really done. "summary" is one sentence on the whole plan; top-level "criteria" is what makes the whole objective done.
 - "returns": "files" for something made (a page, a document, code), "answer" for information.
 - "review": true when a second specialist should check the result.
-- Specialists never see the screen and cannot click in apps or websites, install software, or sign up for, pay for or log in to web pages. Do not plan steps that need that; put it in the summary as something ${userName} must do.`;
+${screen
+    ? `- Specialists can look at the screen and use other apps (screenshots, reading windows, clicking and filling in act_in_app). A step that needs it says which app, what to do, and how to verify it worked (read the window or take a screenshot again). They cannot install software, or sign up for, pay for or log in to web pages or apps; put that in the summary as something ${userName} must do.`
+    : `- Specialists never see the screen and cannot click in apps or websites, install software, or sign up for, pay for or log in to web pages. Do not plan steps that need that; put it in the summary as something ${userName} must do.`}`;
 }
 
 /** The user message for the planning call. */

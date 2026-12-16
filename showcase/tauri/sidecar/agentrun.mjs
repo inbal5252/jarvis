@@ -2,7 +2,7 @@
 // It talks to the sidecar over Node's IPC channel and exits when the sidecar goes away.
 //
 // in:  {t:'start', agent, model, content} {t:'reply', id, value} {t:'steer', text} {t:'allow', on}
-// out: {t:'beat'} {t:'tick'} {t:'tool', name} {t:'turn', usage} {t:'plan', text} {t:'ask', id, question} {t:'ask_cancel', id}
+// out: {t:'beat'} {t:'tick'} {t:'tool', name} {t:'turn', usage} {t:'plan', text} {t:'ask', id, question} {t:'ask_cancel', id} {t:'ui', m:{kind:'hands',…}}
 //      {t:'creds', id} {t:'mcp', id, op, server, tool?, query?, args?} {t:'finish', result} {t:'end', ok, error?}
 import { Agent } from '@kenkaiiii/gg-agent';
 import './models.mjs';
@@ -16,6 +16,7 @@ import { leanTools } from './lean.mjs';
 import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
 import { createMcpTools } from './mcp.mjs';
 import { checkMcpCall } from './safety.mjs';
+import { createToolTicker } from './toolticker.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
 console.log = console.info = (...a) => console.error(...a);
@@ -92,9 +93,9 @@ async function run({ agent: a, model: md, content }) {
   allow = a.allow !== false;
   route = md.route === 'claude-code' ? 'claude-code' : 'api';
   let result = null;
-  const ask = (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300), ...(opts?.always ? { always: true } : {}), ...(typeof opts?.command === 'string' ? { command: opts.command.slice(0, 4000) } : {}), ...(typeof opts?.reason === 'string' ? { reason: opts.reason.slice(0, 300) } : {}) }, signal).then((yes) => (yes ? 'yes' : null));
+  const ask = (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300), ...(opts?.always ? { always: true } : {}), ...(opts?.once ? { once: true } : {}), ...(typeof opts?.command === 'string' ? { command: opts.command.slice(0, 4000) } : {}), ...(typeof opts?.reason === 'string' ? { reason: opts.reason.slice(0, 300) } : {}) }, signal).then((yes) => (yes ? 'yes' : null));
   const { tools: all } = createTools({
-    allowActions: () => allow, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
+    allowActions: () => allow, ui: (m) => { if (m?.kind === 'hands') send({ t: 'ui', m }); }, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
     commitmentsText: () => '', userName: a.userName || 'The user', workdir: a.dir, own: a.dir, pointScale: () => pointScale(md.model ?? ''),
     ask,
     // web_search's side search runs on the same Anthropic sign-in as this agent; other providers use the keyless engines.
@@ -130,7 +131,7 @@ async function run({ agent: a, model: md, content }) {
   const ctl = new AbortController();
   const budget = (md.budget ?? 100_000) * 3.6;
   const common = {
-    model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns, connections: a.connections ?? [] }), tools, maxTurns: a.maxTurns ?? 80,
+    model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns, connections: a.connections ?? [], screen: a.screen === true }), tools, maxTurns: a.maxTurns ?? 80,
     thinking: md.thinking ?? undefined, signal: ctl.signal, priorMessages: [], transformContext: (msgs) => trimRun(msgs, budget),
   };
   const Fake = process.env.ROAMIES_FAKE_AGENT ? (await import(pathToFileURL(process.env.ROAMIES_FAKE_AGENT).href)).default : null;
@@ -149,21 +150,25 @@ async function run({ agent: a, model: md, content }) {
 
   let lastTick = 0, outOfTurns = false;
   const tick = () => { const n = Date.now(); if (n - lastTick > 5000) { lastTick = n; send({ t: 'tick' }); } };
+  // A tool call that takes minutes (a download, a long command) is not "stuck": a tick goes out every ~20 s while one is open.
+  const open = createToolTicker({ tick: () => { lastTick = Date.now(); send({ t: 'tick' }); } });
   const once = async (input) => {
     for await (const e of agentEvents(agent.prompt(input))) {
       if (e.type === 'text_delta' || e.type === 'thinking_delta' || e.type === 'toolcall_delta') tick();
-      else if (e.type === 'tool_call_start') send({ t: 'tool', name: e.name });
-      else if (e.type === 'tool_call_end') tick();
+      else if (e.type === 'tool_call_start') { open.start(e.toolCallId ?? e.name); send({ t: 'tool', name: e.name }); }
+      else if (e.type === 'tool_call_end') { open.end(e.toolCallId ?? e.name); tick(); }
       else if (e.type === 'server_tool_call') send({ t: 'tool', name: 'web_search' });
       else if (e.type === 'turn_end') { const u = e.usage ?? {}; send({ t: 'turn', usage: { in: (u.inputTokens ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0), out: u.outputTokens ?? 0 } }); }
       else if (e.type === 'max_turns') outOfTurns = true;
       else if (e.type === 'error') throw e.error;
     }
   };
+  try {
   await once(content);
   // Claude Code has no mid-run steering: what was said meanwhile is the next turn.
   while (queued.length && !outOfTurns) await once(queued.splice(0).join('\n'));
   if (!result && !outOfTurns) await once('(You stopped without calling finish. Call finish now with what you made. If you couldn\'t make it, finish with an outcome that says so in plain words.)');
+  } finally { open.stop(); }
   if (result) return end(true);
   end(false, outOfTurns ? `Used all its ${common.maxTurns} turns` : 'Ended without a result');
 }

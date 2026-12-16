@@ -11,6 +11,7 @@ import { createCamera, previewSettings, PREVIEW_CORNERS, PREVIEW_SIZES } from '.
 import { createCoach, intervalFromConfig, silentFlag } from './coach.mjs';
 import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
 import { liveDeclarations, runLiveTool } from './livetools.mjs';
+import { errorClass, stopWhy } from './toolerrors.mjs';
 import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
 import { historyFrom, liveRecorder } from './livehistory.mjs';
 import { chatMessages } from './chatfeed.mjs';
@@ -831,16 +832,17 @@ const agents = createAgents({
 // and never reaches a normal chat turn.
 let missionAsks = 0; // prompts open right now (several mission agents can ask at once)
 // Reads a mission approval aloud (showAsk only says a generic line). With spoken replies showAsk already adds "say yes or no", so only
-// the question is added; held while Live is on, like the milestones. Control characters stripped, clipped to 160. Never throws.
+// the question is added; also said while Live is on (M5: a held question timed out unseen as a "no"). Control characters stripped, clipped to 160. Never throws.
 // Returns true only when the question was read ALOUD (spoken replies on): only then may a bare yes/no answer it (voiceallow.mjs).
 function speakMissionAsk(opts) {
   try {
-    if (!opts?.choices || live.on || onLiveModel()) return false;
+    if (!opts?.choices) return false;
     const q = String(opts.placeholder ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!q) return false;
     const line = q.length > 160 ? `${q.slice(0, 159).trimEnd()}…` : q;
     speakLine(config.replies === 'voice' ? line : `${line} Say yes or no.`, 'concerned');
-    return config.replies === 'voice';
+    // Under Live the question is read aloud but does NOT count as "heard": Live talks about other things too, so a bare yes there must not approve it ("allow <class>" still works).
+    return config.replies === 'voice' && !live.on && !onLiveModel();
   } catch { return false; /* speaking is a bonus; never blocks the question */ }
 }
 // A mission's yes/no goes through the same prompt as every other "always ask" (showAsk: buttons, spoken, answerable by voice).
@@ -851,7 +853,15 @@ async function missionAsk(opts, signal) {
   try { const v = await ask(opts, signal); return v === true || (typeof v === 'string' && isYes(v)); }
   finally { missionAsks--; try { missions.setAwaiting(missionAsks > 0); } catch { /* best effort */ } }
 }
-const approvals = createMissionApprovals({ ask: missionAsk, off: () => (Array.isArray(config.approvalsOff) ? config.approvalsOff.filter((c) => ACTION_CLASSES.includes(c)) : []) });
+// A question nobody answered in time is said plainly, never as the owner saying no.
+function missionAskTimedOut({ question }) {
+  try {
+    const q = String(question ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+    logLine('mission_ask_timeout', { question: q });
+    speakLine(`Nobody answered this question in time, so I did not do it, and that was not a no: ${q}`, 'concerned');
+  } catch { /* reporting never breaks the mission */ }
+}
+const approvals = createMissionApprovals({ ask: missionAsk, onTimeout: missionAskTimedOut, off: () => (Array.isArray(config.approvalsOff) ? config.approvalsOff.filter((c) => ACTION_CLASSES.includes(c)) : []) });
 // The planner: the strongest model that can run right now (by costTier, as brain.mjs ranks them), on its own, never the cheaper summary model.
 function plannerRoute() {
   const cands = [];
@@ -864,7 +874,7 @@ function plannerRoute() {
   });
 }
 const orchestrator = createOrchestrator({
-  agents, userName,
+  agents, userName, screen: () => !!config.allowActions && config.missionScreen !== false,
   crewFor: (id) => crewNow().find((s) => s.id === id) ?? null,
   plan: async ({ system, text, signal }) => {
     const r = plannerRoute();
@@ -873,11 +883,17 @@ const orchestrator = createOrchestrator({
   },
   // (no `log`: missions.mjs already writes every progress event to Task History, and the orchestrator sends each one to both)
 });
+// The end of a mission is kept until it has been TOLD (mission.mjs keeps it, on disk too). Two routes:
+//  - the chat says it in character (a system turn); that turn starting marks it told (prompt() below), and if it did not start within
+//    DELIVERY_RETRY_MS (a queue behind a long turn, a failed turn) a plain line is said by the mission desk instead;
+//  - on a Gemini Live model, or with no sign-in, the plain line goes straight to the desk: a system turn into a Live socket that has
+//    closed would be lost, and nothing would have been heard.
 function deliverMission(state) {
   try {
-    if ([...signedIn.values()].some(Boolean)) enqueue(deliveryText(state, userName), { news: ['mission'] }); // the chat says it in character
-    else speakLine(`The mission ended (${state.status}). ${state.outcome?.summary ?? state.stopReason ?? ''}`.slice(0, 400), 'concerned');
-  } catch (e) { logLine('mission_deliver', { error: String(e?.message ?? e) }); }
+    if ([...signedIn.values()].some(Boolean) && !onLiveModel()) enqueue(deliveryText(state, userName), { news: [`mission-end:${state.id}`] });
+    else missions.overdue(0);
+  } catch (e) { logLine('mission_deliver', { error: String(e?.message ?? e) }); try { missions.overdue(0); } catch { /* the 1 s timer retries */ } }
+  logLine('mission_end', { id: state.id, status: state.status, reason: String(state.stopReason ?? state.outcome?.summary ?? '').slice(0, 200) });
 }
 const tokenCarries = new Map(); // mission id -> createTokenCarry()
 const missions = createMissions({
@@ -1384,7 +1400,7 @@ async function onListCard(part, m) {
   logLine('list_card', { part, op });
 }
 // Every way a request is cancelled is logged with what did it, so a reply that never came can be traced.
-function interruptQuietly(by) { if (busy) { istate('stop'); quiet = true; logLine('stopped', { by }); controller?.abort(); holdWake(false); } }
+function interruptQuietly(by) { if (busy) { istate('stop'); quiet = true; logLine('stopped', { by, reason: stopWhy(by) }); controller?.abort(); holdWake(false); } }
 
 // The live block is per-call state, not conversation: never save it.
 const withoutLive = (msgs) => msgs.map((m) => {
@@ -1759,9 +1775,10 @@ const desk = newsDesk({
   signedIn: () => signedIn.size > 0 && [...signedIn.values()].some(Boolean),
 });
 // Mission milestones: fixed lines (no model call) said through a second desk, so they wait for the same quiet moment.
-// They are held while a Live conversation or a Gemini Live model is on (unverified how local speech mixes with Live audio); held lines are said afterwards.
+// They are NOT held during Live any more (M2: held lines were dropped and an ended mission was never heard); the desk's own gates still wait for a quiet moment.
+// Local speech next to Live audio is unverified on a real session: the gates (busy, voice, saidPending) keep the two apart.
 const missionDesk = newsDesk({
-  gates: deskGates, news: () => { try { return live.on || onLiveModel() ? [] : missions.news(); } catch { return []; } }, markTold: (ids) => missions.markTold(ids),
+  gates: deskGates, news: () => { try { return missions.news(); } catch { return []; } }, markTold: (ids) => missions.markTold(ids),
   enqueue: () => {}, say: (text, mood) => speakLine(text, mood), signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
 });
 const stir = () => { desk.stir(); missionDesk.stir(); };
@@ -1782,7 +1799,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
   if (notReady && retrying?.historyId) finishTask(retrying.historyId, { status: 'failed', result: String(notReady) }).catch(() => {}); // a carried task never stays open
-  // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
+  // A mission's end is told only when this turn really produced a reply (marked in the finally below), never just because it started: a "not ready"
+  // or failed turn leaves it untold, and the mission desk says the plain line instead. A turn queued behind a long one finds it already told and drops out.
+  const endIds = (news ?? []).filter((id) => String(id).startsWith('mission-end:')).map((id) => String(id).slice(12));
+  if (endIds.length) { let pending = true; try { pending = endIds.some((id) => missions.undelivered().some((u) => u.id === id)); } catch { /* keep going */ } if (!pending) return; }
   desk.started(news);
   if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }
   busy = true; quiet = false; autoTurn = null;
@@ -1889,7 +1909,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const events = liveOut ? liveEvents(liveSession(audioIn ? '' : text), audioIn ? text : image ? content[0].text : sent, {
       player: liveOut, signal: ctl.signal, audio: audioIn, images: !audioIn && image ? [{ mimeType: image.mediaType, data: image.data }] : [],
       note: audioIn ? '' : liveTurnNote(), // a spoken take's state went in before its activityStart (takeNote)
-      runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() } }),
+      runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() }, onLate: (l) => { logLine('live_tool_late', { tool: l.name, result: String(l.text).slice(0, 200) }); say(`${l.name} had already started when I stopped, and it finished: ${String(l.text).slice(0, 160)}`, 'concerned'); } }),
     }) : agentEvents(agent.prompt(content));
     for await (const e of events) {
       watch.event(e);
@@ -1951,8 +1971,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); panel(); istate('toolEnd', e.toolCallId);
-        logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
-        logCurrent(e.isError ? 'error' : 'result', { tool: toolNames.get(e.toolCallId), ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, 400) });
+        logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ...(e.isError ? { tool: toolNames.get(e.toolCallId), class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
+        logCurrent(e.isError ? 'error' : 'result', { tool: toolNames.get(e.toolCallId), ...(e.isError ? { class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
         if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
         ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } });
@@ -2011,6 +2031,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
   } finally {
     watch?.stop();
+    if (endIds.length && !lastFailed && !stalled && !controller.signal.aborted && lastReply.trim()) for (const id of endIds) { try { missions.markEndTold(id); } catch { /* best effort */ } }
     // A retry is queued: the task stays open and the retry run finishes it.
     if (historyId && retryNext) { retryNext.info.historyId = historyId; historyId = null; setCurrentTask(null); }
     else if (historyId) { const id = historyId; historyId = null; setCurrentTask(null); finishTask(id, { status: taskStatus({ aborted: controller.signal.aborted, stalled, lastFailed }), result: lastReply }).catch(() => {}); }
@@ -2817,6 +2838,7 @@ const liveMic = createLiveMic({
   active: () => pcmMode && liveMicOn(),
   startTurn: () => { speech.stop(); enqueue(AUDIO_TURN_TEXT, { interrupt: true, byVoice: true }); },
   log: (kind, data) => logLine(kind, data),
+  onDown: (text) => speakLine(text, 'concerned'), // Live is down: said by the local voice, since Live cannot speak
 });
 function onVoice(m) {
   if (m.type === 'voice_state') { if (m.state === 'listening') istate('listening', true); else { istate('listening', false); if (m.state === 'processing') istate('thinking', true); else if (m.state === 'idle' && !busy) istate('thinking', false); } }
@@ -2936,7 +2958,7 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') { istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -3637,7 +3659,7 @@ if (mcp.status().some((s) => s.enabled)) setTimeout(() => mcp.ready().then(() =>
 // News from background agents (done, couldn't finish, waiting for a yes): one system turn for all of it, only when
 // the chat is free and it has been quiet a moment. Ended before this launch: kept for their next message instead.
 setInterval(() => desk.tick(), 1000).unref?.();
-setInterval(() => { try { missionDesk.tick(); } catch { /* never breaks the app */ } }, 1000).unref?.();
+setInterval(() => { try { missions.overdue(); missionDesk.tick(); } catch { /* never breaks the app */ } }, 1000).unref?.();
 
 // Tasks left 'running' by a crash or a retry that never ran are closed as failed: once at launch (anything that began
 // before this launch), then hourly, sparing the task a queued retry is still waiting to run.

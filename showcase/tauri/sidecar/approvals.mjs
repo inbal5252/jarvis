@@ -137,6 +137,9 @@ export function classify(text, extra = {}) {
   }
   if (/^Connect\s+\S+\?/.test(t) || /^Install (the skills? "|\d+ skills? )/i.test(t)) return { cls: 'install', clipped: false };
   if (/^Remove the .+ connection and its keys\?/.test(t)) return { cls: 'delete', clipped: false };
+  // type_in_window (a screen agent filling ONE field): never a class. It asks for a fresh yes on every fill, and the app's name
+  // ("Mail", "Messages") must not turn it into a reusable message grant.
+  if (/^Type "[\s\S]*" into the "[^"]*" field in /.test(t)) return { cls: null, clipped: false };
   if ((m = /^Click "([^"]*)"/.exec(t))) return { cls: classOfName(m[1]), clipped: false };
   // "<server>: <tool> {json}": only the tool name counts.
   if ((m = /^[^\s:{}]+:\s+([A-Za-z0-9_.\-]+)(?:\s|$)/.exec(t))) return { cls: classOfName(m[1]), clipped: false };
@@ -151,7 +154,7 @@ const isYes = (v) => v === true || v === 'Allow';
 
 /** createMissionApprovals({ ask, perClassCap, timeoutMs }) -> { begin, end, granted, decide }
  *  ask(opts, signal) is sidekick's ask (resolves true / 'Allow' for yes). timeoutMs is injectable for tests. */
-export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH.approvalMs, off = () => [] } = {}) {
+export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH.approvalMs, off = () => [], onTimeout = () => {} } = {}) {
   const live = new Map(); // missionId -> { classes: Map<class, usesSoFar> }
 
   // unattended: a scheduled run with nobody there. It is never asked and never granted a class; whatever would have needed a
@@ -166,13 +169,19 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
   const end = (missionId) => { live.delete(missionId); };
   const granted = (missionId) => [...(live.get(missionId)?.classes.keys() ?? [])];
 
-  // One ask, bounded by the timeout and the caller's signal. Timeout, abort or a throw all mean "no".
-  async function askOnce(opts, signal) {
+  // One ask, bounded by the timeout and the caller's signal. Timeout, abort or a throw all mean "no" (the action does not run),
+  // but a TIMEOUT is not the owner saying no: onTimeout hears it (so it can be said aloud) and it is kept in held() for the final report.
+  async function askOnce(opts, signal, missionId = null) {
     const ctl = new AbortController();
     let timer, onAbort;
     const cut = new Promise((resolve) => {
       const stop = () => { resolve(false); ctl.abort(); };
-      timer = setTimeout(stop, timeoutMs);
+      timer = setTimeout(() => {
+        if (!signal?.aborted) {
+          try { const st = live.get(missionId); if (st) hold(st, 'timeout', opts?.placeholder); onTimeout({ missionId, question: String(opts?.placeholder ?? '') }); } catch { /* reporting never breaks the ask */ }
+        }
+        stop();
+      }, timeoutMs);
       if (signal?.aborted) return stop();
       onAbort = stop; signal?.addEventListener?.('abort', onAbort, { once: true });
     });
@@ -192,20 +201,21 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
    *  - no class: with skipAllow and not `always` -> yes, as agents already behave; otherwise the same ask, nothing granted.
    *  skipAllow never turns a classed ask or an `always` ask into an automatic yes. (Two asks for the same new class at the
    *  same moment each ask; that is rare and errs towards asking.) */
-  async function decide(missionId, { question = '', always = false, skipAllow = false, command, reason } = {}, signal) {
+  async function decide(missionId, { question = '', always = false, once = false, skipAllow = false, command, reason } = {}, signal) {
     const st = live.get(missionId);
     if (!st || signal?.aborted) return false;
-    const { cls, clipped } = classify(question, { command, reason });
+    // once: the tool itself says this is one fill (type_in_window): classless, asked every time, never a grant, whatever the text says.
+    const { cls, clipped } = once ? { cls: null, clipped: false } : classify(question, { command, reason });
     if (!cls) {
-      if (!always && skipAllow) return true;
+      if (!always && !once && skipAllow) return true;
       if (st.unattended) return hold(st, 'other', question);
-      return askOnce({ placeholder: question, choices: ['Allow', "Don't allow"], always: true, mission: { cls: null } }, signal);
+      return askOnce({ placeholder: question, choices: ['Allow', "Don't allow"], always: true, mission: { cls: null } }, signal, missionId);
     }
     // A class the user switched off in settings never asks (BLOCKed steps are refused before they get here).
     if (new Set(off() ?? []).has(cls)) return true;
     if (st.unattended) return hold(st, cls, question); // checked before any grant: an unattended run has none
     if (st.classes.has(cls) && st.classes.get(cls) < perClassCap) { st.classes.set(cls, st.classes.get(cls) + 1); return true; }
-    const yes = await askOnce({ placeholder: `${question}${clipped ? ' This is a long command that may change or remove files.' : ''} Allow ${cls} actions for the rest of this mission?`, choices: ['Allow', "Don't allow"], always: true, mission: { cls } }, signal);
+    const yes = await askOnce({ placeholder: `${question}${clipped ? ' This is a long command that may change or remove files.' : ''} Allow ${cls} actions for the rest of this mission?`, choices: ['Allow', "Don't allow"], always: true, mission: { cls } }, signal, missionId);
     if (!yes || live.get(missionId) !== st) return false; // said no, or the mission ended while the question was open
     st.classes.set(cls, 1);
     return true;

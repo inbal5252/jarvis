@@ -1,0 +1,60 @@
+// Item 11: a take never starts on a dead Live socket, and the owner is told when Live is down. Run: npm test
+import assert from 'node:assert/strict';
+import { createLiveMic } from '../livemic.mjs';
+
+const b64 = (n = 4000) => Buffer.alloc(n, 1).toString('base64');
+function rig({ audioStart = async () => {}, open = true } = {}) {
+  const r = { sent: [], logs: [], told: [], turns: 0, ended: 0, discarded: 0, open };
+  r.session = {
+    get open() { return r.open; },
+    audioStart: () => audioStart(r),
+    sendAudio: (b) => { if (!r.open) return false; r.sent.push(b.length); return true; },
+    audioEnd: () => { r.ended++; }, discardAudio: () => { r.discarded++; },
+  };
+  r.mic = createLiveMic({ session: () => r.session, active: () => true, startTurn: () => { r.turns++; }, log: (k, d) => r.logs.push([k, d]), onDown: (why) => r.told.push(why) });
+  return r;
+}
+
+// Healthy: a take sends audio and starts the turn (unchanged).
+{
+  const r = rig(); r.mic.begin(); r.mic.chunk(b64()); r.mic.chunk(b64());
+  assert.equal(await r.mic.end({ spoke: true }), true); assert.equal(r.turns, 1); assert.equal(r.ended, 1); assert.deepEqual(r.told, []);
+}
+// The socket could not be opened: no turn, no audioEnd, and the owner is told (once).
+{
+  const r = rig({ audioStart: async () => { throw Object.assign(new Error('Gemini Live closed the connection (1011).'), { kind: 'close', live: true }); } });
+  r.mic.begin(); r.mic.chunk(b64());
+  assert.equal(await r.mic.end({ spoke: true }), false);
+  assert.equal(r.turns, 0, 'no turn on a socket that never opened'); assert.equal(r.ended, 0);
+  assert.equal(r.told.length, 1); assert.match(r.told[0], /Live/); assert.match(r.told[0], /did not hear/i);
+  assert.ok(r.logs.some(([k]) => k === 'live_mic_error'));
+}
+// The socket dropped DURING the take (open at the start, closed at the end): no turn, told.
+{
+  const r = rig(); r.mic.begin(); r.mic.chunk(b64()); r.open = false; r.mic.chunk(b64());
+  assert.equal(await r.mic.end({ spoke: true }), false);
+  assert.equal(r.turns, 0); assert.equal(r.ended, 0); assert.equal(r.told.length, 1); assert.ok(r.logs.some(([k, d]) => k === 'live_mic_error' && d.kind === 'dropped'));
+}
+// A silent take is not an error and tells nobody.
+{
+  const r = rig(); r.mic.begin(); r.mic.chunk(b64(100));
+  assert.equal(await r.mic.end({ spoke: false }), false); assert.deepEqual(r.told, []); assert.equal(r.turns, 0);
+}
+// The socket failed EARLY (while the owner was still holding the key): still reported when the take ends, and a cancelled take stays silent.
+{
+  const r = rig({ audioStart: async () => { throw Object.assign(new Error('x'), { kind: 'connect' }); } });
+  r.mic.begin(); await new Promise((x) => setTimeout(x, 20)); r.mic.chunk(b64());
+  assert.equal(await r.mic.end({ spoke: true }), false); assert.equal(r.turns, 0); assert.equal(r.told.length, 1);
+  const c = rig({ audioStart: async () => { throw new Error('x'); } });
+  c.mic.begin(); await new Promise((x) => setTimeout(x, 20)); c.mic.cancel(); assert.deepEqual(c.told, []);
+}
+// C-2: after a failed connect, the NEXT take reconnects (calls audioStart again) and starts its turn.
+{
+  let tries = 0;
+  const r = rig({ audioStart: async () => { tries++; if (tries === 1) throw Object.assign(new Error('x'), { kind: 'connect' }); } });
+  r.mic.begin(); r.mic.chunk(b64()); assert.equal(await r.mic.end({ spoke: true }), false);
+  assert.equal(r.mic.open, false, 'the failed take is closed');
+  r.mic.begin(); assert.equal(tries, 2, 'take 2 reconnects'); r.mic.chunk(b64());
+  assert.equal(await r.mic.end({ spoke: true }), true); assert.equal(r.turns, 1); assert.equal(r.told.length, 1);
+}
+console.log('live mic down tests: passed');

@@ -25,6 +25,8 @@ import { hasSensitiveNumber } from './sensitive.mjs';
 import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
+import { packagedFileProblem, verifyWritten } from './effects.mjs';
+import { explainHandsError } from './toolerrors.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -418,7 +420,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
         if (Date.now() - axNudged > 60_000) { axNudged = Date.now(); openUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'); }
         throw new Error('Accessibility is off for Roamies, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on Roamies there, then ask again. Tell the user exactly that, briefly.');
       }
-      throw new Error(res.error || 'That did not work.');
+      throw new Error(explainHandsError(res.error, { app: typeof args[1] === 'string' && /^app:/.test(args[1]) ? args[1].slice(4) : '' }));
     }
     return res;
   }
@@ -1172,7 +1174,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           const first = await inspect();
           if (first.say) return first.say;
           // Always asks: Skip Allow prompts never skips this one, and one yes covers this one fill only.
-          const answer = await ask({ placeholder: `Type "${text}" into the "${first.label}" field in ${app}? I will not press Return or submit.`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal);
+          const answer = await ask({ placeholder: `Type "${text}" into the "${first.label}" field in ${app}? I will not press Return or submit.`, choices: ['Allow', "Don't allow"], always: true, once: true }, ctx?.signal);
           if (!(answer === true || isYes(answer))) return `${userName} said no, so I typed nothing.`;
           // After the yes: the same window, the same field, still private-free. Anything else and nothing is typed.
           const again = await inspect();
@@ -1256,11 +1258,15 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const exists = await fs.stat(expand(p)).then(() => true, () => false);
         const v = checkWrite(p, HOME, { exists, own });
         const f = allowed(v);
+        const packaged = packagedFileProblem(f);
+        if (packaged) throw new Error(packaged);
         if (v.level === ASK && !(await confirm(v.reason, ctx))) throw new Error(`${userName} said no, so I didn't write ${p}.`);
         await fs.mkdir(path.dirname(f), { recursive: true });
         await fs.writeFile(f, content);
-        logCurrent('file', { path: f, bytes: Buffer.byteLength(content) });
-        return `Wrote ${content.length} characters to ${f}.`;
+        // Read it back before saying so: a file that is missing or the wrong size afterwards was not saved.
+        const saved = await verifyWritten(f, content, { existed: exists });
+        logCurrent('file', { path: f, bytes: saved.bytes });
+        return `${saved.created ? 'Created' : 'Replaced'} ${f}: wrote ${saved.bytes} bytes (checked on disk).`;
       },
     },
     {
@@ -1342,7 +1348,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
         if (lastShot) lastShot.used = true;
         if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; not verified it loaded. ${t}`;
-        return `Opened ${t}${inApp.length ? ` in ${app}` : ''}.`;
+        // The system accepted the request; whether a window is on screen was not checked (look or list_windows to be sure).
+        return `${isPath ? 'Handed' : 'Opened'} ${t}${inApp.length ? ` in ${app}` : ''}${isPath ? ' to the system to open; not verified it is on screen' : ''}.`;
       },
     },
     {

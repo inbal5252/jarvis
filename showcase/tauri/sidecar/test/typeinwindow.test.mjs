@@ -111,12 +111,38 @@ for (const [what, second] of [['another window', { window: win({ id: 9 }), contr
 for (const bad of ['a\tb', 'a\u0000b', 'a\u007fb', 'a\u2028b']) { const m = make(); assert.match(await go(m, { text: bad }), /control characters/); assert.equal(m.asked.length, 0); }
 // The helper's own refusals after the yes (a password field it found by other rules, an ambiguous or missing field) become plain answers.
 for (const [id, re] of [[56, /password field/], [55, /More than one field/], [57, /can't find a field/]]) { q([{ window: win({ id }), controls: [T('Subject')] }]); const m = make(); assert.match(await go(m, {}), re, String(id)); fs.rmSync(path.join(dir, 'queue.json')); }
-// Missions and agents never get it (their approvals could turn one yes into a reusable class).
+// Missions: a mission agent with screen control may use it, but ONLY with a fresh yes per fill (M6). The ask carries no action class, so
+// the mission's approvals can never turn one yes into a reusable grant, even when the app is called "Mail" or "Messages".
 {
   const { toolsFor, MISSION_SCREEN_TOOLS, SCREEN_TOOLS } = await import('../agents.mjs');
-  assert.ok(!MISSION_SCREEN_TOOLS.includes('type_in_window') && !SCREEN_TOOLS.includes('type_in_window'));
+  const { createMissionApprovals, classify } = await import('../approvals.mjs');
+  assert.ok(MISSION_SCREEN_TOOLS.includes('type_in_window') && !SCREEN_TOOLS.includes('type_in_window'));
   const { tools } = createTools({ allowActions: () => true, ui: () => {}, ask: async () => 'Allow', openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
-  for (const type of ['maker', 'researcher', 'organizer']) for (const screen of [false, true]) assert.ok(!toolsFor(type, tools, { screen }).some((t) => t.name === 'type_in_window'), `${type}/${screen}`);
+  for (const type of ['maker', 'researcher', 'organizer']) {
+    assert.ok(!toolsFor(type, tools, { screen: false }).some((t) => t.name === 'type_in_window'), `${type}: never without screen control`);
+    assert.ok(toolsFor(type, tools, { screen: true }).some((t) => t.name === 'type_in_window'), `${type}: with screen control`);
+  }
+  for (const app of ['Mail', 'Messages', 'Notes', 'Slack']) {
+    const q = `Type "hello" into the "Subject" field in ${app}? I will not press Return or submit.`;
+    assert.equal(classify(q).cls, null, `${app}: no reusable class`);
+    const asks = []; const ap = createMissionApprovals({ ask: async (o) => { asks.push(o); return 'Allow'; }, timeoutMs: 1000 });
+    ap.begin('m-1');
+    for (let i = 0; i < 3; i++) assert.equal(await ap.decide('m-1', { question: q, always: true, skipAllow: true }), true);
+    assert.equal(asks.length, 3, `${app}: asked for every fill`); assert.deepEqual(ap.granted('m-1'), [], 'nothing granted');
+  }
+  // C-1: the guarantee does not depend on the question text: a quote in the label, or a long fill clipped at 300 characters, still asks every time.
+  for (const q of ['Type "hi" into the "Message to "Bob"" field in Messages? I will not press Return or submit.', `Type "${'please send the invoice '.repeat(12)}`.slice(0, 300)]) {
+    const asks = []; const ap = createMissionApprovals({ ask: async (o) => { asks.push(o); return 'Allow'; }, timeoutMs: 1000 });
+    ap.begin('m-3');
+    for (let i = 0; i < 3; i++) assert.equal(await ap.decide('m-3', { question: q, always: true, once: true, skipAllow: true }), true);
+    assert.equal(asks.length, 3, 'three fills, three asks'); assert.deepEqual(ap.granted('m-3'), [], 'no class granted'); assert.ok(!/for the rest of this mission/.test(asks[0].placeholder));
+  }
+  // The tool marks its ask, and the worker and manager pass the mark on.
+  { const { readFileSync } = await import('node:fs'); const t = readFileSync(new URL('../tools.mjs', import.meta.url), 'utf8'), r = readFileSync(new URL('../agentrun.mjs', import.meta.url), 'utf8'), a = readFileSync(new URL('../agents.mjs', import.meta.url), 'utf8');
+    assert.match(t, /I will not press Return or submit\.`, choices: \['Allow', "Don't allow"\], always: true, once: true \}/); assert.match(r, /opts\?\.once/); assert.match(a, /m\.once \? \{ once: true \}/); }
+  // Unattended missions never type (held).
+  const ap = createMissionApprovals({ ask: async () => 'Allow', timeoutMs: 1000 }); ap.begin('m-2', { unattended: true });
+  assert.equal(await ap.decide('m-2', { question: 'Type "x" into the "To" field in Mail? I will not press Return or submit.', always: true, skipAllow: true }), false);
 }
 // Unattended: held, never asked, never run.
 { const m = make({ unattended: true }); fs.writeFileSync(log, ''); const r = await go(m, {}); assert.match(r, /Nobody is here to say yes, so I held this/); assert.equal(m.asked.length, 0); assert.equal(calls().length, 0, 'the helper is not even looked at'); }
