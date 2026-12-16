@@ -16,6 +16,7 @@ import { leanTools } from './lean.mjs';
 import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
 import { createMcpTools } from './mcp.mjs';
 import { checkMcpCall } from './safety.mjs';
+import { createToolTicker } from './toolticker.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
 console.log = console.info = (...a) => console.error(...a);
@@ -149,21 +150,25 @@ async function run({ agent: a, model: md, content }) {
 
   let lastTick = 0, outOfTurns = false;
   const tick = () => { const n = Date.now(); if (n - lastTick > 5000) { lastTick = n; send({ t: 'tick' }); } };
+  // A tool call that takes minutes (a download, a long command) is not "stuck": a tick goes out every ~20 s while one is open.
+  const open = createToolTicker({ tick: () => { lastTick = Date.now(); send({ t: 'tick' }); } });
   const once = async (input) => {
     for await (const e of agentEvents(agent.prompt(input))) {
       if (e.type === 'text_delta' || e.type === 'thinking_delta' || e.type === 'toolcall_delta') tick();
-      else if (e.type === 'tool_call_start') send({ t: 'tool', name: e.name });
-      else if (e.type === 'tool_call_end') tick();
+      else if (e.type === 'tool_call_start') { open.start(e.toolCallId ?? e.name); send({ t: 'tool', name: e.name }); }
+      else if (e.type === 'tool_call_end') { open.end(e.toolCallId ?? e.name); tick(); }
       else if (e.type === 'server_tool_call') send({ t: 'tool', name: 'web_search' });
       else if (e.type === 'turn_end') { const u = e.usage ?? {}; send({ t: 'turn', usage: { in: (u.inputTokens ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0), out: u.outputTokens ?? 0 } }); }
       else if (e.type === 'max_turns') outOfTurns = true;
       else if (e.type === 'error') throw e.error;
     }
   };
+  try {
   await once(content);
   // Claude Code has no mid-run steering: what was said meanwhile is the next turn.
   while (queued.length && !outOfTurns) await once(queued.splice(0).join('\n'));
   if (!result && !outOfTurns) await once('(You stopped without calling finish. Call finish now with what you made. If you couldn\'t make it, finish with an outcome that says so in plain words.)');
+  } finally { open.stop(); }
   if (result) return end(true);
   end(false, outOfTurns ? `Used all its ${common.maxTurns} turns` : 'Ended without a result');
 }
