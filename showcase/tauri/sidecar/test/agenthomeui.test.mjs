@@ -14,6 +14,7 @@ const load = (opts) => {
   return { dom, R, home: R.agentHome };
 };
 const agent = (o = {}) => ({ id: 'a1', title: 'Write an essay', state: 'working', step: 'Opening Google Docs', tool: null, mission: null, reason: null, ask: null, result: null, ...o });
+const J = (x) => JSON.parse(JSON.stringify(x));
 const LONG = 'Got stuck (nothing happened for 3 minutes)';
 
 // ---- (c) the whole status text can be read, and copied
@@ -92,6 +93,52 @@ const LONG = 'Got stuck (nothing happened for 3 minutes)';
   assert.equal(at(), 'translate(1028px, 87px)');
   // the hit region (click-through) is measured fresh while it moves
   assert.equal(typeof R.homeHit(1, 1), 'boolean');
+}
+
+// ---- (b) one state per mission: a failed attempt that is being retried is "retrying", never "failed" beside "working"
+{
+  const { dom, R, home } = load();
+  const A = (o) => agent({ mission: 'm-1', step_id: 's1', ...o });
+  const counts = () => dom.byClass('ah-count')[0].textContent;
+  const states = () => dom.byClass('ah-row').filter((r) => r.parentElement).map((r) => r.dataset.state);
+  // pure
+  const none = new Set(), live = new Set(['m-1']);
+  assert.deepEqual(J(R.agentCounts([A({ id: 'a' , state: 'failed' }), A({ id: 'b', state: 'working' })], none)), { working: 1, waiting: 0, retrying: 0, failed: 0 }, '1 working + 1 failed of ONE mission is one working mission');
+  assert.deepEqual(J(R.agentCounts([A({ id: 'a', state: 'failed' })], live)), { working: 0, waiting: 0, retrying: 1, failed: 0 }, 'a failed attempt of a running mission is retrying');
+  assert.deepEqual(J(R.agentCounts([A({ id: 'a', state: 'failed' })], none)), { working: 0, waiting: 0, retrying: 0, failed: 1 }, 'the mission is over: failed');
+  assert.deepEqual(J(R.agentCounts([A({ id: 'a', state: 'working' }), A({ id: 'b', step_id: 's2', state: 'working' })], live)), { working: 1, waiting: 0, retrying: 0, failed: 0 }, 'two steps of one mission count once');
+  assert.deepEqual(J(R.agentCounts([A({ id: 'a', state: 'working' }), agent({ id: 'p', state: 'failed' })], live)), { working: 1, waiting: 0, retrying: 0, failed: 1 }, 'a plain agent is its own unit');
+  assert.deepEqual(J(R.agentCounts([A({ id: 'a', state: 'working' }), A({ id: 'b', step_id: 's2', state: 'waiting' })], live)), { working: 0, waiting: 1, retrying: 0, failed: 0 }, 'waiting for a yes wins');
+  assert.equal(R.agentCountText({ working: 1, waiting: 0, retrying: 1, failed: 2 }), '1 working · 1 retrying · 2 failed');
+  assert.equal(R.agentDisplayState(A({ state: 'failed' }), live), 'retrying');
+  assert.equal(R.agentDisplayState(agent({ state: 'failed' }), live), 'failed', 'no mission: unchanged');
+
+  // the scenario: the mission is running, step 1 attempt 1 fails, attempt 2 starts
+  home.mission({ phase: 'start', mission: 'm-1' });
+  home.event({ type: 'launch', agent: A({ id: 'a1' }) });
+  assert.equal(counts(), '1 working');
+  home.event({ type: 'fail', agent: A({ id: 'a1', state: 'failed', reason: LONG }) });
+  assert.equal(counts(), '1 retrying', 'not "1 failed"');
+  assert.deepEqual(states(), ['retrying']);
+  assert.equal(dom.byClass('ah-status')[0].textContent, 'Retrying with another approach');
+  home.event({ type: 'launch', agent: A({ id: 'a2' }) });
+  assert.equal(counts(), '1 working', 'one mission, one state: never "1 working · 1 failed"');
+  dom.flush(); dom.flush();
+  assert.deepEqual(states(), ['working'], 'the superseded failed attempt is gone');
+  assert.ok(dom.sent.some((m) => m.type === 'agent_dismiss' && m.id === 'a1'), 'and dismissed in the sidecar, so a restart does not bring it back');
+  // a late update of the old attempt does not bring it back to life
+  home.event({ type: 'update', agent: A({ id: 'a1', state: 'working' }) });
+  dom.flush();
+  assert.deepEqual(states(), ['working']);
+  // the mission ends failed: the last failed attempt shows as failed, once
+  home.event({ type: 'fail', agent: A({ id: 'a2', state: 'failed', reason: LONG }) });
+  assert.equal(counts(), '1 retrying');
+  home.mission({ phase: 'end', mission: 'm-1', status: 'failed' });
+  assert.equal(counts(), '1 failed');
+  assert.deepEqual(states(), ['failed']);
+  // a failed row's state never goes back to working through an update
+  home.event({ type: 'update', agent: A({ id: 'a2', state: 'working' }) });
+  assert.deepEqual(states(), ['failed']);
 }
 
 const src = fs.readFileSync(new URL('../../../roamies/agent-home.js', import.meta.url), 'utf8');

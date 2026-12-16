@@ -29,6 +29,21 @@
   };
   // What a row says it is doing, in full (the CSS clips a closed row to one line; an open one shows all of it).
   R.agentStatusText = (a) => (a.state === 'waiting' ? 'Waiting for your yes' : a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.step || 'Starting');
+  // One state per mission. A mission's steps run as agents, and a failed attempt is retried by a new agent, so rows
+  // alone would show "1 working, 1 failed" for one mission. `active` is the set of missions the sidecar says are
+  // still running: a failed attempt of one of those is "retrying"; a mission that ended shows its failure once.
+  R.agentDisplayState = (a, active) => (a.state === 'failed' && a.mission && active?.has?.(a.mission) ? 'retrying' : a.state);
+  R.agentCounts = (list, active) => {
+    const groups = new Map();
+    for (const a of list) { const k = a.mission ? `m:${a.mission}` : `a:${a.id}`; (groups.get(k) ?? groups.set(k, []).get(k)).push(R.agentDisplayState(a, active)); }
+    const c = { working: 0, waiting: 0, retrying: 0, failed: 0 };
+    for (const st of groups.values()) {
+      const one = st.includes('waiting') ? 'waiting' : st.includes('working') ? 'working' : st.includes('retrying') ? 'retrying' : st.includes('failed') ? 'failed' : null;
+      if (one) c[one]++;
+    }
+    return c;
+  };
+  R.agentCountText = (c) => [c.working && `${c.working} working`, c.waiting && `${c.waiting} waiting`, c.retrying && `${c.retrying} retrying`, c.failed && `${c.failed} failed`].filter(Boolean).join(' · ');
   if (typeof document === 'undefined') return;
 
   const css = `
@@ -65,7 +80,7 @@
 .ah-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ah-title { font-size: 13px; line-height: 1.35; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ah-status { font-size: 11px; line-height: 1.35; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ah-row[data-state="failed"] .ah-status { color: var(--note); }
+.ah-row[data-state="failed"] .ah-status, .ah-row[data-state="retrying"] .ah-status { color: var(--note); }
 /* A click on the status opens it: the whole text wraps (a failed row starts open), with a Copy chip under it. */
 .ah-status { cursor: pointer; }
 .ah-row.open .ah-status { white-space: normal; overflow: auto; overflow-wrap: anywhere; text-overflow: clip; max-height: 6.2em; user-select: text; }
@@ -228,7 +243,9 @@
   const refit = () => { for (const s of shelves) fitNames(s.el); };
   document.fonts?.load('400 11px "Martian Mono"').then(refit, () => {});
   document.fonts?.addEventListener?.('loadingdone', refit);
-  const statusOf = R.agentStatusText;
+  const activeMissions = new Set(), retired = new Set();
+  const disp = (a) => R.agentDisplayState(a, activeMissions);
+  const statusOf = (a) => (disp(a) === 'retrying' ? 'Retrying with another approach' : R.agentStatusText(a));
   function makeRow(a) {
     const el = mk('li', 'ah-row shut'), inner = mk('div', 'ah-row-in'), line = mk('div', 'ah-line');
     const mini = mk('canvas', 'ah-mini'); mini.setAttribute('aria-hidden', 'true');
@@ -273,21 +290,21 @@
   }
   function paint(row) {
     const a = row.agent;
-    row.el.dataset.state = a.state;
+    row.el.dataset.state = disp(a);
     row.title.textContent = a.title;
     row.title.title = a.title;
     if (!row.x.disabled || a.state === 'failed') row.status.textContent = statusOf(a);
     row.status.title = row.status.textContent;
     const failed = a.state === 'failed';
-    // A failure is read in full from the start (until they close it themselves).
-    if (failed && !row.toggled && !row.open) { row.open = true; row.el.classList.add('open'); }
+    // A failure is read in full from the start (until they close it themselves); a retry has nothing to read.
+    if (failed && disp(a) === 'failed' && !row.toggled && !row.open) { row.open = true; row.el.classList.add('open'); }
     if (failed && armed === row) disarm();
     row.x.setAttribute('aria-label', armed === row ? `Confirm: stop ${a.title}` : `${failed ? 'Dismiss' : 'Stop'} ${a.title}`);
     if (failed) row.x.disabled = false;
     const waiting = a.state === 'waiting' && !!a.ask;
     if (waiting) { row.q.textContent = a.ask.question; row.yes.disabled = row.no.disabled = false; }
     row.ask.classList.toggle('open', waiting);
-    const pose = failed ? 'fail' : waiting ? 'wait' : 'work';
+    const pose = failed && disp(a) === 'failed' ? 'fail' : waiting ? 'wait' : 'work';
     if (pose !== row.pose && row.pose !== 'done' && row.pose !== 'stop') { row.pose = pose; row.poseAt = now(); }
     countLine();
   }
@@ -309,10 +326,8 @@
   }
   document.addEventListener('pointerdown', (e) => { if (armed && !e.target.closest?.('.ah-x[aria-pressed="true"]')) disarm(); }, true);
   function countLine() {
-    const all = [...rows.values()].filter((r) => !r.leaving).map((r) => r.agent.state);
-    const w = all.filter((s) => s === 'working').length, q = all.filter((s) => s === 'waiting').length, f = all.filter((s) => s === 'failed').length;
     const left = [...rows.values()].filter((r) => r.leaving), d = left.filter((r) => r.pose === 'done').length, x = left.length - d;
-    count.textContent = [w && `${w} working`, q && `${q} waiting`, f && `${f} failed`].filter(Boolean).join(' · ')
+    count.textContent = R.agentCountText(R.agentCounts([...rows.values()].filter((r) => !r.leaving).map((r) => r.agent), activeMissions))
       || [d && `${d} done`, x && `${x} stopped`].filter(Boolean).join(' · ');
   }
   function removeRow(row, pose) {
@@ -506,6 +521,14 @@
     send: null,
     hatch(at) { mount(); if (!away) startHatch(at); },
     hatchOff: endHatch,
+    // The mission engine's progress (sidecar mission.mjs): which missions are still running, so a failed attempt of
+    // one shows as "retrying", and a failed row turns into a failure once its mission has ended.
+    mission(e) {
+      if (!e?.mission) return;
+      if (e.phase === 'end') activeMissions.delete(e.mission); else activeMissions.add(e.mission);
+      for (const r of rows.values()) paint(r);
+      countLine();
+    },
     // The saved spot from the sidecar's config (the same on every screen); not while it is being dragged.
     setPos(dx, dy) { if (drag) return; off = { dx: num(dx), dy: num(dy) }; rects = null; place(); },
     get pos() { return { ...off }; },
@@ -516,12 +539,20 @@
       mount();
       const a = e.agent;
       if (e.type === 'hatch_off') return endHatch();
-      if (!a?.id) return;
+      if (!a?.id || retired.has(a.id)) return;
       let row = rows.get(a.id);
+      // A failed row never comes back to life through a late update (a new attempt is a new agent, or a launch).
+      if (row && e.type === 'update' && row.agent.state === 'failed' && a.state !== 'failed') return;
       const fresh = !row;
       if (e.type === 'launch' || e.type === 'update' || e.type === 'ask') {
         if (row?.leaving) return;
-        if (!row) row = makeRow(a);
+        if (!row) {
+          row = makeRow(a);
+          // A new attempt at a mission step replaces the failed one: a mission shows one state, not both.
+          if (a.mission && a.step_id) for (const old of [...rows.values()]) {
+            if (old !== row && !old.leaving && old.agent.mission === a.mission && old.agent.step_id === a.step_id && old.agent.state === 'failed') { retired.add(old.id); send({ type: 'agent_dismiss', id: old.id }); removeRow(old, 'stop'); }
+          }
+        }
         row.agent = a;
         if (row.x.disabled && a.state !== 'failed' && e.type === 'launch') row.x.disabled = false;
         paint(row);
