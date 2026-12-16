@@ -2834,6 +2834,7 @@ const liveMic = createLiveMic({
   active: () => pcmMode && liveMicOn(),
   startTurn: () => { speech.stop(); enqueue(AUDIO_TURN_TEXT, { interrupt: true, byVoice: true }); },
   log: (kind, data) => logLine(kind, data),
+  onDown: (text) => speakLine(text, 'concerned'), // Live is down: said by the local voice, since Live cannot speak
 });
 function onVoice(m) {
   if (m.type === 'voice_state') { if (m.state === 'listening') istate('listening', true); else { istate('listening', false); if (m.state === 'processing') istate('thinking', true); else if (m.state === 'idle' && !busy) istate('thinking', false); } }
