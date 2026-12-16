@@ -1923,7 +1923,12 @@ case "act":
             }
             let busy = (ok: false, shows: "")
             var r = inBackground && isDate ? withRealCursor { typeInto(app, e, text) } ?? busy : typeInto(app, e, text)
-            if inBackground, !userBusy, !took(r) { r = withRealCursor { typeInto(app, e, text) } ?? busy }
+            if inBackground, !userBusy, !took(r) {
+                // Chrome can deliver the background keys late: wait and read the field again before typing everything a second time (that was the doubled text).
+                Thread.sleep(forTimeInterval: 0.7)
+                r = (ok: r.ok, shows: str(e, kAXValueAttribute) ?? r.shows)
+                if !took(r) { r = withRealCursor { typeInto(app, e, text) } ?? busy }
+            }
             if userBusy || wrongFront != nil { break }
             if !r.ok { out(["ok": false, "error": "Step \(i + 1): couldn't put the cursor in \"\(label)\", so nothing was typed.", "done": done]) }
             let shows = r.shows.trimmingCharacters(in: .whitespacesAndNewlines)
