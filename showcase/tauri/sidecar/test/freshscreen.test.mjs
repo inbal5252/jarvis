@@ -2,7 +2,8 @@
 // a state note on voice turns, "what am I doing" is a screen question with the camera on, and the LIVE_NOTE rule.
 import assert from 'node:assert/strict';
 import { z } from 'zod';
-import { GeminiLive, LIVE_NOTE, screenIntent, stateStamp } from '../geminilive.mjs';
+import { readFileSync } from 'node:fs';
+import { GeminiLive, LIVE_NOTE, createLiveChat, screenIntent, stateStamp } from '../geminilive.mjs';
 import { runLiveTool } from '../livetools.mjs';
 
 function mockWS(script) {
@@ -132,19 +133,38 @@ const shotModel = () => mockWS((sock, m) => {
   s.close();
 }
 
-// ---- e: voice turns carry the same stamped, numbered state note ----
+// ---- e: voice turns carry the same stamped, numbered state note, sent BEFORE activityStart (nothing is generating then) ----
 {
   const WS = mockWS((sock, m) => {
     if (m.setup) return sock.server({ setupComplete: {} });
     if (m.realtimeInput?.activityEnd) return setTimeout(() => say(sock, 'Fine.', 6), 10);
   });
-  const s = mk(WS);
-  await s.audioStart(); s.sendAudio(Buffer.alloc(20, 1)); s.audioEnd();
-  await collect(s.turn(null, { audio: true, note: 'front app: Safari\n(The camera is off.)' }));
-  const t = WS.made[0].sent.filter((m) => m.clientContent).map(noteText);
-  assert.equal(t.length, 1);
-  assert.match(t[0], /@\d\d:\d\d:\d\d/); assert.match(t[0], /#1\b/); assert.match(t[0], /front app: Safari/);
-  assert.equal(WS.made[0].sent.find((m) => m.clientContent).clientContent.turnComplete, false); // context only: his speech is the question
+  let asked = 0;
+  const s = mk(WS, { takeNote: () => { asked++; return 'front app: Safari\n(The camera is off.)'; } });
+  await s.audioStart(); s.sendAudio(Buffer.alloc(20, 1)); s.sendAudio(Buffer.alloc(20, 1)); s.audioEnd();
+  await collect(s.turn(null, { audio: true, note: 'ignored: the note went with the take' }));
+  const sent = WS.made[0].sent;
+  const ni = sent.findIndex((m) => m.clientContent), si = sent.findIndex((m) => m.realtimeInput?.activityStart), ei = sent.findIndex((m) => m.realtimeInput?.activityEnd);
+  const t = sent.filter((m) => m.clientContent).map(noteText);
+  assert.equal(t.length, 1, 'one note per take, not one per chunk and none after activityEnd');
+  assert.ok(ni >= 0 && ni < si && si < ei, `note ${ni}, activityStart ${si}, activityEnd ${ei}`);
+  assert.equal(asked, 1);
+  assert.match(t[0], /@\d\d:\d\d:\d\d/); assert.match(t[0], /turn 1\b/); assert.match(t[0], /front app: Safari/); assert.doesNotMatch(t[0], /ignored/);
+  assert.equal(sent[ni].clientContent.turnComplete, false); // context only: his speech is the question
+  // the next take is turn 2, again before its activityStart
+  s.audioStart(); s.sendAudio(Buffer.alloc(20, 1)); s.audioEnd();
+  await collect(s.turn(null, { audio: true }));
+  const sent2 = WS.made[0].sent, n2 = sent2.map((m, i) => (m.clientContent ? i : -1)).filter((i) => i >= 0), starts = sent2.map((m, i) => (m.realtimeInput?.activityStart ? i : -1)).filter((i) => i >= 0);
+  assert.equal(n2.length, 2); assert.match(noteText(sent2[n2[1]]), /turn 2\b/); assert.ok(n2[1] < starts[1]);
+  s.close();
+}
+{ // never on a closed socket
+  const WS = mockWS((sock, m) => { if (m.setup) return sock.server({ setupComplete: {} }); });
+  let asked = 0;
+  const s = mk(WS, { takeNote: () => { asked++; return 'x'; } });
+  await s.audioStart(); s.closeSocket();
+  assert.equal(s.sendAudio(Buffer.alloc(20, 1)), false);
+  assert.equal(asked, 0); assert.equal(WS.made[0].sent.filter((m) => m.clientContent).length, 0);
   s.close();
 }
 { // a typed turn carries the same stamp with its own turn number
@@ -153,18 +173,76 @@ const shotModel = () => mockWS((sock, m) => {
   await collect(s.turn('hello', { note: 'front app: Mail' }));
   await collect(s.turn('again', { note: 'front app: Mail' }));
   const t = WS.made[0].sent.filter((m) => m.clientContent).map(noteText);
-  assert.match(t[0], /#1\b/); assert.match(t[1], /#2\b/); assert.match(t[1], /@\d\d:\d\d:\d\d/);
+  assert.match(t[0], /turn 1\b/); assert.match(t[1], /turn 2\b/); assert.doesNotMatch(t[0], /#\d/); assert.match(t[1], /@\d\d:\d\d:\d\d/);
   s.close();
 }
-assert.match(stateStamp(7, new Date(2026, 0, 1, 14, 3, 22)), /@14:03:22 #7/);
+assert.match(stateStamp(7, new Date(2026, 0, 1, 14, 3, 22)), /@14:03:22 turn 7\]/);
 
-// ---- f: "what am I doing" is a screen question even with the camera on ----
-assert.equal(screenIntent('what am I doing', { camera: true }), true);
+// ---- f: "what am I doing" is a screen question only when it is anchored to the present or the screen ----
 assert.equal(screenIntent("what am I doing right now?", { camera: true }), true);
+assert.equal(screenIntent('what am I doing right now', { camera: false }), true);
+assert.equal(screenIntent('what am I doing at the moment', { camera: true }), true);
+assert.equal(screenIntent('what am I doing on my screen', { camera: true }), true);
+assert.equal(screenIntent('what are we working on on screen', { camera: true }), true);
 assert.equal(screenIntent('what do you see', { camera: true }), false); // may be what he holds up
-assert.equal(screenIntent('what am I doing', { camera: false }), true);
+for (const w of ['what am I doing wrong', 'what are we doing for dinner', 'what am I doing tomorrow', 'what am I working on this week', 'what am I doing with my life', 'what are we working on', 'what am I doing here', 'what am I doing'])
+  for (const opts of [{ camera: true }, { camera: false }, { camera: false, explicit: true }])
+    assert.equal(screenIntent(w, opts), false, `${w} ${JSON.stringify(opts)}`);
+
+// ---- h: a screen take that hangs is given up on: audio released, camera frames allowed again ----
+{
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (isNote(m)) return say(sock, 'I could not see it.', 6);
+    if (m.clientContent) say(sock, 'Guess.', 9);
+  });
+  const s = mk(WS, { lookMs: 40 });
+  let seen = null;
+  const ev = await Promise.race([collect(s.turn('what is on my screen', { runTool: (c, sig) => { seen = sig; return new Promise(() => {}); } })), sleep(3000).then(() => 'hung')]);
+  assert.notEqual(ev, 'hung', 'the turn must not wait on a hung take');
+  const te = ev.find((e) => e.type === 'tool_end');
+  assert.ok(te?.isError); assert.match(te.result, /timed out|too long/i);
+  assert.equal(seen?.aborted, true);
+  assert.ok(!s.shotTurn, 'the take flag is cleared');
+  assert.equal(ev.filter((e) => e.type === 'audio').map((e) => e.pcm.length).join(), '6'); // the guess was held back, the note's answer played
+  assert.ok(WS.made[0].sent.some((m) => isNote(m) && /screenshot failed/.test(noteText(m))));
+  s.close();
+}
+
+// ---- i: the take flag is per turn: a late finally of an aborted turn cannot clear the next turn's ----
+{
+  const WS = mockWS((sock, m) => { if (m.setup) return sock.server({ setupComplete: {} }); if (m.clientContent) calls(sock, ['t', 'take_screenshot']); });
+  const s = mk(WS), hang = () => new Promise(() => {});
+  const upToTake = async (it) => { for (;;) { const x = await it.next(); if (x.done || x.value?.type === 'tool_start') return x; } };
+  const a = s.turn('what is on my screen', { runTool: hang }), b = s.turn('what is on my screen again', { runTool: hang });
+  await upToTake(a);
+  assert.ok(s.shotTurn, 'turn A set the flag');
+  await Promise.race([upToTake(b), sleep(1000)]);
+  assert.ok(s.shotTurn, 'turn B set the flag');
+  await a.return(); // turn A ends late
+  assert.ok(s.shotTurn, "A's late finally left B's flag alone");
+  await b.return();
+  assert.ok(!s.shotTurn, 'B clears its own');
+  s.close();
+}
 
 // ---- g: the model is told where screen answers come from ----
 assert.match(LIVE_NOTE, /screen answers must come from a take_screenshot call in this turn/i);
 
 console.log('freshscreen ok');
+
+// ---- j: the take and turn counters live in the chat, so a closed or replaced session does not restart them ----
+{
+  const WS = mockWS((sock, m) => { if (m.setup) return sock.server({ setupComplete: {} }); });
+  const chat = createLiveChat({ getKey: async () => 'k', WebSocketImpl: WS });
+  const cfg = { model: 'gemini-3.8-live', voice: 'Puck', system: 's', tools: [] };
+  const s1 = chat.session(cfg);
+  assert.equal(s1.nextTake().n, 1); assert.equal(chat.nextTake().n, 2);
+  chat.close();
+  const s2 = chat.session(cfg);
+  assert.equal(s2.nextTake().n, 3);
+  const s3 = chat.session({ ...cfg, voice: 'Kore' }); // a voice change reopens the session
+  assert.equal(s3.nextTake().n, 4); assert.equal(chat.nextTake().n, 5);
+  s3.close();
+  assert.ok(!/\?\? \{ n: 1/.test(readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8')), 'sidekick has no {n:1} fallback');
+}

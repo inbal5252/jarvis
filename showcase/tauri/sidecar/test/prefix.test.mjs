@@ -108,6 +108,12 @@ for (const mode of modes) {
 const local = fixture('voice', true).system;
 assert.match(local, /Before slow work[^\n]*2 to 6 word beat[^\n]*call the tool together/);
 assert.doesNotMatch(local, /Moods:/);
+{ // the live voice prompt is the voice prompt plus LIVE_NOTE (sidekick.mjs adds it outside the fixture): measure them together
+  const { LIVE_NOTE } = await import('../geminilive.mjs');
+  const live = fixture('voice').cold + '\n' + LIVE_NOTE;
+  console.log(`live voice prompt with LIVE_NOTE: ${live.length} characters (LIVE_NOTE ${LIVE_NOTE.length}, cap ${linux ? 45000 : 42500})`);
+  assert.ok(live.length <= (linux ? 45000 : 42500), `live voice with LIVE_NOTE: ${live.length} characters`);
+}
 console.log('prefix budgets and availability: passed');
 
 // Saved history from before startup can contain the same message without any cached block.
