@@ -4,14 +4,14 @@ import { createLiveMic } from '../livemic.mjs';
 
 const b64 = (n = 4000) => Buffer.alloc(n, 1).toString('base64');
 function rig({ audioStart = async () => {}, open = true } = {}) {
-  const r = { sent: [], logs: [], trouble: [], told: [], turns: 0, ended: 0, discarded: 0, open };
+  const r = { sent: [], logs: [], trouble: [], kinds: [], told: [], turns: 0, ended: 0, discarded: 0, open };
   r.session = {
     get open() { return r.open; },
     audioStart: () => audioStart(r),
     sendAudio: (b) => { if (!r.open) return false; r.sent.push(b.length); return true; },
     audioEnd: () => { r.ended++; }, discardAudio: () => { r.discarded++; },
   };
-  r.mic = createLiveMic({ session: () => r.session, active: () => true, startTurn: () => { r.turns++; }, log: (k, d) => r.logs.push([k, d]), onDown: (why) => r.told.push(why), onTrouble: (line) => r.trouble.push(line) });
+  r.mic = createLiveMic({ session: () => r.session, active: () => true, startTurn: () => { r.turns++; }, log: (k, d) => r.logs.push([k, d]), onDown: (why, kind) => { r.told.push(why); r.kinds.push(kind); }, onTrouble: (line) => r.trouble.push(line) });
   return r;
 }
 
@@ -38,6 +38,16 @@ function rig({ audioStart = async () => {}, open = true } = {}) {
   assert.equal(await r.mic.end({ spoke: true }), false);
   assert.equal(r.trouble.length, 1, 'only once'); assert.equal(r.told.length, 1); assert.match(r.told[0], /no internet connection/i);
   assert.equal(r.turns, 0);
+}
+// onDown also says WHICH failure it was, so only a network failure starts the "connection is back" watch.
+for (const kind of ['offline', 'key', 'limit', 'setup', 'connect']) {
+  const r = rig({ audioStart: async () => { throw Object.assign(new Error('x'), { kind, live: true }); } });
+  r.mic.begin(); r.mic.chunk(b64()); await r.mic.end({ spoke: true });
+  assert.deepEqual(r.kinds, [kind], kind);
+}
+{
+  const r = rig(); r.mic.begin(); r.mic.chunk(b64()); r.open = false; r.mic.chunk(b64()); await r.mic.end({ spoke: true });
+  assert.deepEqual(r.kinds, ['dropped']);
 }
 // A take cancelled before the failure arrives stays silent.
 {

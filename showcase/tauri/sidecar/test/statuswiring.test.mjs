@@ -19,4 +19,6 @@ assert.match(sk, /probe: dnsProbe\(\)/);
 assert.match(sk, /err\?\.live === true && err\.kind === 'unclear'/, 'an unclear take is not a failure');
 assert.match(sk, /lastFailed = !unclear/);
 assert.match(sk, /speakLine\("I didn't catch that\. Say it again\?"/);
+assert.match(sk, /onDown: \(text, kind\) => tellLiveDown\(text, kind\)/);
+assert.match(sk, /if \(kind === 'offline'\) connWatch\.start\(\)/, 'only a network failure starts the watch: a rejected key never says the connection is back');
 console.log('statuswiring ok');

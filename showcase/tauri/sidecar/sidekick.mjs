@@ -2900,17 +2900,17 @@ const liveMic = createLiveMic({
   active: () => pcmMode && liveMicOn(),
   startTurn: () => { speech.stop(); enqueue(AUDIO_TURN_TEXT, { interrupt: true, byVoice: true }); },
   log: (kind, data) => logLine(kind, data),
-  onDown: (text) => tellLiveDown(text), // Live is down: said by the local voice (Live cannot speak) and shown in the capsule as an error
+  onDown: (text, kind) => tellLiveDown(text, kind), // Live is down: said by the local voice (Live cannot speak) and shown in the capsule as an error
   onTrouble: (line) => ui({ kind: 'agent', e: { type: 'paused', label: line } }), // while he is still talking: amber "No internet connection"
 });
 // Live could not be reached: the capsule shows the error (the same path a failed typed turn uses, so it cannot be dropped
 // the way a plain say() is while the capsule is busy), it is said aloud, and a watch tells him when the connection is back.
-function tellLiveDown(text) {
+function tellLiveDown(text, kind) {
   if (onboarding) return speakLine(text, 'concerned');
   const v = config.replies === 'voice' ? speech.start() : null;
   if (v) { v.say(text); v.end(); }
   ui({ kind: 'agent', e: { type: 'error', message: text, speech: v?.id ?? null } });
-  try { connWatch.start(); } catch { /* the watch is a courtesy */ }
+  try { if (kind === 'offline') connWatch.start(); } catch { /* the watch is a courtesy */ } // never for a rejected key, a limit or a setup error: the network was fine
 }
 const connWatch = createConnWatch({ probe: dnsProbe(), onBack: () => { if (!busy) speakLine("The connection is back. You can talk to me again.", 'happy'); } });
 function onVoice(m) {

@@ -16,7 +16,7 @@ export function createLiveMic({ session, active, startTurn, log = () => {}, onDo
   let open = false, ready = null, buffered = [], size = 0, took = 0, failure = null, warned = false;
   const down = (kind, detail) => {
     log('live_mic_error', { kind });
-    try { onDown(`${detail ? `${detail} ` : ''}Gemini Live is not connected, so I did not hear that. Please say it again in a moment.`.trim()); } catch { /* telling is best effort */ }
+    try { onDown(`${detail ? `${detail} ` : ''}Gemini Live is not connected, so I did not hear that. Please say it again in a moment.`.trim(), kind); } catch { /* telling is best effort */ }
   };
   const drop = () => { buffered = []; size = 0; };
   const flush = (s) => { for (const b of buffered) s.sendAudio(b); drop(); };
