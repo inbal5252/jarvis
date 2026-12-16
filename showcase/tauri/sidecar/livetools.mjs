@@ -134,7 +134,7 @@ export async function runLiveTool(tools, call, { signal, allow = null, takes = n
     // is reported through onLate, so its effect is never silent.
     let stoppedFirst = false;
     const exec = async () => { const r = await tool.execute(parsed, ctx); if (stoppedFirst) { try { onLate?.({ name: call.name, text: typeof r === 'string' ? r : String(r?.content ?? '') }); } catch { /* reporting never throws */ } } return r; };
-    const running = tool.executionMode === 'sequential' ? inLane(exec, signal) : Promise.resolve().then(exec);
+    const running = tool.executionMode === 'sequential' ? inLane(exec, signal) : exec();
     running.catch(() => {});
     const raw = signal ? await Promise.race([running, new Promise((_, no) => { const stop = () => { stoppedFirst = true; no(new Error('Stopped.')); }; if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true }); })]) : await running;
     const content = typeof raw === 'string' ? raw : raw?.content;
