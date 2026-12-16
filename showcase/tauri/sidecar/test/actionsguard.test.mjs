@@ -36,6 +36,8 @@ assert.equal(promisesAction(`${'A long and rambling sentence about the weather. 
 // I4: future-tense lines about something that was scheduled or is conditional on time are not unkept promises.
 for (const t of ["Done. I'll remind you at five.", "All set. I'll text you when the job finishes.", "Your mission is running. I'll send you the essay when it is done.", "I'll open it whenever you say.", "I'll tell you tomorrow morning."]) assert.equal(promisesAction(t), false, t);
 assert.equal(promisesAction("Let me type it now."), true);
+// Round 2: "let me" + an action verb always counts, even with a time word in the sentence.
+for (const t of ["Let me search for tomorrow's weather.", 'Let me look up when the movie starts.', 'Let me click it once.', 'Let me type it in a moment.', 'Let me open it later today.']) assert.equal(promisesAction(t), true, t);
 assert.equal(promisesAction("Done. I'll remind you.", { scheduled: false }), true, 'without a scheduling tool, "I\'ll remind you" is still a promise');
 assert.equal(promisesAction("Done. I'll remind you.", { scheduled: true }), false);
 assert.equal(promisesAction("Saved. Let me type it now.", { scheduled: true }), true, 'a scheduling tool does not excuse typing');
@@ -141,6 +143,23 @@ console.log('"let me type it now" after another tool ran: nudge');
   assert.deepEqual(ran, ['remember_commitment']);
   assert.equal(WS.made[0].sent.filter(isNote).length, 0, 'no nudge');
   assert.doesNotMatch(texts(ev), /wasn't able/);
+  s.close();
+}
+// I5 expiries, with an injected clock: a bare retry works for 2 minutes; a failed phrase is forgotten after 10.
+{
+  let now = 1_000_000;
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete && !isNote(m)) return calls(sock, ['t' + (++WS.n), 'act_in_app', { target: 'Notes', steps: [{ do: 'type', text: WS.phrase }] }]);
+    if (m.toolResponse) say(sock, 'Done.');
+  });
+  WS.n = 0; WS.phrase = 'purple elephant';
+  const s = mk(WS, { clock: () => now }), ran = [];
+  const runTool = async (c) => { ran.push(c.args.steps[0].text); return { text: 'the cursor is not in a text field', isError: true }; };
+  await collect(s.turn('please type purple elephant', { runTool })); assert.equal(ran.length, 1);
+  now += 60_000; await collect(s.turn('try again', { runTool })); assert.equal(ran.length, 2, 'within 2 minutes: allowed');
+  now += 3 * 60_000; await collect(s.turn('try again', { runTool })); assert.equal(ran.length, 2, 'after 2 minutes a bare retry no longer vouches for it');
+  now += 8 * 60_000; await collect(s.turn('type hello into the note', { runTool })); assert.equal(ran.length, 3, 'after 10 minutes the old phrase is forgotten, so it is not blocked');
   s.close();
 }
 // A promise before the tool, a clean answer after it: no nudge.

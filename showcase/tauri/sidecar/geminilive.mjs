@@ -155,7 +155,7 @@ export const SCHEDULING_TOOLS = new Set(['remember_commitment', 'update_commitme
 export function promisesAction(transcript, { scheduled = false } = {}) {
   const sentences = String(transcript ?? '').trim().split(/(?<=[.!?])\s+/).filter(Boolean).slice(-2).join(' ');
   const t = norm(sentences);
-  return !!t && !CONDITIONAL.test(t) && !LATER.test(t) && !(scheduled && SCHEDULED_VERBS.test(t)) && announcesAction(t);
+  return !!t && !CONDITIONAL.test(t) && !(LATER.test(t) && SCHEDULED_VERBS.test(t)) && !(scheduled && SCHEDULED_VERBS.test(t)) && announcesAction(t);
 }
 // Past-tense claims of something he did on the Mac ("I clicked it", "I've sent it"): only true when a tool did it.
 const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed)';
@@ -192,8 +192,8 @@ export class GeminiLive {
    */
   constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
-    modelPrefix = 'models/', connectMs = CONNECT_MS, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, counters = { takeNo: 0, turnNo: 0 } }) {
-    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, counters });
+    modelPrefix = 'models/', connectMs = CONNECT_MS, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 } }) {
+    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
     this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = ''; // failedTyped: [{ k, at }]
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
     this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0; this.takeWs = null; this.shotTurn = null;
@@ -461,7 +461,7 @@ export class GeminiLive {
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
       // A typing tool that failed or was cancelled: its text is remembered, so a later call can't reuse it for a different request.
-      const markFailed = (c) => { for (const tx of c.typed ?? []) { const k = normWords(tx); if (!k) continue; this.failedTyped = this.failedTyped.filter((f) => f.k !== k); this.failedTyped.push({ k, at: Date.now() }); } this.failedTyped = this.failedTyped.slice(-10); };
+      const markFailed = (c) => { if (c.blocked) return; /* refused without running: it did not fail again, so it does not renew the memory */ for (const tx of c.typed ?? []) { const k = normWords(tx); if (!k) continue; this.failedTyped = this.failedTyped.filter((f) => f.k !== k); this.failedTyped.push({ k, at: this.clock() }); } this.failedTyped = this.failedTyped.slice(-10); };
       // A screen-dependent step with no screenshot this turn: take one now (so the call is not a wasted round trip), send it, and tell the model to redo the step with it.
       const autoShot = async (c, entry) => {
         const call = { id: `auto-shot-${c.id}`, name: 'take_screenshot', args: {} };
@@ -502,13 +502,13 @@ export class GeminiLive {
         const words = userWords().trim();
         const bad = c.name === 'act_in_app' ? unknownDo(c.args?.steps) : null;
         // Failed phrases are remembered for 10 minutes. A bare retry ("try again", "yes do it") may redo the MOST RECENT one (within 2 minutes).
-        const recent = self.failedTyped.filter((f) => Date.now() - f.at < 600_000);
+        const recent = self.failedTyped.filter((f) => self.clock() - f.at < 600_000);
         const stale = entry.typed.length && words ? entry.typed.find((tx) => {
           const hit = recent.find((f) => f.k === normWords(tx));
           if (!hit || textFromThisTurn(tx, words)) return false;
-          return !(isRetryWords(words) && hit === recent.at(-1) && Date.now() - hit.at < 120_000);
+          return !(isRetryWords(words) && hit === recent.at(-1) && self.clock() - hit.at < 120_000);
         }) : null;
-        if (stale) self.log('live_guard', { kind: 'stale_text' });
+        if (stale) { entry.blocked = true; self.log('live_guard', { kind: 'stale_text' }); }
         const run = bad ? Promise.resolve({ text: bad, isError: true, images: [] })
           : stale ? Promise.resolve({ text: `Not typed: "${String(stale).slice(0, 60)}" is the text of an earlier request that failed, and he did not say it this turn (he said: "${words.slice(-120)}"). Ask him what exactly to type; do not reuse the old phrase.`, isError: true, images: [] })
           : needsPicture(c.name, c.args) && !shotDone ? autoShot(c, entry)
