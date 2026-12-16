@@ -85,6 +85,17 @@ const time = async (p) => { const t = Date.now(); let err = null; try { await p;
   assert.equal(w.closed, undefined, 'an open socket is not closed by the old signal');
   s.close();
 }
+// 7. A connect attempt that was given up on never closes a newer connection: its stale chain stops before touching the socket.
+{
+  WS.made.length = 0;
+  const s = mk({ connectMs: 1000, connectBudgetMs: 3000 });
+  const live = new WS('wss://x'); live.readyState = 1; s.ws = live;
+  const ac = new AbortController(); ac.abort();
+  const { err } = await time(s.connectOnce(ac.signal, true));
+  assert.ok(err, 'the stale attempt stops');
+  assert.equal(live.closed, undefined, 'the newer socket is still open');
+  assert.equal(s.ws, live);
+}
 // The probe itself: false only for the lookup failures Wi-Fi off gives; a slow or odd answer is "unknown" (true).
 assert.equal(await dnsProbe('h', 50, async () => 'ok')(), true);
 assert.equal(await dnsProbe('h', 50, async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }); })(), false);
