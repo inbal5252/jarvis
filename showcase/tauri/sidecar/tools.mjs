@@ -1174,7 +1174,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           const first = await inspect();
           if (first.say) return first.say;
           // Always asks: Skip Allow prompts never skips this one, and one yes covers this one fill only.
-          const answer = await ask({ placeholder: `Type "${text}" into the "${first.label}" field in ${app}? I will not press Return or submit.`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal);
+          const answer = await ask({ placeholder: `Type "${text}" into the "${first.label}" field in ${app}? I will not press Return or submit.`, choices: ['Allow', "Don't allow"], always: true, once: true }, ctx?.signal);
           if (!(answer === true || isYes(answer))) return `${userName} said no, so I typed nothing.`;
           // After the yes: the same window, the same field, still private-free. Anything else and nothing is typed.
           const again = await inspect();

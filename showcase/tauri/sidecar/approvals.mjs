@@ -201,12 +201,13 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
    *  - no class: with skipAllow and not `always` -> yes, as agents already behave; otherwise the same ask, nothing granted.
    *  skipAllow never turns a classed ask or an `always` ask into an automatic yes. (Two asks for the same new class at the
    *  same moment each ask; that is rare and errs towards asking.) */
-  async function decide(missionId, { question = '', always = false, skipAllow = false, command, reason } = {}, signal) {
+  async function decide(missionId, { question = '', always = false, once = false, skipAllow = false, command, reason } = {}, signal) {
     const st = live.get(missionId);
     if (!st || signal?.aborted) return false;
-    const { cls, clipped } = classify(question, { command, reason });
+    // once: the tool itself says this is one fill (type_in_window): classless, asked every time, never a grant, whatever the text says.
+    const { cls, clipped } = once ? { cls: null, clipped: false } : classify(question, { command, reason });
     if (!cls) {
-      if (!always && skipAllow) return true;
+      if (!always && !once && skipAllow) return true;
       if (st.unattended) return hold(st, 'other', question);
       return askOnce({ placeholder: question, choices: ['Allow', "Don't allow"], always: true, mission: { cls: null } }, signal, missionId);
     }

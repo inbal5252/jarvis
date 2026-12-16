@@ -130,6 +130,16 @@ for (const [id, re] of [[56, /password field/], [55, /More than one field/], [57
     for (let i = 0; i < 3; i++) assert.equal(await ap.decide('m-1', { question: q, always: true, skipAllow: true }), true);
     assert.equal(asks.length, 3, `${app}: asked for every fill`); assert.deepEqual(ap.granted('m-1'), [], 'nothing granted');
   }
+  // C-1: the guarantee does not depend on the question text: a quote in the label, or a long fill clipped at 300 characters, still asks every time.
+  for (const q of ['Type "hi" into the "Message to "Bob"" field in Messages? I will not press Return or submit.', `Type "${'please send the invoice '.repeat(12)}`.slice(0, 300)]) {
+    const asks = []; const ap = createMissionApprovals({ ask: async (o) => { asks.push(o); return 'Allow'; }, timeoutMs: 1000 });
+    ap.begin('m-3');
+    for (let i = 0; i < 3; i++) assert.equal(await ap.decide('m-3', { question: q, always: true, once: true, skipAllow: true }), true);
+    assert.equal(asks.length, 3, 'three fills, three asks'); assert.deepEqual(ap.granted('m-3'), [], 'no class granted'); assert.ok(!/for the rest of this mission/.test(asks[0].placeholder));
+  }
+  // The tool marks its ask, and the worker and manager pass the mark on.
+  { const { readFileSync } = await import('node:fs'); const t = readFileSync(new URL('../tools.mjs', import.meta.url), 'utf8'), r = readFileSync(new URL('../agentrun.mjs', import.meta.url), 'utf8'), a = readFileSync(new URL('../agents.mjs', import.meta.url), 'utf8');
+    assert.match(t, /I will not press Return or submit\.`, choices: \['Allow', "Don't allow"\], always: true, once: true \}/); assert.match(r, /opts\?\.once/); assert.match(a, /m\.once \? \{ once: true \}/); }
   // Unattended missions never type (held).
   const ap = createMissionApprovals({ ask: async () => 'Allow', timeoutMs: 1000 }); ap.begin('m-2', { unattended: true });
   assert.equal(await ap.decide('m-2', { question: 'Type "x" into the "To" field in Mail? I will not press Return or submit.', always: true, skipAllow: true }), false);
