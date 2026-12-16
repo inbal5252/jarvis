@@ -267,3 +267,16 @@ for (const w of ['what am I doing ', 'what am I doing?', 'What am I doing?! '])
   assert.equal(screenIntent(w, { camera: false }), true, w);
 assert.equal(screenIntent('what am I doing ', { camera: true }), false);
 
+// ---- l: a signal aborted while the auto-look starts (at its tool_start) aborts the look at once ----
+{
+  const WS = mockWS((sock, m) => { if (m.setup) return sock.server({ setupComplete: {} }); if (m.clientContent) say(sock, 'Guess.', 9); });
+  const s = mk(WS, { lookMs: 5000 });
+  const ac = new AbortController();
+  let seen = null; const t0 = Date.now();
+  const it = s.turn('what is on my screen', { signal: ac.signal, runTool: (c, sig) => { seen = sig; return new Promise((res) => { if (sig.aborted) res({ text: 'x', isError: true, images: [] }); sig.addEventListener('abort', () => res({ text: 'x', isError: true, images: [] }), { once: true }); }); } });
+  const done = (async () => { for await (const e of it) if (e.type === 'tool_start') ac.abort(); return 'ok'; })();
+  await Promise.race([done, sleep(3000)]);
+  assert.equal(seen?.aborted, true, 'the look signal is aborted');
+  assert.ok(Date.now() - t0 < 2500, 'did not wait for the look timeout');
+  s.close();
+}

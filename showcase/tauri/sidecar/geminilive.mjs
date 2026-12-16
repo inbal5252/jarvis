@@ -542,7 +542,7 @@ export class GeminiLive {
                 this.shotTurn = shotToken; shotRan = true;
                 yield { type: 'tool_start', ...call };
                 let r;
-                const lookCtl = new AbortController(), onAbort = () => lookCtl.abort(); signal?.addEventListener('abort', onAbort, { once: true });
+                const lookCtl = new AbortController(), onAbort = () => lookCtl.abort(); if (signal?.aborted) lookCtl.abort(); signal?.addEventListener('abort', onAbort, { once: true });
                 let lookTimer; // a take that hangs (permission prompt, stuck capture) must not hold the audio and the camera forever
                 const timedOut = new Promise((res) => { lookTimer = setTimeout(() => { lookCtl.abort(); res({ text: 'The screenshot timed out: it took too long.', isError: true, images: [] }); }, this.lookMs); });
                 try { r = await Promise.race([runTool(call, lookCtl.signal), timedOut]); } catch (e) { r = { text: String(e?.message ?? e), isError: true, images: [] }; }
