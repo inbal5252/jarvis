@@ -181,6 +181,12 @@ console.log('missionwiring tests: passed');
 // ---- M2: the end of a mission is told by the chat when it can, by a plain line otherwise, and is never dropped
 assert.match(src, /enqueue\(deliveryText\(state, userName\), \{ news: \[`mission-end:\$\{state\.id\}`\] \}\)/);
 assert.match(src, /!onLiveModel\(\)\) enqueue\(deliveryText/, 'a Live model gets the plain line, not a system turn into a socket that may be closed');
-assert.match(src, /missions\.markEndTold\(String\(id\)\.slice\(12\)\)/);
+assert.doesNotMatch(src, /missions\.markEndTold\(String\(id\)\.slice\(12\)\)/, 'a turn STARTING does not mark the end told (I-1)');
+{
+  const i = src.indexOf('const endIds ='), notReady = src.indexOf('if (notReady) { endLive', i), fin = src.indexOf('missions.markEndTold(id)', i);
+  assert.ok(i > 0 && notReady > i && fin > notReady, 'marked after the not-ready exit, in the finally');
+  assert.match(src.slice(fin - 200, fin), /!lastFailed && !stalled && !controller\.signal\.aborted && lastReply\.trim\(\)/, 'only after a real reply');
+  assert.ok(src.indexOf('missions.undelivered()', i) < notReady, 'a turn that finds the end already told drops out');
+}
 assert.match(src, /missions\.overdue\(\); missionDesk\.tick\(\)/);
 assert.match(src, /createMissionApprovals\(\{ ask: missionAsk, onTimeout: missionAskTimedOut,/);

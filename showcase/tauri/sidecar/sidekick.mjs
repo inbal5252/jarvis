@@ -1798,8 +1798,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
   if (notReady && retrying?.historyId) finishTask(retrying.historyId, { status: 'failed', result: String(notReady) }).catch(() => {}); // a carried task never stays open
-  // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
-  for (const id of news ?? []) if (String(id).startsWith('mission-end:')) { try { missions.markEndTold(String(id).slice(12)); } catch { /* best effort */ } }
+  // A mission's end is told only when this turn really produced a reply (marked in the finally below), never just because it started: a "not ready"
+  // or failed turn leaves it untold, and the mission desk says the plain line instead. A turn queued behind a long one finds it already told and drops out.
+  const endIds = (news ?? []).filter((id) => String(id).startsWith('mission-end:')).map((id) => String(id).slice(12));
+  if (endIds.length) { let pending = true; try { pending = endIds.some((id) => missions.undelivered().some((u) => u.id === id)); } catch { /* keep going */ } if (!pending) return; }
   desk.started(news);
   if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }
   busy = true; quiet = false; autoTurn = null;
@@ -2028,6 +2030,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
   } finally {
     watch?.stop();
+    if (endIds.length && !lastFailed && !stalled && !controller.signal.aborted && lastReply.trim()) for (const id of endIds) { try { missions.markEndTold(id); } catch { /* best effort */ } }
     // A retry is queued: the task stays open and the retry run finishes it.
     if (historyId && retryNext) { retryNext.info.historyId = historyId; historyId = null; setCurrentTask(null); }
     else if (historyId) { const id = historyId; historyId = null; setCurrentTask(null); finishTask(id, { status: taskStatus({ aborted: controller.signal.aborted, stalled, lastFailed }), result: lastReply }).catch(() => {}); }
