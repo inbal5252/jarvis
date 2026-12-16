@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 
 /** The `do` values an act_in_app step may have (the zod enum in tools.mjs is built from this, so a guess like "write" is caught early). */
-export const ACT_DOS = ['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'paste', 'key', 'click_at', 'hover', 'wait', 'tab', 'workspace', 'open_tab', 'close_tab', 'move_tab', 'workspace_create', 'workspace_rename', 'read_window', 'take_screenshot', 'screenshot'];
+export const ACT_DOS = ['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'paste', 'search', 'key', 'click_at', 'hover', 'wait', 'tab', 'workspace', 'open_tab', 'close_tab', 'move_tab', 'workspace_create', 'workspace_rename', 'read_window', 'take_screenshot', 'screenshot'];
 
 /** A clear message for a step whose `do` is not one of ACT_DOS (before any screenshot rule can hide it), or null. */
 export function unknownDo(steps) {
@@ -140,7 +140,7 @@ import { execFile } from 'node:child_process';
 const runCmd = (cmd, args, { timeout = 8000 } = {}) => new Promise((res) => execFile(cmd, args, { timeout, maxBuffer: 4 << 20 }, (err, stdout, stderr) => res({ err, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })));
 export const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 /** How long things wait (a test sets these to 0). */
-export const timing = { settle: 700, quitMs: 4000, focusMs: 6000, launchMs: 4000, every: 250 };
+export const timing = { settle: 700, quitMs: 4000, focusMs: 6000, launchMs: 4000, every: 250, shotSettle: 150, blankRetry: 300 };
 /** The clipboard. read/info are for putting back what was there; write sets it. */
 export const clipboard = {
   info: async () => (await runCmd('osascript', ['-e', 'clipboard info'])).stdout,
@@ -149,6 +149,7 @@ export const clipboard = {
 };
 /** Asking macOS about apps. Names are checked by appName() before they get here and never contain quotes. */
 export const appctl = {
+  supported: () => process.platform === 'darwin',
   osascript: async (script) => { const r = await runCmd('osascript', ['-e', script]); if (r.err) throw new Error(r.stderr.trim() || 'osascript failed'); return r.stdout.trim(); },
   force: async (name) => (await runCmd('pkill', ['-9', '-x', name])).err == null,
 };
@@ -212,4 +213,11 @@ export async function pasteInto({ read, key, text }) {
   }
   const clip = textOnly ? '' : ' (His clipboard held something other than text, so it was replaced.)';
   return { verdict, tries, clip };
+}
+
+/** The arguments for macOS `open`: a link or path (optionally in an app, or revealed in Finder with -R), or an app by name. */
+export function macOpenArgs({ isUrl, isPath, reveal, app, target, expanded }) {
+  if (reveal && isPath) return ['-R', expanded];
+  const inApp = app && (isUrl || isPath) ? ['-a', String(app)] : [];
+  return isUrl || isPath ? [...inApp, isPath ? expanded : target] : ['-a', target];
 }

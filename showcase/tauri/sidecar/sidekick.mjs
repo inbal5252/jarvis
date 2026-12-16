@@ -1049,6 +1049,8 @@ function anim(name, args = {}) {
     case 'pointer_drag': return { tool: 'run', variant: 'progress', label: 'dragging', detail: 'the mouse' };
     case 'read_window': return { tool: 'read', variant: 'search', label: 'reading', detail: String(args.target ?? 'front').slice(0, 24) };
     case 'act_in_app': return { tool: 'write', variant: 'edit', label: 'working in', detail: String(args.target ?? 'front').slice(0, 24) };
+    case 'quit_app': return { tool: 'run', variant: 'progress', label: 'quitting', detail: String(args.app ?? 'an app').slice(0, 24) };
+    case 'focus_app': return { tool: 'run', variant: 'progress', label: 'switching to', detail: String(args.app ?? 'an app').slice(0, 24) };
     case 'draw': return null; // the drawing is its own thing, not a tool prop
     case 'plan_steps': return null; // drawn as the step trail, not a tool prop
     case 'see_photo': return { tool: 'look', variant: 'window', label: 'looking at', detail: args.url ? host(args.url) : 'a picture' };
@@ -1088,7 +1090,7 @@ function anim(name, args = {}) {
 // system prompt would re-bill the whole conversation every time memory changed; at the end, only the new message
 // is fresh. The live block is never saved.
 // Tools that take long enough to need a spoken beat first.
-const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'look', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows']);
+const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'look', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows', 'quit_app']);
 // How replies are written: for bubbles (text only), or for the ear (spoken with Fish Audio or Gemini, details on screen).
 const VOICE_ON = () => config.replies === 'voice' && speech.on;
 // VoiceStudio's engines would read voice cues out, so its prompt has no cue paragraph (and any cue left is removed).

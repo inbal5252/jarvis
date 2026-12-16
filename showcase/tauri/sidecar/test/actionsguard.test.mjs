@@ -148,19 +148,19 @@ console.log('a promise cut off by an interruption is remembered');
 }
 
 console.log('"look it up in Dictionary": opening it and answeri');
-// ---- "look it up in Dictionary": opening it and answering from memory is nudged to use search_in_app ----
+// ---- "look it up in Dictionary": opening it and answering from memory is nudged to use a search step ----
 {
   const WS = mockWS((sock, m) => {
     if (m.setup) return sock.server({ setupComplete: {} });
     if (m.clientContent?.turnComplete && !isNote(m)) return calls(sock, ['o1', 'open', { target: 'Dictionary' }]);
     if (m.toolResponse) return say(sock, 'A human is a person.');
-    if (isNote(m)) return calls(sock, ['s1', 'search_in_app', { app: 'Dictionary', query: 'human' }]);
+    if (isNote(m)) return calls(sock, ['s1', 'act_in_app', { target: 'Dictionary', steps: [{ do: 'search', text: 'human' }] }]);
   });
   const s = mk(WS), ran = [];
   await collect(s.turn('open dictionary and look up the definition of human in Dictionary', { runTool: async (c) => { ran.push(c.name); return { text: 'ok' }; } }));
   const notes = WS.made[0].sent.filter(isNote).map(noteOf);
-  assert.match(notes[0], /Opening the app was not the lookup[\s\S]*search_in_app/);
-  assert.deepEqual(ran, ['open', 'search_in_app']);
+  assert.match(notes[0], /Opening the app was not the lookup[\s\S]*search step/);
+  assert.deepEqual(ran, ['open', 'act_in_app']);
   s.close();
 }
 

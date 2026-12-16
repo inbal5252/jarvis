@@ -96,7 +96,7 @@ const NEEDS_SHOT = 'You have not looked at his screen this turn, so this was not
 // Tools that type, fill or paste text: what they were given is remembered when they fail or are cancelled (see failedTyped).
 const TYPING_TOOLS = new Set(['act_in_app', 'type_in_window']);
 const typedTextsOf = (name, args) => (name === 'type_in_window' ? [args?.text] : name === 'act_in_app' ? (Array.isArray(args?.steps) ? args.steps : []).filter((s) => s && ['fill', 'type', 'paste'].includes(s.do)).map((s) => s.text) : []).filter((t) => typeof t === 'string' && t.trim());
-const EFFECTISH = new Set([...TYPING_TOOLS, 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app', 'search_in_app']);
+const EFFECTISH = new Set([...TYPING_TOOLS, 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app']);
 const CANCELLED_EFFECT = 'Cancelled: he started a new request. If it had already started it may have typed, clicked or run: do not repeat it unless he asks again.';
 
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ');
@@ -452,7 +452,7 @@ export class GeminiLive {
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, tailStart = 0; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
+      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, tailStart = 0, searched = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
@@ -494,6 +494,7 @@ export class GeminiLive {
         yield { type: 'tool_start', id: c.id, name: c.name, args: c.args ?? {} };
         entry.typed = typedTextsOf(c.name, c.args);
         if (c.name === 'open' && c.args?.target) openedTargets.push(String(c.args.target));
+        if (c.name === 'type_in_window' || (c.name === 'act_in_app' && (c.args?.steps ?? []).some((st) => ['search', 'fill', 'type', 'paste', 'choose'].includes(st?.do)))) searched = true;
         const words = userWords().trim();
         const bad = c.name === 'act_in_app' ? unknownDo(c.args?.steps) : null;
         const stale = entry.typed.length && words ? entry.typed.find((tx) => self.failedTyped.includes(normWords(tx)) && !textFromThisTurn(tx, words)) : null;
@@ -631,10 +632,10 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
               if (promiseNote(said)) continue; // a promise to look that no look kept (other tools may have run): once
               // He asked to look something up in an app: opening it, or an answer from memory, is not the lookup.
               const lk = lookupIntent(userWords());
-              if (lk && !lookNudged && openedTargets.some((o) => { const a = normWords(o), b = normWords(lk.app); return a && b && (a.includes(b) || b.includes(a)); }) && !['act_in_app', 'search_in_app', 'type_in_window'].some((n) => called.has(n))) {
+              if (lk && !lookNudged && openedTargets.some((o) => { const a = normWords(o), b = normWords(lk.app); return a && b && (a.includes(b) || b.includes(a)); }) && !searched) {
                 lookNudged = true;
                 this.log('live_guard', { kind: 'lookup_nudge' });
-                sendNote('[system note: he asked you to look that up in the app on his screen. Opening the app was not the lookup, and an answer from memory is not either. Call search_in_app with the app and his query now, then tell him what the app shows. If it fails, say exactly what failed.]');
+                sendNote('[system note: he asked you to look that up in the app on his screen. Opening the app was not the lookup, and an answer from memory is not either. Call act_in_app on that app with a search step (do: search, text: his query) now, then tell him what the app shows. If it fails, say exactly what failed.]');
                 continue;
               }
               // He said he would do something and nothing was done after that (also when another tool ran earlier in the turn): up to two nudges, then he is told it was not done.

@@ -26,7 +26,7 @@ export const LIVE_PRIORITY = [
   // the owner's own things: commitments, memory
   'remember_commitment', 'update_commitment', 'list_commitments', 'snooze_reminder', 'remember_fact', 'forget_fact', 'search_memory', 'search_conversations', 'index_folder', 'switch_workspace', 'list_workspaces',
   // acting
-  'act_in_app', 'type_in_window', 'window_control', 'pointer_drag', 'write_file', 'annotate_copy', 'run_command', 'desktop_snapshot',
+  'act_in_app', 'type_in_window', 'quit_app', 'focus_app', 'window_control', 'pointer_drag', 'write_file', 'annotate_copy', 'run_command', 'desktop_snapshot',
   // guide mode, agents and subagents, jobs, skills, connections
   'guide_start', 'guide_wait', 'guide_stop', 'send_agent', 'tell_agent', 'answer_agent', 'stop_agent', 'agent_report', 'start_mission', 'stop_mission', 'mission_status', 'check_health',
   'schedule_job', 'update_job', 'list_jobs', 'use_skill', 'install_skill', 'save_skill', 'forget_skill', 'list_capabilities', 'enable_capability', 'disable_capability',
@@ -105,7 +105,7 @@ export function liveDeclarations(tools, { allow = null, resolve = resolveToolSch
 }
 
 // What the model is told when a tool that acts was stopped: it may already have done its work, so it must not repeat it blindly.
-export const EFFECT_TOOLS = new Set(['act_in_app', 'type_in_window', 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app', 'search_in_app', 'play_music', 'annotate_copy']);
+export const EFFECT_TOOLS = new Set(['act_in_app', 'type_in_window', 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app', 'play_music', 'annotate_copy']);
 export const STOPPED_EFFECT = 'Stopped. It may already have typed, clicked or run before the stop: do NOT repeat it blindly. Read the window or take a screenshot first, and only redo what is missing.';
 const stoppedText = (name) => (EFFECT_TOOLS.has(name) ? STOPPED_EFFECT : 'Stopped.');
 let lane = Promise.resolve();

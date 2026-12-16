@@ -27,7 +27,7 @@ import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 import { packagedFileProblem, verifyWritten } from './effects.mjs';
 import { explainHandsError } from './toolerrors.mjs';
-import { ACT_DOS, appName, blobOfRead, countIn, createTypedLedger, focusApp, isRunning, pasteInto, probeOf, quitApp, typedVerdictText, waitRunning } from './actions.mjs';
+import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, isBlankShot, isRunning, pasteInto, probeOf, macOpenArgs, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -465,8 +465,24 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     // Shot straight away, with nothing played on screen (the Roamie only shows a "looking" tag).
     // 1568 px is Claude's own cap; a bigger image gets shrunk again and its coordinates drift. The helper shrinks it
     // itself and says the final size; an older helper doesn't, so sips does it here.
-    const res = await hands('capture', file, spec, String(px));
-    const size = Array.isArray(res.pixels) && res.pixels.length === 2 ? res.pixels : await fitImage(file);
+    // Right after an app switch the front window is still changing: wait until it holds still (at most ~0.5 s), so the shot is of the new app, not the old one or a blank in between.
+    if (spec === 'front' && timing.shotSettle > 0) {
+      let was = (await hands('locate', 'front').catch(() => null))?.window?.id;
+      for (let i = 0; i < 3; i++) { await sleepMs(timing.shotSettle); const now = (await hands('locate', 'front').catch(() => null))?.window?.id; if (now === was) break; was = now; }
+    }
+    let res = await hands('capture', file, spec, String(px));
+    let size = Array.isArray(res.pixels) && res.pixels.length === 2 ? res.pixels : await fitImage(file);
+    // A window caught mid-animation comes back as an empty or flat picture: look once more after a moment, and say so if it is still empty.
+    let blank = false;
+    if (timing.shotSettle > 0) {
+      const bytes = async () => (await fs.stat(file).catch(() => null))?.size ?? 0;
+      if (isBlankShot(await bytes(), size)) {
+        await sleepMs(timing.blankRetry);
+        res = await hands('capture', file, spec, String(px));
+        size = Array.isArray(res.pixels) && res.pixels.length === 2 ? res.pixels : await fitImage(file);
+        blank = isBlankShot(await bytes(), size);
+      }
+    }
     const bounds = res.window?.bounds ?? res.bounds;
     // area: what the picture covers when it's more than the window (its child windows too); bounds still tell
     // whether the window moved.
@@ -477,7 +493,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     lastShot = !size || !bounds ? null : shotFits(area, ...size) ? { ...shotMap(area, ...size, scale), bounds, win: res.window?.id ?? null, turn } : { unmapped: true, turn };
     const what = res.window ? `the ${res.window.app} window${res.window.title ? ` "${res.window.title}"` : ''}` : 'the whole screen';
     const dims = lastShot?.unmapped ? ` (it doesn't line up with the window on screen, so don't point or click by its pixels; use visible words)` : size ? shotUnits(...size, scale) : '';
-    return { content: [{ type: 'text', text: `Screenshot of ${what}${dims}.` }, await imageBlock(file, 'image/jpeg')] };
+    const blankNote = blank ? ' The capture came back empty or flat even after a second try (the window may still be switching, or it is protected). Say it looks blank; never describe contents you cannot see.' : '';
+    return { content: [{ type: 'text', text: `Screenshot of ${what}${dims}.${blankNote}` }, await imageBlock(file, 'image/jpeg')] };
   }
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
@@ -983,6 +1000,52 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     return new Error(`${m} ${fields.length ? `Text fields I can see there: ${fields.join(', ')}. Use one by its id (act_in_app fill with id) or its exact label, not a placeholder guessed from a picture.` : 'I can see no text fields there through accessibility: click into the field (click_text or click_at on a fresh screenshot) and then paste.'}`);
   }
 
+  // The act_in_app step {do:'search', text}: the app's own search field, by its place in the accessibility tree; then Cmd+F when a search field really takes the focus. Reads the window back.
+  async function searchStep(s, { t, spec, ctx }) {
+    const q = String(s.text ?? '').replace(/\s+/g, ' ').trim();
+    const app = t === 'front' || t.startsWith('window:') ? (lastRead?.app ?? 'the front window') : t;
+    if (!q || q.length > 300) return 'I need a short query (up to 300 characters) to search for.';
+    if (hasSensitiveNumber(q)) return `That looks like a card or ID number, so I won't type it into an app.`;
+    if (isPrivateFront({ app, windowTitle: '' }) || isPrivateFront({ app: '', windowTitle: app })) return `I won't search in ${app}: it holds passwords or secrets.`;
+    if (instinctCtx().unattended) return `Nobody is here to say yes, so I held this: search ${app} for "${q.slice(0, 40)}".`;
+    const tried = [];
+    let seen = await hands('ui', spec, 'controls').catch(async (e) => {
+      if (t !== 'front' && !t.startsWith('window:') && /No matching window/.test(String(e?.message ?? e)) && await launchApp(app, hands)) return hands('ui', spec, 'controls');
+      throw e;
+    });
+    const win = seen.window; if (!win || win.id == null) return `I can't tell which window of ${app} to search in.`;
+    if (isPrivateFront({ app: win.app ?? app, windowTitle: win.title, url: win.url, path: win.path }, (p) => checkRead(p, HOME).level === BLOCK)) return `I won't search in that ${win.app ?? app} window: it holds passwords or secrets.`;
+    const wid = /^\d+$/.test(String(win.id)) ? Number(win.id) : win.id;
+    const act = (steps) => handsSig(ctx?.signal, 'act', JSON.stringify({ window: wid, steps }));
+    const isSearch = (c) => /search/i.test(String(c.role ?? '')) || (/field$|combo box$/.test(String(c.role ?? '')) && /search|find|look up/i.test(String(c.label ?? '')));
+    agentChangesScreen();
+    let failure = '';
+    // 1. The app's own search field, by its place in the accessibility tree (a label is not needed).
+    const field = (Array.isArray(seen.controls) ? seen.controls : []).find(isSearch);
+    if (field) {
+      tried.push('its search field');
+      try { await act([{ do: 'fill', id: field.id, text: q }, { do: 'key', key: 'return' }]); } catch (e) { failure = String(e?.message ?? e); }
+    } else {
+      // 2. Cmd+F: only typed when a search-like field really has the focus afterwards (a stray Return could send a message).
+      tried.push('Cmd+F');
+      try {
+        await act([{ do: 'key', key: 'cmd+f' }, { do: 'wait', seconds: 0.4 }]);
+        const after = await hands('ui', `window:${win.id}`, 'controls');
+        const focused = (Array.isArray(after.controls) ? after.controls : []).find((c) => c.focused && (isSearch(c) || /field$|combo box$/.test(String(c.role ?? ''))));
+        if (!focused) failure = 'no search field took the focus after Cmd+F';
+        else await act([{ do: 'fill', id: focused.id, text: q }, { do: 'key', key: 'return' }]);
+      } catch (e) { failure = String(e?.message ?? e); }
+    }
+    if (failure) return `I could not search ${app} for "${q}". I tried: ${tried.join(', then ')}. What failed: ${failure.slice(0, 300)}. Nothing was submitted that I can confirm. Take a screenshot to see the app and tell him plainly that the lookup did not work.`;
+    await sleepMs(timing.settle);
+    const after = await hands('ui', `window:${win.id}`).catch(() => null);
+    const { blob, title } = blobOfRead(after);
+    const shown = countIn(blob, q) > 0 || countIn(title, q) > 0;
+    const texts = (Array.isArray(after?.texts) ? after.texts : []).filter(Boolean);
+    const excerpt = texts.join(' | ').slice(0, 1500);
+    return `Searched ${app} for "${q}" (via ${tried.join(', ')}). ${shown ? 'The window now shows the query' : 'I could not see the query in the window afterwards, so I have not confirmed the search ran'}.${excerpt ? `\nWhat the window shows: ${excerpt}` : ''}\nAnswer only from what the window shows; if it shows nothing relevant, say so.`;
+  }
+
   const wsNow = () => { try { return workspaces.activeId(); } catch { return 'everyday'; } };
   const tools = [
     {
@@ -1104,7 +1167,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       },
       {
         name: 'act_in_app',
-        description: "Batch a whole app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: only for lazy loading; to_end:true until feed stops. Other do values and fields: click (id), key (key: return/tab/escape), type (text, only in focused field), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name; reports active tab), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (same plus to; reopens there), workspace_create (name), workspace_rename (workspace, name). near: distinguish duplicates by nearby author or words. Dates: fill in page format; calendar: pick month, year, click_text day. Use open for URLs, never address bar; open site search URL (youtube.com/results?search_query=…) unless asked to use its box (then fill it and press return). Verify from result (fresh ids and values), not read_window. All items: to_end if lazy, one read_window, one batch with near; never survey by scrolling/screenshots. Never pay, send or delete unless asked for exactly that; pointing isn't clicking. Requested delete/pay/send/sign-out clicks prompt for approval themselves; call directly.",
+        description: "Batch an app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: only for lazy loading; to_end:true until feed stops. Others: click (id), key (return/tab/escape), type (text, focused field), paste (text: long text, Docs body), search (text: types it in the app's search field, submits, reads the result), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name; reports active tab), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (same plus to; reopens there), workspace_create (name), workspace_rename (workspace, name). near: distinguish duplicates by nearby author or words. Dates: fill in page format; calendar: pick month, year, click_text day. Use open for URLs and site-search URLs (youtube.com/results?search_query=…), not the address bar, unless told to use the site's box. Verify from the result, not another read_window. Lists: to_end, one read_window, one batch with near. Pay, send, delete, sign-out only when asked exactly; those clicks ask approval themselves, so call directly.",
         parameters: z.object({
           target: z.string().optional(),
           // Steps sent as JSON text (or near-JSON, #240), or one step on its own, as some free models do (#159), are read
@@ -1239,7 +1302,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           try {
             let seg = [];
             const flush = async () => { if (seg.length) outs.push(await execSeg(seg)); seg = []; };
-            for (const s of prep.steps) { if (s.do === 'paste') { await flush(); outs.push(await pasteStep(s, { t, spec, ctx })); } else seg.push(s); }
+            for (const s of prep.steps) {
+              if (s.do === 'paste') { await flush(); outs.push(await pasteStep(s, { t, spec, ctx })); }
+              else if (s.do === 'search') { await flush(); outs.push(await searchStep(s, { t, spec, ctx })); }
+              else seg.push(s);
+            }
             await flush();
           } catch (err) {
             const m = String(err?.message ?? err);
@@ -1310,6 +1377,42 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
             throw e;
           }
           return `Typed it into "${first.label}" in ${app}. I did not submit it.`;
+        },
+      },
+      {
+        name: 'quit_app',
+        description: 'Quit an app; checks it closed. force:true force-quits (asks).',
+        parameters: z.object({ app: z.string(), force: z.boolean().optional() }),
+        executionMode: 'sequential',
+        execute: async ({ app, force }, ctx) => {
+          if (!allowActions()) throw new Error(actionsOff);
+          if (!appctl.supported()) return 'quit_app works on the Mac only; use run_command here.';
+          const name = appName(app);
+          if (!name || checkOpen(name, HOME).level === BLOCK) return `"${String(app).slice(0, 40)}" is not an app name I can quit.`;
+          if (/^(roamies|jarvis)$/i.test(name)) return `I won't quit myself (${name}). Say so.`;
+          if (force && !(await confirm(`Force quit ${name}? Unsaved work in it is lost.`, ctx))) return `${userName} said no, so ${name} was not force quit.`;
+          agentChangesScreen();
+          const r = await quitApp(name, { force: !!force });
+          const secs = Math.round(timing.quitMs / 1000);
+          return { not_running: `${name} was not running, so there was nothing to quit.`, quit: `${name} has quit: checked, it is no longer running.`, force_quit: `Force quit ${name}: checked, it is no longer running.`,
+            still_running: force ? `${name} is STILL running after a force quit. Say so; do not claim it closed.` : `I asked ${name} to quit, but it is still running after ${secs} seconds (a save prompt, or it ignores the request). Nothing was force quit. Tell him, and offer to force quit it (quit_app with force:true asks first).` }[r.state];
+        },
+      },
+      {
+        name: 'focus_app',
+        description: 'Bring an app to the front; checks it is there.',
+        parameters: z.object({ app: z.string() }),
+        executionMode: 'sequential',
+        execute: async ({ app }) => {
+          if (!allowActions()) throw new Error(actionsOff);
+          if (!appctl.supported()) return 'focus_app works on the Mac only; use window_control or open here.';
+          const name = appName(app);
+          if (!name || checkOpen(name, HOME).level === BLOCK) return `"${String(app).slice(0, 40)}" is not an app name I can focus.`;
+          agentChangesScreen();
+          const r = await focusApp(name);
+          if (r.state === 'front') return `${name} is in front now: checked.`;
+          if (r.state === 'launching') return `${name} is running but not in front yet (still launching, or another window kept the focus). I have not confirmed it is focused: wait a moment and call focus_app again, or take_screenshot.`;
+          return `I could not bring ${name} to the front: it is not running and did not start. Say so.`;
         },
       },
     ] : []),
@@ -1437,9 +1540,9 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     })),
     createWebFetchTool(undefined, { guardUrl: guardFetch }),
     {
-      name: 'open', description: 'Open URL, path (file or folder) or app name. Links use default browser unless app specified (e.g. Safari).',
-      parameters: z.object({ target: z.string(), app: z.string().optional() }),
-      execute: async ({ target, app }) => {
+      name: 'open', description: 'Open URL, path (file or folder) or app name; links use the default browser unless app is given. reveal:true shows a file in Finder. Asked how to open a file you made: do it.',
+      parameters: z.object({ target: z.string(), app: z.string().optional(), reveal: z.boolean().optional() }),
+      execute: async ({ target, app, reveal }) => {
         let t = String(target).trim();
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
@@ -1455,7 +1558,10 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (isPath && !(await fs.stat(expand(t)).then(() => true, () => false))) throw new Error(`There's nothing at ${t}: no such file or folder. Check the path (or make the file first).`);
         let r;
         const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
-        if (process.platform === 'darwin') r = await run('open', isUrl || isPath ? [...inApp, isPath ? expand(t) : t] : ['-a', t]);
+        const revealing = !!reveal && isPath;
+        if (process.platform === 'darwin') r = await run('open', macOpenArgs({ isUrl, isPath, reveal: revealing, app, target: t, expanded: isPath ? expand(t) : '' }));
+        else if (revealing && process.platform === 'win32') r = await run('explorer.exe', [`/select,${expand(t)}`]);
+        else if (revealing) r = await launch('xdg-open', [path.dirname(expand(t))]);
         else if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
         // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
         else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
@@ -1464,6 +1570,12 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
         if (lastShot) lastShot.used = true;
+        if (revealing) return `Showed ${t} in ${process.platform === 'darwin' ? 'Finder' : 'the file manager'}; not verified it is on screen.`;
+        // `open -a` returns as soon as the launch is requested: say "opened" only once the app is running.
+        if (process.platform === 'darwin' && !isUrl && !isPath && appName(t)) {
+          if (!(await waitRunning(t).catch(() => false))) return `Asked macOS to open ${t}, but it is not running yet (still launching, or it did not start). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
+          return `Opened ${t}; it is running (not necessarily in front: use focus_app to bring it forward).`;
+        }
         if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; not verified it loaded. ${t}`;
         // The system accepted the request; whether a window is on screen was not checked (look or list_windows to be sure).
         return `${isPath ? 'Handed' : 'Opened'} ${t}${inApp.length ? ` in ${app}` : ''}${isPath ? ' to the system to open; not verified it is on screen' : ''}.`;
