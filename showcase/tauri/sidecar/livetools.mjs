@@ -104,6 +104,10 @@ export function liveDeclarations(tools, { allow = null, resolve = resolveToolSch
   return functionDeclarations.length ? [{ functionDeclarations }] : [];
 }
 
+// What the model is told when a tool that acts was stopped: it may already have done its work, so it must not repeat it blindly.
+export const EFFECT_TOOLS = new Set(['act_in_app', 'type_in_window', 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app', 'search_in_app', 'play_music', 'annotate_copy']);
+export const STOPPED_EFFECT = 'Stopped. It may already have typed, clicked or run before the stop: do NOT repeat it blindly. Read the window or take a screenshot first, and only redo what is missing.';
+const stoppedText = (name) => (EFFECT_TOOLS.has(name) ? STOPPED_EFFECT : 'Stopped.');
 let lane = Promise.resolve();
 function inLane(fn, signal) {
   const run = lane.then(() => { if (signal?.aborted) throw new Error('Stopped.'); return fn(); });
@@ -147,7 +151,7 @@ export async function runLiveTool(tools, call, { signal, allow = null, takes = n
     if (images.length) text = `${text ? `${text}\n` : ''}${take ? `Screenshot #${take.n} at ${take.time} replaces all earlier screenshots. Answer from this one only. It came in as live video.` : `${images.length === 1 ? 'The picture' : 'The pictures'} just came in as live video: look at what you see now.`}`;
     return { text: text || NO_RESULT, isError: false, images, ...(take ? { tagged: true } : {}) };
   } catch (e) {
-    if (signal?.aborted) return { text: 'Stopped.', isError: true, images: [] };
+    if (signal?.aborted) return { text: stoppedText(call.name), isError: true, images: [] };
     return { text: redactValue(String(e?.issues ? 'Invalid arguments for this tool.' : e?.message ?? e), secrets()), isError: true, images: [] };
   }
 }

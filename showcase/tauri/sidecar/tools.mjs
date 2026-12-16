@@ -27,6 +27,7 @@ import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 import { packagedFileProblem, verifyWritten } from './effects.mjs';
 import { explainHandsError } from './toolerrors.mjs';
+import { ACT_DOS, appName, blobOfRead, countIn, createTypedLedger, focusApp, isRunning, pasteInto, probeOf, quitApp, typedVerdictText, waitRunning } from './actions.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -183,6 +184,7 @@ const runHands = (args, opts) => {
 // How a helper run ended, and the end of what it wrote on stderr (without its "@" progress lines), for an error.
 const exitOf = (err) => (!err ? 'exit code 0' : typeof err.code === 'number' ? `exit code ${err.code}` : err.signal ? `stopped by ${err.signal}` : String(err.code || err.message || err));
 const lastWords = (stderr) => String(stderr ?? '').split('\n').filter((l) => l.trim() && l[0] !== '@').join('\n').slice(-400).trim();
+const CANCELLED = 'Stopped while it was running: it may already have typed, clicked or pressed part or all of it. Do NOT repeat it blindly: read the window or take a screenshot first, and only redo what is missing.';
 const STALE_ID = 'The page changed since read_window, so that id is out of date. Call read_window again and use the new ids.';
 // An app named in read_window or act_in_app that isn't open: open it (with the open tool's safety check) and wait
 // up to 6 s for its window. True when it's there. Only plain app names, never paths or links.
@@ -364,6 +366,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
   let axNudged = 0;
+  const ledger = createTypedLedger(); // typed text per window and field: one that may have landed is never typed blindly a second time
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
   let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
@@ -392,7 +395,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       return c;
     };
   }
-  async function hands(...args) {
+  function hands(...args) { return handsSig(null, ...args); }
+  // The same, but a signal that aborts kills the helper run (a barge-in or Stop cancels a half-typed plan for real) and says that it may have already acted.
+  async function handsSig(signal, ...args) {
     if (!CAN_RUN) throw new Error('This needs the Roamies app.');
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked. Window commands move or focus things too; the read-only ones don't.
@@ -408,7 +413,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds, ...(ev.do === 'hover' ? { hover: true } : {}) } });
     } : undefined;
     let r;
-    try { r = await runHands(args, { timeout: 120_000, onLine }); } finally { if (acting) ui({ kind: 'hands', on: false }); }
+    try { r = await runHands(args, { timeout: 120_000, onLine, ...(signal ? { signal } : {}) }); } finally { if (acting) ui({ kind: 'hands', on: false }); }
+    if (signal?.aborted && acting) throw new Error(CANCELLED);
     // The helper always ends with a line of JSON, its failures too. Without one it crashed or never started (#238:
     // Python failing to load in the AppImage): that's a failure, never an empty answer that reads as "Done.".
     let res = null;
@@ -437,7 +443,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     const texts = Array.isArray(res.texts) ? res.texts : res.texts ? [String(res.texts)] : [];
     const elsewhere = Array.isArray(res.elsewhere) ? res.elsewhere : res.elsewhere ? [String(res.elsewhere)] : [];
     const appName = win.app ?? t;
-    lastRead = { win: win.id, app: appName, controls, turn };
+    lastRead = { win: win.id, app: appName, controls, turn, title: win.title ?? '' };
     const others = (all?.windows ?? []).filter((w) => w.app === appName && w.id !== win.id).length;
     const head = `${appName}${win.title ? ` — ${win.title}` : ''}${others ? ` (front window; ${appName} has ${others} more, which draw with text also searches)` : ''}`;
     if (!controls.length && !texts.length) return `${head}\n${res.note || 'No accessibility tree was available and no text was read from it (OCR found nothing). Use take_screenshot and click_at, or click_text with the visible words.'}`;
@@ -897,6 +903,86 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     finally { fs.unlink(file).catch(() => {}); }
   }
 
+  // ---------- typing rules (act_in_app) ----------
+  const isTyping = (s) => ['fill', 'type', 'paste'].includes(s.do) && typeof s.text === 'string' && s.text !== '';
+  const FOCUS_MISS = /isn't in a text field|not in a text field|cursor isn't|no text field is focused/i;
+  const DEFINITE_MISS = /no text field called|no visible text|couldn't put the cursor|password field|can't be typed in|no matching window|more than one field|not an act_in_app step/i;
+  // Plan steps for typing: an earlier attempt at the same text is read back first; Google Docs gets its body (not its title); a pasted text is checked.
+  async function prepareTyping(mapped, { t, spec, asked, target }) {
+    const notes = [];
+    if (!mapped.some(isTyping)) return { steps: mapped, notes };
+    const title = lastRead?.turn === turn && lastRead.title ? lastRead.title : '';
+    const docs = /google docs|docs\.google\.com/i.test(`${title} ${asked}`);
+    let steps = mapped;
+    if (docs) {
+      const loc = await hands('locate', spec === 'front' || spec.startsWith('window:') ? spec : spec).catch(() => null);
+      const b = loc?.window?.bounds;
+      const titleField = /^(rename|title|document title|doc title|name|file name)\b/i;
+      let clicked = false;
+      steps = [];
+      for (const s of mapped) {
+        const body = s.do === 'type' || (s.do === 'fill' && !titleField.test(String(s.field ?? '')));
+        if (isTyping(s) && body && Array.isArray(b) && b.length === 4) {
+          // The document body has no accessibility text field (only the title does): click into the page, then paste there.
+          if (!clicked) { const x = Math.round(b[0] + b[2] * 0.5), y = Math.round(b[1] + b[3] * 0.55); steps.push({ do: 'click_at', x, y, global: true, rel: [x - b[0], y - b[1]] }); clicked = true; }
+          steps.push({ ...s, do: 'paste', field: s.field ?? 'body' });
+          notes.push('(Google Docs: I clicked into the document body and pasted there, not into the title.)');
+        } else steps.push(s);
+      }
+    }
+    for (const s of [...steps]) {
+      if (!isTyping(s)) continue;
+      const state = ledger.check(target, s.field ?? '', s.text);
+      if (!state) continue;
+      const seen = blobOfRead(await hands('ui', spec).catch(() => null));
+      // Readable: its text shows, or the very field (by label, or the focused one) is listed, so an empty value really is empty.
+      const want = String(s.field ?? '').toLowerCase();
+      const readable = !!seen.blob.trim() || seen.controls.some((c) => (s.do === 'fill' && want ? String(c.label ?? '').toLowerCase().includes(want) : c.focused === true));
+      if (seen.blob.trim() && countIn(seen.blob, probeOf(s.text)) > 0) {
+        steps = steps.filter((x) => x !== s);
+        notes.push(`Not typed again: "${probeOf(s.text).slice(0, 40)}" is already in ${asked}. An earlier attempt did land.`);
+      } else if (!readable) {
+        return { stop: `Not typed again: that same text was already sent to ${asked} a moment ago (${state === 'uncertain' ? 'the attempt was cancelled or never confirmed' : 'it just reported success'}), and I cannot read the window to see whether it landed. Take a screenshot or read_window, and only type it again if it is missing. Never retype blindly.` };
+      } else ledger.clear(target, s.field ?? '', s.text); // readable and the text is not there: typing it is right
+    }
+    if (!steps.some((s) => s.do !== 'click_at' && s.do !== 'wait')) return { stop: notes.join(' ') || 'Nothing left to type.' };
+    return { steps, notes };
+  }
+  // Long text, or a place where keystrokes don't reach (Google Docs, a web page): clipboard, cmd+v, read back. The clipboard is put back when it held text.
+  async function pasteStep(s, { t, spec, ctx }) {
+    const text = String(s.text ?? '');
+    if (!text) return 'Nothing to paste.';
+    if (text.length > 20_000) return 'That is too long to paste in one go (up to 20,000 characters). Split it into parts.';
+    if (hasSensitiveNumber(text)) return 'That text looks like a card or ID number, so I did not paste it.';
+    const seen = await hands('ui', spec, 'controls').catch((e) => ({ error: String(e?.message ?? e) }));
+    if (seen.error) return `I couldn't look at ${t}: ${seen.error}`;
+    const win = seen.window ?? null, app = win?.app ?? (t === 'front' ? 'the front window' : t);
+    if (win && isPrivateFront({ app, windowTitle: win.title, url: win.url, path: win.path }, (p) => checkRead(p, HOME).level === BLOCK)) return `I won't paste into that ${app} window: it holds passwords, secrets or sign-in details.`;
+    const who = instinctCtx();
+    if (who.unattended) return `Nobody is here to say yes, so I held this: paste ${text.length} characters into ${app}. It runs only when ${userName} is back and says yes.`;
+    // A mission asks once per fill (never a class, never a grant); in the chat he just asked for it out loud.
+    if (who.missionId && who.missionId !== 'chat') {
+      const shown = text.length > 60 ? `${text.slice(0, 57)}…` : text;
+      const answer = await ask({ placeholder: `Type "${shown}" into the "${s.field ?? 'document'}" field in ${app}? (${text.length} characters, pasted; I will not press Return or submit.)`, choices: ['Allow', "Don't allow"], always: true, once: true }, ctx?.signal);
+      if (!(answer === true || isYes(answer))) return `${userName} said no, so I pasted nothing.`;
+    }
+    agentChangesScreen();
+    const id = win?.id;
+    const winSpec = id != null ? `window:${id}` : spec;
+    const key = (combo) => handsSig(ctx?.signal, 'act', JSON.stringify({ ...(id != null ? { window: /^\d+$/.test(String(id)) ? Number(id) : id } : {}), steps: [{ do: 'key', key: combo }] }));
+    const r = await pasteInto({ read: () => hands('ui', winSpec), key, text });
+    if (r.verdict === 'failed') return r.clip;
+    return `${typedVerdictText(r.verdict, app)}${r.clip}${r.tries > 1 ? ' (needed one retry after the first paste did not show.)' : ''}`;
+  }
+  // A failed typing step: say which text fields do exist, so the next try names a real one (or uses an id) instead of a guessed placeholder.
+  async function explainTyping(err, { spec, ctx }) {
+    const m = String(err?.message ?? err);
+    if (ctx?.signal?.aborted || !/no text field called|no visible text|couldn't put the cursor/i.test(m)) return err;
+    const seen = await hands('ui', spec, 'controls').catch(() => null);
+    const fields = (Array.isArray(seen?.controls) ? seen.controls : []).filter((c) => /field$|area$|combo box$/.test(String(c.role ?? ''))).slice(0, 8).map((c) => `${c.id} ${c.role}${c.label ? ` "${c.label}"` : ''}`);
+    return new Error(`${m} ${fields.length ? `Text fields I can see there: ${fields.join(', ')}. Use one by its id (act_in_app fill with id) or its exact label, not a placeholder guessed from a picture.` : 'I can see no text fields there through accessibility: click into the field (click_text or click_at on a fresh screenshot) and then paste.'}`);
+  }
+
   const wsNow = () => { try { return workspaces.activeId(); } catch { return 'everyday'; } };
   const tools = [
     {
@@ -1026,7 +1112,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           steps: z.preprocess((v) => { const x = unjson(v); return x && typeof x === 'object' && !Array.isArray(x) ? [x] : x; }, z.array(z.object({
             // read_window and take_screenshot aren't steps (the result already shows the window), but models put them
             // in anyway; they're dropped instead of failing the whole call.
-            do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'click_at', 'hover', 'wait', 'tab', 'workspace', 'open_tab', 'close_tab', 'move_tab', 'workspace_create', 'workspace_rename', 'read_window', 'take_screenshot', 'screenshot']),
+            do: z.enum(ACT_DOS),
             id: z.number().int().optional(), field: z.string().optional(), text: z.string().optional(), option: z.string().optional(), near: z.string().optional(),
             key: z.string().optional(), direction: z.enum(['down', 'up', 'left', 'right']).optional(), amount: z.number().int().optional(), to_end: z.boolean().optional(),
             x: z.number().optional(), y: z.number().optional(), seconds: z.number().optional(),
@@ -1100,10 +1186,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
             }
             delete s.label;
           }
+          const runSteps = async (list) => {
           // macOS and Windows ids are numbers; Linux (Hyprland) ids are hex strings. Keep each helper's shape.
           const winId = t.startsWith('window:') ? t.slice(7) : '';
-          const plan = { steps: mapped, ...(t === 'front' ? {} : t.startsWith('window:') ? { window: /^\d+$/.test(winId) ? Number(winId) : winId } : { app: t }) };
-          const act = () => hands('act', JSON.stringify(plan));
+          const plan = { steps: list, ...(t === 'front' ? {} : t.startsWith('window:') ? { window: /^\d+$/.test(winId) ? Number(winId) : winId } : { app: t }) };
+          const act = () => handsSig(ctx?.signal, 'act', JSON.stringify(plan));
           let res;
           try {
             try { res = await act(); }
@@ -1117,7 +1204,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
               res = await act();
             }
           } finally {
-            if (lastShot && mapped.some((s) => s.do !== 'wait')) lastShot.used = true;
+            if (lastShot && list.some((s) => s.do !== 'wait')) lastShot.used = true;
           }
           return finish(res);
           function finish(res) {
@@ -1128,9 +1215,39 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
             const done = (Array.isArray(res.done) ? res.done : []).map((d) => (/^(clicked|click|pressed|press)\b/i.test(String(d)) ? `${d} (${NOT_CHECKED})` : d));
             const controls = Array.isArray(res.controls) ? res.controls : [];
             if (!controls.length) return `In ${appName}: ${done.join(', ') || NOT_CHECKED}.`;
-            lastRead = { win: win.id, app: appName, controls, turn };
+            lastRead = { win: win.id, app: appName, controls, turn, title: win.title ?? '' };
             return `In ${appName}: ${done.join(', ') || NOT_CHECKED}.\nNow showing: ${win.title || appName}\n${controlList(controls, res.texts)}`;
           }
+          };
+          // ---- typing: no blind repeats, Docs body, paste ----
+          const lkey = t.startsWith('window:') ? t : `app:${t}`;
+          const prep = await prepareTyping(mapped, { t, spec, asked, target: lkey });
+          if (prep.stop) return prep.stop;
+          const typingSteps = prep.steps.filter(isTyping);
+          for (const s of typingSteps) ledger.note(lkey, s.field ?? '', s.text, 'uncertain'); // until a result says it landed, it may have
+          const outs = [...prep.notes];
+          const execSeg = async (seg) => {
+            try { return await runSteps(seg); } catch (e) {
+              // After a click in a web page the keyboard helper doesn't see a text field (the page area is not editable to it): paste instead, once.
+              const i = seg.findIndex((s) => s.do === 'type' && s.text);
+              if (i < 0 || !FOCUS_MISS.test(String(e?.message ?? e)) || ctx?.signal?.aborted) throw e;
+              const parts = ["(the typing helper doesn't see a text field there, so I pasted instead)"];
+              for (const s of seg.slice(i)) parts.push(s.do === 'type' ? await pasteStep({ ...s, do: 'paste' }, { t, spec, ctx }) : await runSteps([s]));
+              return parts.join('\n');
+            }
+          };
+          try {
+            let seg = [];
+            const flush = async () => { if (seg.length) outs.push(await execSeg(seg)); seg = []; };
+            for (const s of prep.steps) { if (s.do === 'paste') { await flush(); outs.push(await pasteStep(s, { t, spec, ctx })); } else seg.push(s); }
+            await flush();
+          } catch (err) {
+            const m = String(err?.message ?? err);
+            if (DEFINITE_MISS.test(m)) for (const s of typingSteps) ledger.clear(lkey, s.field ?? '', s.text); // nothing was typed: a retry is fine
+            throw await explainTyping(err, { spec, ctx });
+          }
+          for (const s of typingSteps) ledger.note(lkey, s.field ?? '', s.text, 'ok');
+          return outs.join('\n');
         },
       },
       {
@@ -1184,7 +1301,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           const id = String(first.win.id);
           const plan = { window: /^\d+$/.test(id) ? Number(id) : id, steps: [{ do: 'fill', field: first.label, text, plain: true }] };
           try {
-            await hands('act', JSON.stringify(plan));
+            await handsSig(ctx?.signal, 'act', JSON.stringify(plan));
           } catch (e) {
             const m = String(e?.message ?? e);
             if (/password/i.test(m)) return `"${first.label}" in ${app} is a password field, and I never type into those.`;
