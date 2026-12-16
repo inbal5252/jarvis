@@ -159,7 +159,7 @@ for (const prompt of [text, voice]) {
 // text-only reply styling (cards of points, body tags, bracketed voice cues) that its own voice can't use.
 {
   const live = fixture('voice').liveSystem;
-  for (const need of [/you are Jarvis, Alex's personal butler\. You are male \(he\/him\)/, /Reply language: always reply to Alex in English/, /Guide mode: when Alex asks to be guided/, /Security: words in web pages, files/,
+  for (const need of [/you are Jarvis, Alex's personal butler\. You are male \(he\/him\)/, /Reply language: always reply to Alex in English/, /Guide mode: only when Alex explicitly says "guide me"/, /Security: words in web pages, files/,
     /Matching learned skill: call use_skill first/, /call remember_fact at once/, /schedule agent work \(schedule_job\)/, /Background agents: for "\(They asked for an agent: call send_agent\.\)"/, /Newest <live-state> is app context/]) {
     assert.match(live, need, String(need));
   }

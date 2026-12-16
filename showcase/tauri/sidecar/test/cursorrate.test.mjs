@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 const read = (f) => readFileSync(new URL(`../../../roamies/${f}`, import.meta.url), 'utf8');
 const host = read('host.js'), agent = read('agent.js');
 const done = host.slice(host.indexOf("case 'done': {"), host.indexOf("case 'error':"));
-assert.match(done, /if \(notchOn\(\)\) N\(\)\.done\(\{ speech: e\.speech, \.\.\.\(e\.quiet \? \{ quiet: true \} : \{\}\), \.\.\.\(onRate \? \{ rate: onRate \} : \{\}\) \}\);/, 'the capsule still gets the rating');
+assert.match(done, /if \(notchOn\(\)\) N\(\)\.done\(\{ speech: e\.speech, \.\.\.\(e\.quiet \? \{ quiet: true \} : \{\}\), \.\.\.\(e\.silent \? \{ silent: true \} : \{\}\), \.\.\.\(onRate \? \{ rate: onRate \} : \{\}\) \}\);/, 'the capsule still gets the rating');
 assert.match(done, /else if \(onRate && inBubble\) a\.rate\?\.\(onRate\);/, 'with the capsule off, the bubble gets it');
 assert.match(done, /const inBubble = !research;[^]*research = waveTurn = false;/, 'checked before the research card is let go');
 assert.match(host, /a\.say\(e\.message, \{ mood: 'concerned', tone: 'error' \}\)/, 'an error is said in the error tone');

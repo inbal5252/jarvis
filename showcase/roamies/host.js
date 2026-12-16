@@ -338,7 +338,8 @@
         if (agentish) {
           const p = a.visible ? [a.pos.x, a.pos.y - a.pos.r - 28] : cursor ? [cursor[0] + 30, cursor[1] + 26] : [innerWidth / 2, innerHeight / 3];
           Roamie.agentHome?.hatch(p);
-        } else if (notchOn()) N().begin();
+        } else if (e.silent) { /* a guide check: nobody asked, so no capsule opens or restarts */ }
+        else if (notchOn()) N().begin();
         else if (!listen?.open && !waveTurn) thought = a.think('', { stream: true });
         break;
       // Gemini Live: what the owner said, as the server heard it (the listening bubble, or the notch, shows it).
@@ -462,7 +463,7 @@
         // A request that did something can be rated: Was this right? Yes / No under the reply (the sidecar learns from
         // it), in the capsule or, beside the cursor, in the bubble.
         const onRate = e.rate ? (good) => send({ type: 'feedback', good }) : null;
-        if (notchOn()) N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(onRate ? { rate: onRate } : {}) });
+        if (notchOn()) N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(e.silent ? { silent: true } : {}), ...(onRate ? { rate: onRate } : {}) });
         else if (onRate && inBubble) a.rate?.(onRate);
         if (e.listen) waitThenListen(e.listen);
         reportSaid(e.speech);
