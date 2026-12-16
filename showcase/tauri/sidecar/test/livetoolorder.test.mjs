@@ -56,9 +56,9 @@ assert.ok(['draw', 'click_at', 'pointer_drag', 'act_in_app'].every((n) => SCREEN
   });
   const s = mk(WS), ran = [];
   const ev = await collect(s.turn('point at the save button', { runTool: async (c) => { ran.push(c.name); return { text: 'x' }; } }));
-  assert.deepEqual(ran, []);
+  assert.deepEqual(ran, ['take_screenshot'], 'the draw did not run; a screenshot was taken for it');
   const r = WS.made[0].sent.find((m) => m.toolResponse).toolResponse.functionResponses[0];
-  assert.match(r.response.error, /Call take_screenshot first/);
+  assert.match(r.response.error, /coordinates were not from a screenshot of this turn/);
   assert.equal(ev.find((e) => e.type === 'tool_end').isError, true);
   s.close();
 }

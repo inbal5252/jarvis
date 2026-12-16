@@ -19,6 +19,8 @@
 // - Microphone: audioStart()/sendAudio()/audioEnd() stream 16 kHz PCM as realtimeInput.audio; the server's own activity
 //   detection decides when the owner has finished. turn(null, { audio: true }) then waits for the answer.
 
+import { lookupIntent, normText as normWords, textFromThisTurn, unknownDo } from './actions.mjs';
+
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 // Ephemeral tokens work only on the Constrained endpoint.
 export const LIVE_TOKEN_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
@@ -52,6 +54,7 @@ const CONNECT_MS = 12_000;
 const LOOK_MS = 15_000; // an automatic take_screenshot that has not answered by then is given up on
 const SILENCE_MS = 45_000; // nothing at all from the server during a turn
 const TOOL_WAIT_MS = 10 * 60_000; // a tool may wait on the owner's yes/no
+const FRAME_SETTLE_MS = 400; // Live takes in video at about one frame a second: a picture needs a moment before the answer that depends on it
 const STALE_END_MS = 600; // an empty turnComplete this soon after the send is a leftover of the previous turn (first audio takes ~0.4 s)
 
 /** An error the user can be shown as it is (`live: true`); the key never appears in it. */
@@ -90,6 +93,11 @@ export function needsPicture(name, args) {
 }
 export const STALE_LOOK = /Look again first|before the user's latest message/i; // a tool refused to act on an old picture
 const NEEDS_SHOT = 'You have not looked at his screen this turn, so this was not run. Call take_screenshot first, then redo it using what you see.';
+// Tools that type, fill or paste text: what they were given is remembered when they fail or are cancelled (see failedTyped).
+const TYPING_TOOLS = new Set(['act_in_app', 'type_in_window']);
+const typedTextsOf = (name, args) => (name === 'type_in_window' ? [args?.text] : name === 'act_in_app' ? (Array.isArray(args?.steps) ? args.steps : []).filter((s) => s && ['fill', 'type', 'paste'].includes(s.do)).map((s) => s.text) : []).filter((t) => typeof t === 'string' && t.trim());
+const EFFECTISH = new Set([...TYPING_TOOLS, 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app', 'search_in_app']);
+const CANCELLED_EFFECT = 'Cancelled: he started a new request. If it had already started it may have typed, clicked or run: do not repeat it unless he asks again.';
 
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ');
 // Asks that name the screen, display or window.
@@ -124,7 +132,7 @@ export function screenIntent(words, { camera = false, explicit = false } = {}) {
   return EXPLICIT_ASKS.some((re) => re.test(t)) || (!explicit && !camera && GENERIC_ASKS.some((re) => re.test(t)));
 }
 
-const WHO = "(let me|i'?ll|i will|i'm going to|i am going to|gonna|allow me to)";
+const WHO = "(let me go(?: and)?|let me|i'?ll go(?: and)?|i'?ll|i will|i'm going to|i am going to|going to|gonna|allow me to|i'?m about to)";
 const LOOK_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(look(?! (up|into|for|forward|after|out|around|through))|take a look|have a look|glance|peek|inspect)\\b`);
 const CHECK_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(check|see) (your |the |his )?(screen|display|monitor|window|that|this|it|again)\\b`);
 const NOW_LOOKING = new RegExp(`\\b(inspecting|examining|looking at (your|the) screen|checking (your|the) screen) now\\b|\\b${WHO} (just |quickly |first )?see what(?:'?s| is| was) (there|on (your|the) screen|showing|happening|going on)\\b`);
@@ -135,9 +143,16 @@ export function announcesLook(transcript) {
   const t = norm(transcript);
   return !!t && (LOOK_VERBS.test(t) || CHECK_VERBS.test(t) || IM_LOOKING.test(t) || NOW_LOOKING.test(t) || (WAIT_WORDS.test(t) && /\b(screen|display|window|look at|take a look)\b/.test(t)));
 }
-const ACTION_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(search|look up|look into|look for|see what|open|find|send|create|write|run|play|book|schedule|draft|click|type|launch|pull up|fetch|remind|save|delete|move|call|text|email)\\b|\\bi'?m (looking (into|up|for)|searching|working on)\\b`);
+const ACTION_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(search|look up|look into|look for|see what|open|find|send|create|write|run|play|book|schedule|draft|click|type|launch|pull up|fetch|remind|save|delete|move|call|text|email|enter|paste|fill(?: in)?|press|hit|tap|select|choose|input|quit|close)\\b|\\bi'?m (looking (into|up|for)|searching|working on)\\b`);
 /** True when the model says it will do something (not look at the screen). */
 export function announcesAction(transcript) { const t = norm(transcript); return !!t && !announcesLook(t) && ACTION_VERBS.test(t); }
+const CONDITIONAL = /\b(if you|once you|when you|after you|should you|want me to|would you like|shall i|do you want)\b/;
+/** True when the END of what the model said (its last two sentences, any length) promises an action that nothing has done yet. A conditional offer is not a promise. */
+export function promisesAction(transcript) {
+  const sentences = String(transcript ?? '').trim().split(/(?<=[.!?])\s+/).filter(Boolean).slice(-2).join(' ');
+  const t = norm(sentences);
+  return !!t && !CONDITIONAL.test(t) && announcesAction(t);
+}
 // Past-tense claims of something he did on the Mac ("I clicked it", "I've sent it"): only true when a tool did it.
 const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed)';
 const CLAIM_DID = new RegExp(`\\bi(?:'ve| have)? (?:just |already |now |successfully )?${DID_VERBS}\\b|\\bi (?:just |already |now )?followed (?:the|that|this) link\\b`);
@@ -173,9 +188,9 @@ export class GeminiLive {
    */
   constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
-    modelPrefix = 'models/', connectMs = CONNECT_MS, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, counters = { takeNo: 0, turnNo: 0 } }) {
-    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, counters });
-    this.takeOpen = false; this.takeStampN = 0;
+    modelPrefix = 'models/', connectMs = CONNECT_MS, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, counters = { takeNo: 0, turnNo: 0 } }) {
+    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, counters });
+    this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = '';
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
     this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0; this.takeWs = null; this.shotTurn = null;
   }
@@ -184,6 +199,13 @@ export class GeminiLive {
   set takeNo(v) { this.counters.takeNo = v; }
   get turnNo() { return this.counters.turnNo; }
   set turnNo(v) { this.counters.turnNo = v; }
+
+  /** A promise the model made before he cut in and never kept: said once at the next opportunity (never while an answer is generating), dropped after two minutes. */
+  takeCarry() {
+    const c = this.carry; this.carry = '';
+    if (!c || Date.now() - (this.carryAt ?? 0) > 120_000) return '';
+    return `[Jarvis system note, not said by him: before he cut in you said "${c}" but never did it. If he still wants it, do it now with a tool, or say plainly that you could not. Do not just promise it again.]`;
+  }
 
   get open() { return !!this.ws && this.ws.readyState === 1 && !this.goAway; }
 
@@ -357,7 +379,7 @@ export class GeminiLive {
     if (!this.open || !pcm?.length) return false;
     if (!this.takeOpen) { // a take is starting: his state goes in before it, never while an answer is generating (a clientContent then interrupts it, or lands between a toolCall and its toolResponse)
       this.takeOpen = true;
-      const note = this.turning ? null : this.takeNote?.();
+      const note = this.turning ? null : [this.takeNote?.(), this.takeCarry()].filter(Boolean).join('\n') || null;
       if (note) { this.turnNo++; this.takeStampN = this.turnNo; this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: `${stateStamp(this.turnNo)}\n${note}` }] }], turnComplete: false } }); } else this.takeStampN = 0;
     }
     if (this.manualActivity && !this.act) { this.act = true; this.send({ realtimeInput: { activityStart: {} } }); }
@@ -397,8 +419,15 @@ export class GeminiLive {
   // Answers the model's function calls: one toolResponse per toolCall message, after any pictures (as video frames).
   sendToolResults(results) {
     if (!this.ws || this.ws.readyState !== 1) { this.log('live_toolresult_dropped', { n: results.length, names: results.map((r) => r.name) }); return false; } // also while a goAway socket finishes its answer; never silent
-    for (const r of results) for (const img of r.images ?? []) this.send({ realtimeInput: { video: { mimeType: img.mimeType, data: img.data } } });
-    this.send({ toolResponse: { functionResponses: results.map((r) => ({ id: r.id, name: r.name, response: r.isError ? { error: r.text } : { output: r.text } })) } });
+    let framed = 0;
+    for (const r of results) for (const img of r.images ?? []) { this.send({ realtimeInput: { video: { mimeType: img.mimeType, data: img.data } } }); framed++; }
+    const respond = () => this.send({ toolResponse: { functionResponses: results.map((r) => ({ id: r.id, name: r.name, response: r.isError ? { error: r.text } : { output: r.text } })) } });
+    // Live takes in video at about one frame a second: answering in the same instant lets the model reply before it has seen the picture ("it is blank").
+    if (framed && this.frameSettleMs > 0) {
+      setTimeout(() => { if (this.ws && this.ws.readyState === 1) respond(); else this.log('live_toolresult_dropped', { n: results.length, names: results.map((r) => r.name), late: true }); }, this.frameSettleMs);
+      return true;
+    }
+    respond();
   }
 
   /**
@@ -423,9 +452,27 @@ export class GeminiLive {
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudged = false, claimed = false, acted = false; // acted: a tool other than a look ran and succeeded this turn
+      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, tailStart = 0; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
+      const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
+      // A typing tool that failed or was cancelled: its text is remembered, so a later call can't reuse it for a different request.
+      const markFailed = (c) => { for (const tx of c.typed ?? []) { const k = normWords(tx); if (k && !this.failedTyped.includes(k)) this.failedTyped.push(k); } this.failedTyped.splice(0, Math.max(0, this.failedTyped.length - 10)); };
+      // A screen-dependent step with no screenshot this turn: take one now (so the call is not a wasted round trip), send it, and tell the model to redo the step with it.
+      const autoShot = async (c, entry) => {
+        const call = { id: `auto-shot-${c.id}`, name: 'take_screenshot', args: {} };
+        this.shotTurn = shotToken;
+        let r, timer;
+        try {
+          r = await Promise.race([runTool ? runTool(call, entry.ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] }), new Promise((res) => { timer = setTimeout(() => res({ text: 'The screenshot timed out: it took too long.', isError: true, images: [] }), this.lookMs); })]);
+        } catch (e) { r = { text: String(e?.message ?? e), isError: true, images: [] }; } finally { clearTimeout(timer); }
+        r ??= { text: 'No screenshot came back.', isError: true, images: [] };
+        called.add('take_screenshot'); diag.tools++;
+        if (r.isError) { if (this.shotTurn === shotToken) this.shotTurn = null; return { text: `Not run: you had not looked at his screen this turn, and the screenshot I tried to take failed: ${this.scrub(String(r.text ?? 'unknown error')).slice(0, 200)}. Say so; do not guess where to click.`, isError: true, images: [] }; }
+        r = this.tagShot(r, 'take_screenshot');
+        shotDone = true; shotRan = true; screenDone = true;
+        return { text: `Not run: those coordinates were not from a screenshot of this turn. I took one for you. ${r.text} Redo the step using it, or better by id or visible words (click_text, fill with id), which need no picture.`, isError: true, images: r.images ?? [] };
+      };
       const holding = () => guard && !shotRan && (askedScreen() || (!otherDone && asked())); // he asked about his screen and nothing has looked yet: what the model says is a guess
       // He said he would look at his screen and no look ran this turn (whatever else ran, however the turn ended): one note
       // tells him to call take_screenshot now. true = the note went and the turn goes on.
@@ -445,7 +492,15 @@ export class GeminiLive {
         called.add(c.name); diag.tools++;
         if (SHOT_TOOLS.has(c.name)) self.shotTurn = shotToken; // a screen take is on: no camera frames until the turn is over
         yield { type: 'tool_start', id: c.id, name: c.name, args: c.args ?? {} };
-        const run = needsPicture(c.name, c.args) && !shotDone ? Promise.resolve({ text: NEEDS_SHOT, isError: true, images: [] })
+        entry.typed = typedTextsOf(c.name, c.args);
+        if (c.name === 'open' && c.args?.target) openedTargets.push(String(c.args.target));
+        const words = userWords().trim();
+        const bad = c.name === 'act_in_app' ? unknownDo(c.args?.steps) : null;
+        const stale = entry.typed.length && words ? entry.typed.find((tx) => self.failedTyped.includes(normWords(tx)) && !textFromThisTurn(tx, words)) : null;
+        if (stale) self.log('live_guard', { kind: 'stale_text' });
+        const run = bad ? Promise.resolve({ text: bad, isError: true, images: [] })
+          : stale ? Promise.resolve({ text: `Not typed: "${String(stale).slice(0, 60)}" is the text of an earlier request that failed, and he did not say it this turn (he said: "${words.slice(-120)}"). Ask him what exactly to type; do not reuse the old phrase.`, isError: true, images: [] })
+          : needsPicture(c.name, c.args) && !shotDone ? autoShot(c, entry)
           : runTool ? runTool({ id: c.id, name: c.name, args: c.args ?? {} }, entry.ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
         run.catch((e) => ({ text: String(e?.message ?? e), isError: true, images: [] })).then((r) => inbox.push({ t: 'toolDone', id: c.id, r }));
       };
@@ -467,7 +522,8 @@ export class GeminiLive {
           inbox.dropStale(); // a late end or audio chunk of the last turn would otherwise answer (or end) this one
           await this.pushFrame(); // the model sees the camera as it is now, before the question
           for (const img of images) if (img?.data) this.send({ realtimeInput: { video: { mimeType: img.mimeType || 'image/png', data: img.data } } }); // an attached area, as a frame
-          const sent = note ? `${text}\n${stamp}\n${note}` : text;
+          const extra = [note, this.takeCarry()].filter(Boolean).join('\n');
+          const sent = extra ? `${text}\n${stamp}\n${extra}` : text;
           if (this.textMode === 'realtimeInput') this.send({ realtimeInput: { text: sent } });
           else this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: sent }] }], turnComplete: true } });
           this.sentAt = Date.now();
@@ -481,7 +537,7 @@ export class GeminiLive {
             // A take in flight (or one that just ended) is on this socket: never cut it. A typed turn's old answer is not wanted: close.
             if (!(this.micOn || this.act || Date.now() - this.cutAt < 5000)) this.closeSocket();
             else {
-              if (calls.size && this.ws?.readyState === 1) this.send({ toolResponse: { functionResponses: [...calls].map(([id, c]) => ({ id, name: c.name, response: { error: 'Cancelled: he started a new request.' } })) } });
+              if (calls.size && this.ws?.readyState === 1) this.send({ toolResponse: { functionResponses: [...calls].map(([id, c]) => ({ id, name: c.name, response: { error: EFFECTISH.has(c.name) ? CANCELLED_EFFECT : 'Cancelled: he started a new request.' } })) } });
               if (!this.micOn && !this.act) this.idle = sleepless(setTimeout(() => this.closeSocket(), this.idleMs));
             }
             return;
@@ -506,7 +562,7 @@ export class GeminiLive {
           } else if (it.t === 'toolCancel') {
             for (const id of it.ids) {
               const c = calls.get(id); if (!c) continue;
-              c.ctl.abort(); calls.delete(id); c.group.n--; c.group.held = c.group.held.filter((h) => h.id !== id);
+              c.ctl.abort(); markFailed(c); calls.delete(id); c.group.n--; c.group.held = c.group.held.filter((h) => h.id !== id);
               if (SHOT_TOOLS.has(c.name)) c.group.shots--;
               yield { type: 'tool_end', id, name: c.name, isError: true, result: 'Cancelled.', ms: Date.now() - c.started };
               yield* settle(c.group, inbox); // what waited for it goes now, and the others' results are sent if it was the last one out
@@ -522,13 +578,19 @@ export class GeminiLive {
             if (SHOT_TOOLS.has(c.name)) { c.group.shotsDone++; if (!it.r.isError) { shotDone = true; staleLook = false; } }
             else if (it.r.isError && STALE_LOOK.test(String(it.r.text ?? ''))) staleLook = true; // it acted on an old picture: look again once
             if (!it.r.isError && !SCREEN_TOOLS.has(c.name) && !SHOT_TOOLS.has(c.name) && !NEUTRAL_TOOLS.has(c.name)) acted = true;
+            tailStart = held.length + transcript.length + modelText.length + 2; // what he says from here on is after this tool
+            if (TYPING_TOOLS.has(c.name) && c.typed?.length) {
+              if (it.r.isError) { markFailed(c); it.r = { ...it.r, text: `${it.r.text}
+That attempt is over: do not reuse its text unless he says it again.` }; }
+              else this.failedTyped = this.failedTyped.filter((k) => !c.typed.some((tx) => normWords(tx) === k));
+            }
             yield { type: 'tool_end', id: it.id, name: c.name, isError: !!it.r.isError, result: it.r.text, ms: Date.now() - c.started };
             c.group.done.push({ id: it.id, name: c.name, ...it.r });
             yield* settle(c.group, inbox);
           }
           else if (it.t === 'end') {
             if (it.interrupted && !got && Date.now() - this.sentAt < this.staleEndMs) continue; // an interrupt of the old answer, not of this one
-            if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) c.ctl.abort(); calls.clear(); if (!this.micOn && promiseNote(`${held} ${transcript} ${modelText}`)) { diag.interrupted = false; diag.ended = 'abort'; continue; } if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
+            if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) { c.ctl.abort(); markFailed(c); } calls.clear(); { const tail0 = `${held} ${transcript} ${modelText}`.slice(tailStart); if (promisesAction(tail0)) { this.carry = tail0.trim().slice(-160); this.carryAt = Date.now(); } } if (!this.micOn && promiseNote(`${held} ${transcript} ${modelText}`)) { diag.interrupted = false; diag.ended = 'abort'; continue; } if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
             if (calls.size) continue; // not over while a tool is still running
             if (!got && !modelText && Date.now() - this.sentAt < this.staleEndMs) continue; // empty and too early to be this turn's: a leftover
             if (guard && !signal?.aborted) {
@@ -559,6 +621,7 @@ export class GeminiLive {
                 } else {
                   this.log('live_guard', { kind: 'auto_look', screenIntent: intent });
                   for (const img of r.images ?? []) if (img?.data) this.send({ realtimeInput: { video: { mimeType: img.mimeType || 'image/png', data: img.data } } });
+                  if (this.frameSettleMs > 0) await new Promise((res) => setTimeout(res, this.frameSettleMs));
                   sendNote(staleLook ? "[Jarvis system note, not said by him: a step failed because it used an old picture of his screen. The current screenshot just arrived as live video and is fresh. Redo the step using only what is visible in it; if it cannot be done, say so. Do not say you are about to look again.]"
                     : "[Jarvis system note, not said by him: you had not looked at his screen. The current screenshot just arrived as live video. Answer his last question using only what is visible in it. If something is unreadable or missing say so; never guess. Do not say you are about to look again.]");
                   staleLook = false;
@@ -566,10 +629,20 @@ export class GeminiLive {
                 continue;
               }
               if (promiseNote(said)) continue; // a promise to look that no look kept (other tools may have run): once
-              if (!nudged && !called.size && said.trim().length <= 160 && announcesAction(said)) {
-                nudged = true;
-                this.log('live_guard', { kind: 'nudge', screenIntent: intent });
-                sendNote('[system note: you said you would do something but called no tool. Call the tool now, or say plainly that you cannot.]');
+              // He asked to look something up in an app: opening it, or an answer from memory, is not the lookup.
+              const lk = lookupIntent(userWords());
+              if (lk && !lookNudged && openedTargets.some((o) => { const a = normWords(o), b = normWords(lk.app); return a && b && (a.includes(b) || b.includes(a)); }) && !['act_in_app', 'search_in_app', 'type_in_window'].some((n) => called.has(n))) {
+                lookNudged = true;
+                this.log('live_guard', { kind: 'lookup_nudge' });
+                sendNote('[system note: he asked you to look that up in the app on his screen. Opening the app was not the lookup, and an answer from memory is not either. Call search_in_app with the app and his query now, then tell him what the app shows. If it fails, say exactly what failed.]');
+                continue;
+              }
+              // He said he would do something and nothing was done after that (also when another tool ran earlier in the turn): up to two nudges, then he is told it was not done.
+              const tail = said.slice(Math.min(tailStart, said.length));
+              if (nudges < 2 && promisesAction(tail)) {
+                nudges++;
+                this.log('live_guard', { kind: 'nudge', n: nudges, screenIntent: intent });
+                sendNote(nudges === 1 ? '[system note: you said you would do something but called no tool after that. Call the tool now, or say plainly that you cannot.]' : '[system note: you still did nothing. Say in one short sentence that you could not do it and why, and what he can do instead. Do not promise it again.]');
                 continue;
               }
               // He said he did something (clicked, opened, sent...) and no tool succeeded this turn: it is not true. Any length.
@@ -579,6 +652,7 @@ export class GeminiLive {
                 sendNote('[system note: no tool ran for that; do not say you did it. Say plainly that you have not done it yet, or call the tool now.]');
                 continue;
               }
+              if (nudges >= 2 && promisesAction(tail)) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I wasn't able to do that." }; }
             }
             if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got });
             diag.ended = 'end';

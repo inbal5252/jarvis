@@ -119,12 +119,12 @@ assert.equal(needsPicture('window_control', { action: 'close' }), false);
     const s = mk(WS), ran = [];
     await collect(s.turn('do it', { runTool: async (c) => { ran.push(c.name); return { text: 'ran' }; }, ...extra }));
     s.close();
-    return ran.length === 1;
+    return ran.length === 1 && ran[0] === name;
   };
   assert.equal(await run('draw', { beats: [{ marks: [{ at: { text: 'Save' } }] }] }), true);
   assert.equal(await run('act_in_app', { steps: [{ do: 'click_text', text: 'Save' }] }), true);
   assert.equal(await run('window_control', { action: 'close' }), true);
-  assert.equal(await run('click_at', { x: 5, y: 6 }), false);
+  assert.equal(await run('click_at', { x: 5, y: 6 }), false, 'click_at is not run without a screenshot: one is taken for it instead'); // see test/actionsguard.test.mjs
   assert.equal(await run('click_at', { x: 5, y: 6 }, { images: [{ mimeType: 'image/png', data: 'AREA' }] }), true, 'a circled area counts as looked');
 }
 
