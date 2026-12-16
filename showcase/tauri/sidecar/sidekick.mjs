@@ -841,7 +841,8 @@ function speakMissionAsk(opts) {
     if (!q) return false;
     const line = q.length > 160 ? `${q.slice(0, 159).trimEnd()}…` : q;
     speakLine(config.replies === 'voice' ? line : `${line} Say yes or no.`, 'concerned');
-    return config.replies === 'voice';
+    // Under Live the question is read aloud but does NOT count as "heard": Live talks about other things too, so a bare yes there must not approve it ("allow <class>" still works).
+    return config.replies === 'voice' && !live.on && !onLiveModel();
   } catch { return false; /* speaking is a bonus; never blocks the question */ }
 }
 // A mission's yes/no goes through the same prompt as every other "always ask" (showAsk: buttons, spoken, answerable by voice).

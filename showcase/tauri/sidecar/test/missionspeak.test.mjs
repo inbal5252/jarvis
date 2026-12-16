@@ -61,4 +61,11 @@ for (const o of [{ liveOn: true }, { liveModel: true }]) {
   const c = rig({ ask: async () => 'yes' });
   assert.equal(await c.missionAsk(opts('Send?')), true);
 }
+// I-2: the return value says whether a bare yes may answer: true only with spoken replies and no Live.
+{
+  const code2 = `${code}\nspeakMissionAsk`;
+  const mk = (o) => runInNewContext(code2, { ask: async () => 'Allow', isYes, missions: { setAwaiting() {} }, config: { replies: 'voice' }, live: { on: !!o.liveOn }, onLiveModel: () => !!o.liveModel, speakLine: () => {} });
+  assert.equal(mk({})(opts('Send?')), true);
+  assert.equal(mk({ liveOn: true })(opts('Send?')), false); assert.equal(mk({ liveModel: true })(opts('Send?')), false);
+}
 console.log('missionspeak tests: passed');

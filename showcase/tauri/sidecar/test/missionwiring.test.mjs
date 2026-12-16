@@ -65,7 +65,7 @@ function adapter(askFn) {
   const text = build({ replies: 'text' }); await text.fn(q);
   assert.equal(text.seen().mission.spokenAt, null, 'a bubble is not "spoken aloud"');
   const live = build({ replies: 'voice', liveOn: true }); await live.fn(q);
-  assert.equal(live.spoke.length, 1, 'still read aloud while Live is on (M5)'); assert.ok(live.seen().mission.spokenAt > 0);
+  assert.equal(live.spoke.length, 1, 'still read aloud while Live is on (M5)'); assert.equal(live.seen().mission.spokenAt, null, 'but not "heard": a bare yes under Live cannot answer it (I-2)');
   assert.equal(q.mission.spokenAt, undefined, 'the caller\'s object is not mutated');
 }
 
