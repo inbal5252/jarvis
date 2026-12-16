@@ -58,7 +58,7 @@ await assert.rejects(createTools({ ...base, allowActions: () => false, workdir: 
 await assert.rejects(tool.execute({ source: path.join(dir, 'gone.pdf'), notes: [note] }, {}), /no file at/);
 
 // No qpdf: an honest, actionable message (runner that always fails).
-await assert.rejects(annotatePdf({ source: path.join(dir, 'x.pdf'), out: path.join(dir, 'y.pdf'), notes: [note], runner: async () => ({ err: Object.assign(new Error('nope'), { code: 'ENOENT' }), stdout: '', stderr: '' }) }), /needs qpdf.*brew install qpdf/);
+await assert.rejects(annotatePdf({ source: path.join(dir, 'x.pdf'), out: path.join(dir, 'y.pdf'), notes: [note], locate: () => null }), /qpdf is not installed\. Install it with: brew install qpdf/);
 
 if (!(await findQpdf())) console.log('annotate: real-PDF checks skipped (qpdf is not installed here; they need the Mac with qpdf)');
 else {

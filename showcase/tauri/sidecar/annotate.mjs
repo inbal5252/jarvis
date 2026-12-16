@@ -2,7 +2,7 @@
 // QDF text by qpdf (already the tool the Mac uses for PDFs; no npm dependency): new annotation objects are added to
 // the pages, qpdf writes the result. Images are not supported here (no image library is a declared dependency).
 import { execFile } from 'node:child_process';
-import { constants } from 'node:fs';
+import fs, { constants } from 'node:fs';
 import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -88,14 +88,32 @@ export function noteObjects(note, W, H, first, font, lost) {
   return { objs: [ap, annot] };
 }
 
-/** Where qpdf is: PATH first, then the usual Homebrew places. null when it isn't installed. */
-export async function findQpdf(runner = exec) {
-  for (const c of ['qpdf', '/opt/homebrew/bin/qpdf', '/usr/local/bin/qpdf']) {
-    const r = await runner(c, ['--version']);
-    if (!r.err) return c;
+export const QPDF_MISSING = 'qpdf is not installed. Install it with: brew install qpdf';
+
+/** Where qpdf is. Checked with fs.accessSync(X_OK), in order: $QPDF_BIN (if absolute and executable), /opt/homebrew/bin/qpdf (Apple Silicon),
+ *  /usr/local/bin/qpdf (Intel), then 'qpdf' in the absolute PATH folders (relative and empty entries are skipped). A Finder / menu-bar launch often has no Homebrew in PATH.
+ *  Returns the path, or null when it isn't installed. Runs nothing. `env` and `fs` are injectable for tests. */
+export function qpdfBinary({ env = process.env, fs: fsx = fs } = {}) {
+  const ok = (p) => { try { if (!fsx.statSync(p).isFile()) return false; fsx.accessSync(p, constants.X_OK); return true; } catch { return false; } };
+  if (env.QPDF_BIN && path.isAbsolute(env.QPDF_BIN) && ok(env.QPDF_BIN)) return env.QPDF_BIN;
+  for (const c of ['/opt/homebrew/bin/qpdf', '/usr/local/bin/qpdf']) if (ok(c)) return c;
+  for (const d of String(env.PATH ?? '').split(path.delimiter)) {
+    if (!path.isAbsolute(d)) continue; // '', '.', './', 'bin': never search the current folder
+    const c = path.join(d, 'qpdf');
+    if (ok(c)) return c;
   }
   return null;
 }
+export async function findQpdf() { return qpdfBinary(); }
+
+/** fix-qdf lives next to qpdf (Homebrew installs both in one folder). Returns its absolute path when it is an executable file there, else null
+ *  (the step is then skipped and qpdf rebuilds the xref itself). Never a bare name, so PATH and the current folder are not searched. */
+export function fixQdfBinary(qpdfPath, { fs: fsx = fs } = {}) {
+  if (!qpdfPath || !path.isAbsolute(qpdfPath)) return null;
+  const p = path.join(path.dirname(qpdfPath), 'fix-qdf');
+  try { if (!fsx.statSync(p).isFile()) return null; fsx.accessSync(p, constants.X_OK); return p; } catch { return null; }
+}
+const execStdin = (cmd, args, input) => new Promise((res) => { const c = execFile(cmd, args, { maxBuffer: 64 << 20, encoding: 'buffer', timeout: 60_000, windowsHide: true }, (err, stdout) => res({ err, stdout })); c.stdin?.on('error', () => {}); c.stdin?.end(input); });
 
 const objRe = (n) => new RegExp(`(^|\\n)${n} 0 obj\\n`);
 function objSpan(q, n) {
@@ -118,9 +136,10 @@ function mediaBox(q, pageStart, pageEnd) {
 
 /** Writes `out` (a new file) as a copy of the PDF `source` with the notes on it. Never touches `source`.
  *  Returns { pages, notes, lost } or throws an Error with honest text. */
-export async function annotatePdf({ source, out, notes, runner = exec, qpdf = null }) {
-  qpdf ??= await findQpdf(runner);
-  if (!qpdf) throw new Error('Writing on a PDF needs qpdf, which is not installed here. Install it once (brew install qpdf), then ask again.');
+export async function annotatePdf({ source, out, notes, runner = exec, qpdf = null, locate = qpdfBinary, fixRunner = execStdin }) {
+  if (!path.isAbsolute(String(source)) || !path.isAbsolute(String(out))) throw new Error('annotatePdf needs absolute source and out paths.');
+  qpdf ??= locate();
+  if (!qpdf) throw new Error(QPDF_MISSING);
   const dir = await mkdtemp(path.join(os.tmpdir(), 'annotate-'));
   try {
     const np = await runner(qpdf, ['--show-npages', source]);
@@ -179,7 +198,8 @@ export async function annotatePdf({ source, out, notes, runner = exec, qpdf = nu
     await writeFile(edited, q, 'latin1');
     // fix-qdf rewrites lengths and the xref table when it's there; otherwise qpdf rebuilds the table itself (exit 3 = warnings).
     let from = edited;
-    const fx = await new Promise((res) => { const c = execFile('fix-qdf', [], { maxBuffer: 64 << 20, encoding: 'buffer', timeout: 60_000 }, (err, stdout) => res({ err, stdout })); c.stdin?.on('error', () => {}); c.stdin?.end(q.length ? Buffer.from(q, 'latin1') : ''); });
+    const fixBin = fixQdfBinary(qpdf);
+    const fx = fixBin ? await fixRunner(fixBin, [], q.length ? Buffer.from(q, 'latin1') : '') : { err: new Error('no fix-qdf'), stdout: null };
     if (!fx.err && fx.stdout?.length) { await writeFile(fixed, fx.stdout); from = fixed; }
     const r2 = await runner(qpdf, [from, result]);
     if (r2.err && r2.err.code !== 3) throw new Error(`I couldn't save the annotated copy (${r2.stderr.trim().split('\n')[0] || 'qpdf failed'}).`);
