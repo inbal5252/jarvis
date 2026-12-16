@@ -542,6 +542,7 @@
       mount();
       const a = e.agent;
       if (e.type === 'hatch_off') return endHatch();
+      if (e.type === 'launch' && a?.id) retired.delete(a.id);
       if (!a?.id || retired.has(a.id)) return;
       let row = rows.get(a.id);
       // A failed row never comes back to life through a late update (a new attempt is a new agent, or a launch).

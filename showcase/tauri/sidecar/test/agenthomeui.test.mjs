@@ -170,6 +170,8 @@ const LONG = 'Got stuck (nothing happened for 3 minutes)';
   // a failed row's state never goes back to working through an update
   home.event({ type: 'update', agent: A({ id: 'a2', state: 'working' }) });
   assert.deepEqual(states(), ['failed']);
+  home.event({ type: 'launch', agent: A({ id: 'a1', state: 'working' }) });
+  assert.deepEqual(states(), ['failed', 'working'], 'a retired id launched again is shown (it was not stuck in the retired set)');
   // the sidecar restarted: no mission runs any more, so nothing is "retrying" for ever (a reset clears every running mission)
   home.event({ type: 'fail', agent: A({ id: 'a9', step_id: 's9', state: 'failed', reason: LONG }) });
   home.mission({ phase: 'start', mission: 'm-7' });
