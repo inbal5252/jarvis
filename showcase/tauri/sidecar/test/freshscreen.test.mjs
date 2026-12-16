@@ -185,7 +185,8 @@ assert.equal(screenIntent('what am I doing at the moment', { camera: true }), tr
 assert.equal(screenIntent('what am I doing on my screen', { camera: true }), true);
 assert.equal(screenIntent('what are we working on on screen', { camera: true }), true);
 assert.equal(screenIntent('what do you see', { camera: true }), false); // may be what he holds up
-for (const w of ['what am I doing wrong', 'what are we doing for dinner', 'what am I doing tomorrow', 'what am I working on this week', 'what am I doing with my life', 'what are we working on', 'what am I doing here', 'what am I doing'])
+assert.equal(screenIntent('what am I doing', { camera: true }), false); // bare: only with the camera off (livescreen)
+for (const w of ['what am I doing wrong', 'what are we doing for dinner', 'what am I doing tomorrow', 'what am I working on this week', 'what am I doing with my life', 'what am I doing here'])
   for (const opts of [{ camera: true }, { camera: false }, { camera: false, explicit: true }])
     assert.equal(screenIntent(w, opts), false, `${w} ${JSON.stringify(opts)}`);
 
