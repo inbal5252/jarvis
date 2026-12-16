@@ -143,6 +143,22 @@ assert.equal(A.clipboardIsText('«class PNGf», 5000'), false);
   assert.equal(readState().field, 'hello world', 'typed once, not "hello worldhello world"');
   assert.match(r.text, /Not typed again|already in/);
 }
+// Round 2: the first attempt addressed the app as "front" / "browser" with no read_window before it; after the cancel the model reads and retries.
+for (const addr of ['front', 'browser']) {
+  reset({ delay: 4000 });
+  const m = make();
+  const ac = new AbortController();
+  const first = live(m, { target: addr, steps: [{ do: 'type', text: 'hello world' }] }, ac.signal);
+  await new Promise((r) => setTimeout(r, 800));
+  ac.abort(); await first;
+  await new Promise((r) => setTimeout(r, 300));
+  state({ field: 'hello world' });
+  await m.tools.find((t) => t.name === 'read_window').execute({ target: addr }, {});
+  const n0 = acts().length;
+  await live(m, { target: addr, steps: [{ do: 'type', text: 'hello world' }] });
+  assert.equal(acts().length, n0, `${addr}: no second type after read_window`);
+  assert.equal(readState().field, 'hello world', `${addr}: typed once`);
+}
 // Cancelled, the field is readable and the text is NOT there (nothing landed): the retry types it.
 {
   reset({ delay: 0 });
