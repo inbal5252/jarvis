@@ -214,6 +214,8 @@
   const webStatus = (anim) => (anim.variant === 'fetch' && anim.detail ? `Reading ${anim.detail}` : 'Searching the web');
   const jobs = [];
   let current = null;
+  // A guide check turn (silent): nothing of it reaches the capsule, from its start to its done or error.
+  let silentTurn = false;
   const MOODS = { hype: 'happy', wave: 'happy', upset: 'annoyed', remind: 'concerned', motivate: 'determined' };
   // Notch mode (notch.js): the turn plays in the capsule at the notch instead of beside the cursor.
   const notchOn = () => !!Roamie.notch?.enabled;
@@ -313,7 +315,7 @@
     if (e.type === 'start') { cancelled = false; listenTake++; }
     if (cancelled && e.type !== 'ink_clear' && e.type !== 'ink_stale') {
       if (e.type === 'done' || e.type === 'error') {
-        responding = cancelled = research = waveTurn = false;
+        responding = cancelled = research = waveTurn = silentTurn = false;
         a.working?.(false); endTalk();
         if (agentish) { agentish = false; Roamie.agentHome?.hatchOff(); }
         for (const j of [current, ...jobs]) if (j && j.result === undefined) settle(j.id, true);
@@ -335,10 +337,12 @@
         lastHeard = heard ?? lastHeard; heard = null;
         research = false; fromWeb = false; spoken = '';
         agentish = !!e.agentish;
+        silentTurn = !!e.silent;
         if (agentish) {
           const p = a.visible ? [a.pos.x, a.pos.y - a.pos.r - 28] : cursor ? [cursor[0] + 30, cursor[1] + 26] : [innerWidth / 2, innerHeight / 3];
           Roamie.agentHome?.hatch(p);
-        } else if (notchOn()) N().begin();
+        } else if (e.silent) { /* a guide check: nobody asked, so no capsule opens or restarts */ }
+        else if (notchOn()) N().begin();
         else if (!listen?.open && !waveTurn) thought = a.think('', { stream: true });
         break;
       // Gemini Live: what the owner said, as the server heard it (the listening bubble, or the notch, shows it).
@@ -346,13 +350,14 @@
         if (notchOn()) N().heard(e.text); else (listen ?? heard ?? lastHeard)?.set?.(e.text);
         break;
       case 'thinking':
+        if (silentTurn) break;
         if (notchOn()) { if (!research && !agentish) N().think(e.text); break; }
         if (speech || listen?.open || research || agentish || (waveTurn && !a.visible)) break;
         if (!thought) thought = a.think('', { stream: true, quiet: true });
         thought.append(e.text);
         break;
       case 'text': {
-        if (listen?.open) break;
+        if (listen?.open || silentTurn) break;
         if (research) {
           if (research === 'looking') { research = 'writing'; panel()?.status('Writing it up'); }
           panel()?.append(e.text);
@@ -395,7 +400,7 @@
         break;
       }
       case 'tool':
-        if (listen?.open) break;
+        if (listen?.open || silentTurn) break;
         // Tools with nothing to show (listing commitments) don't interrupt the bubble.
         if (!e.anim) break;
         if (notchOn()) {
@@ -418,7 +423,7 @@
       // A drawing's next segment (beats with their places already on screen), or clearing what's drawn.
       case 'draw':
         endTalk();
-        if (notchOn()) N().yieldTo('Showing you');
+        if (notchOn() && !silentTurn) N().yieldTo('Showing you');
         Roamie.ink?.play(e);
         break;
       case 'ink_clear': Roamie.ink?.clear(e); break;
@@ -462,13 +467,16 @@
         // A request that did something can be rated: Was this right? Yes / No under the reply (the sidecar learns from
         // it), in the capsule or, beside the cursor, in the bubble.
         const onRate = e.rate ? (good) => send({ type: 'feedback', good }) : null;
-        if (notchOn()) N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(onRate ? { rate: onRate } : {}) });
+        const wasSilent = silentTurn; silentTurn = false;
+        if (wasSilent) { /* a guide check: the capsule was never opened for it */ }
+        else if (notchOn()) N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(e.silent ? { silent: true } : {}), ...(onRate ? { rate: onRate } : {}) });
         else if (onRate && inBubble) a.rate?.(onRate);
         if (e.listen) waitThenListen(e.listen);
         reportSaid(e.speech);
         break;
       }
-      case 'error':
+      case 'error': {
+        const wasSilent = silentTurn; silentTurn = false;
         dropAutoListen();
         responding = false;
         a.working?.(false);
@@ -478,10 +486,12 @@
         endTalk();
         reportSaid(e.speech);
         for (const j of [current, ...jobs]) if (j && j.result === undefined) settle(j.id, true);
-        if (capR()) N().fail(e.message, e.speech);
+        if (wasSilent) { /* a guide check failed: nobody asked, nothing to show */ }
+        else if (capR()) N().fail(e.message, e.speech);
         else if (notchOn()) N().close();
         else a.say(e.message, { mood: 'concerned', tone: 'error' });
         break;
+      }
     }
   }
 

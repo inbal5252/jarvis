@@ -817,7 +817,9 @@
       if (!st.folded && st.mode !== 'talk') setMode('reply', 'Answering');
       render(); show();
     },
-    done({ speech, rate: onRate, quiet } = {}) {
+    done({ speech, rate: onRate, quiet, silent } = {}) {
+      // A guide check that said nothing: the capsule was never opened for it, so there is nothing to close or flash.
+      if (silent && !st.open && !st.text) return;
       // A turn cut short by talking again ends while the mic is already on: the capsule stays listening.
       if (st.mode === 'listen' && st.open) return;
       st.speech = speech ?? null;

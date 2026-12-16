@@ -164,13 +164,13 @@ const base = { allowActions: () => false, ui: noop, ask: async () => { throw new
   const start = tools.find((t) => t.name === 'guide_start'), stop = tools.find((t) => t.name === 'guide_stop'), wait = tools.find((t) => t.name === 'guide_wait');
   assert.ok(start && stop && wait);
   assert.equal(start.parameters.safeParse({}).success, false, 'a goal is required');
-  assert.match(await start.execute({ goal: 'set up Git' }), /Guide mode is on[\s\S]*Never click or type/);
+  assert.match(await start.execute({ goal: 'set up Git' }), /^ok$/);
   assert.equal(coach.on, true);
-  assert.match(await wait.execute({}), /Say nothing/);
+  assert.equal(await wait.execute({}), 'ok');
   assert.equal(coach.on, true);
-  assert.match(await stop.execute({}), /off/);
+  assert.equal(await stop.execute({}), 'ok');
   assert.equal(coach.on, false);
-  assert.match(await stop.execute({}), /was not on/);
+  assert.equal(await stop.execute({}), 'ok');
   await assert.rejects(start.execute({ goal: '   ' }), /goal/);
 }
 
