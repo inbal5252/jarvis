@@ -87,6 +87,48 @@ await flushWrites();
 j = JSON.parse(fs.readFileSync(path.join(TMP, 'caps.json'), 'utf8'));
 assert.ok(!j.skills['fresh-skill'], 'removal drops the record'); void asked;
 
+
+// I-1 / I-2 through the real connection tools: a missing or disabled connection makes Jarvis name it; add/remove keep the record.
+{
+  const { createMcpTools } = await import('../mcp.mjs');
+  const { z } = await import('zod');
+  const seen = [];
+  const m2 = {
+    has: (n) => n === 'mail', status: () => [{ name: 'mail', enabled: true }],
+    tools: async (s) => { if (s !== 'mail') throw new Error(`No connection called ${s}.`); return []; },
+    tool: async (s) => { if (s !== 'mail') throw new Error(`No connection called ${s}.`); return { annotations: null, execute: async () => 'ok' }; },
+    probe: async () => ({ ok: true }), add: async () => ({ ok: true, tools: [] }), remove: async () => true, importable: () => ({}),
+  };
+  const tools2 = createMcpTools({ mcp: m2, ask: async () => 'yes', isYes: (v) => v === 'yes', userName: 'Inbal', checkCall: () => ({ level: 'safe' }), allowActions: () => true,
+    onMissing: (server) => caps.recommend(`${server}`).say, onAdded: (n, e) => caps.recordInstalled([{ kind: 'connection', name: n, fingerprint: JSON.stringify(e).length }]), onRemoved: (n) => caps.recordRemoved(`connection:${n}`) });
+  const use = tools2.find((t) => t.name === 'use_connection');
+  await assert.rejects(use.execute({ server: 'calendar', tool: 'list_events' }, {}), /No connection called calendar\..*I cannot do that yet, Inbal\. I would need a Google Calendar connection/);
+  assert.equal(await use.execute({ server: 'mail', tool: 'x' }, {}), 'ok', 'a working connection is untouched');
+  const ct = tools2.find((t) => t.name === 'connection_tools');
+  await assert.rejects(ct.execute({ server: 'calendar' }, {}), /Google Calendar/);
+  await caps.recordInstalled([{ kind: 'connection', name: 'docs', fingerprint: 'x' }]);
+  await caps.disable('mail'); rows[0].enabled = false; // switched off but still saved
+  m2.status = () => [{ name: 'mail', enabled: false }];
+  m2.tool = async () => { throw new Error('mail is not connected.'); };
+  await assert.rejects(use.execute({ server: 'mail', tool: 'x' }, {}), /switched off/);
+  // add_connection / remove_connection write to the record
+  await tools2.find((t) => t.name === 'add_connection').execute({ name: 'linear', url: 'https://mcp.linear.app/mcp' }, {});
+  await flushWrites();
+  assert.equal(caps.record.connections.linear.enabled, true);
+  assert.ok(!/mcp\.linear\.app/.test(JSON.stringify(caps.record)));
+  m2.has = () => true;
+  await tools2.find((t) => t.name === 'remove_connection').execute({ name: 'linear' }, {});
+  assert.ok(!caps.record.connections.linear, 'removal drops the record');
+}
+// use_skill's "no such skill" says what is missing.
+{
+  const { tools: t3 } = createTools({
+    allowActions: () => true, ui: () => {}, ask: async () => 'yes', openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: String, commitmentsText: () => '', userName: 'Inbal',
+    skills: { missing: (n) => caps.recommend(n).say, used: () => {}, changed: () => {} },
+  });
+  await assert.rejects(t3.find((t) => t.name === 'use_skill').execute({ name: 'old-way' }, {}), /No skill called "old-way"[^]*switched off/);
+}
+
 // Not tied to one global instance: bind:false builds a view without touching the gate others use.
 const other = createCapabilities({ file: path.join(TMP, 'other.json'), mcp, bind: false });
 assert.equal(K.readSkill('old-way'), null, 'the first instance still gates');

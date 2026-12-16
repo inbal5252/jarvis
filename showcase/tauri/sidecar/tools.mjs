@@ -1566,7 +1566,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       parameters: z.object({ name: z.string().min(1).max(60), file: z.string().max(200).optional().describe("One of the skill's files, as listed (like references/api.md)") }),
       execute: async ({ name, file }) => {
         const s = readSkill(name);
-        if (!s) throw new Error(`No skill called "${name}". ${listSkills().length ? 'The names are in the Skills part of the memory section.' : 'None are saved yet.'}`);
+        if (!s) throw new Error(`No skill called "${name}". ${skills.missing?.(name) ?? ''} ${listSkills().length ? 'The names are in the Skills part of the memory section.' : 'None are saved yet.'}`);
         if (file) {
           const text = readSkillFile(s.slug, file);
           if (text == null) throw new Error(`${s.slug} has no file ${file}. Its files: ${skillFiles(s.slug).join(', ') || 'none'}.`);

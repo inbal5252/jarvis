@@ -3,6 +3,8 @@
 // The state lives in capabilities.json in the data dir (atomic write via store.mjs). Skills are read from disk on every call and the
 // gate below is checked live, so a new, enabled or disabled skill takes effect on the very next request, no rebuild or restart.
 // Installing is one-time-approval class "install" (approvals.mjs): the question text uses the phrasings it already classifies.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DIR, readJson, writeJson } from './store.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, screenSkill, setSkillGate, slugOf } from './skills.mjs';
@@ -20,12 +22,30 @@ const KNOWN = [
   [/notion|linear|slack|todoist/i, (m) => `a ${m[0][0].toUpperCase()}${m[0].slice(1).toLowerCase()} connection`, 'connection'],
 ];
 
+/** A short fingerprint of a connection's entry: lets the record notice a changed entry without keeping its address, arguments or keys. */
+export const fingerprintOf = (e) => createHash('sha256').update(JSON.stringify(e ?? {})).digest('hex').slice(0, 16);
 const clean = (s) => String(s ?? '').toLowerCase();
 const words = (s) => clean(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2);
 
 export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools = () => [], approve = async () => false, fetchFn = fetchSkills, userName = 'Inbal', log = () => {}, bind = true } = {}) {
-  let state = (() => { const j = readJson(file); return j && typeof j === 'object' ? { skills: j.skills ?? {}, connections: j.connections ?? {} } : { skills: {}, connections: {} }; })();
-  const save = () => writeJson(file, { version: 1, updatedAt: new Date().toISOString(), skills: state.skills, connections: state.connections });
+  // Loaded once. A record that cannot be parsed fails CLOSED: what it said was switched off stays off (salvaged from the damaged text),
+  // the damaged file is kept as capabilities.json.corrupt-<time> (store.readJson) and the log says so.
+  let state = (() => {
+    let raw = null;
+    try { raw = readFileSync(file, 'utf8'); } catch {}
+    let j = null, damaged = false;
+    if (raw != null) { try { j = JSON.parse(raw); } catch { damaged = true; } }
+    if (damaged) j = readJson(file, { backup: true }); // moves the damaged file aside, then tries the .bak
+    else if (raw == null) j = readJson(file, { backup: true });
+    const s = j && typeof j === 'object' ? { skills: j.skills ?? {}, connections: j.connections ?? {} } : { skills: {}, connections: {} };
+    if (damaged) {
+      const off = [...String(raw).matchAll(/"([^"\n]+)":\s*\{[^{}]*?"enabled":\s*false/g)].map((m) => m[1]);
+      for (const n of off) for (const b of ['skills', 'connections']) if (!j || s[b][n] || b === 'skills') s[b][n] = { ...s[b][n], enabled: false };
+      log('capabilities_record_corrupt', { salvagedDisabled: off.length, usedBackup: !!j });
+    }
+    return s;
+  })();
+  const save = () => writeJson(file, { version: 1, updatedAt: new Date().toISOString(), skills: state.skills, connections: state.connections }, { backup: true });
   const rec = (kind, key) => state[kind][key];
 
   // The gate skills.mjs checks on every list/read: a disabled skill is invisible to everyone; a grant limits which agents see it.
@@ -97,8 +117,8 @@ export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools
       if (!mcp) throw new Error('Connections are not available right now.');
       const where = m.url ?? [m.command, ...(m.args ?? [])].join(' ');
       if (!(await approve(`Connect ${m.name}? Run ${where}`, { signal }))) throw new Error(`${userName} said no, so ${m.name} was not connected.`);
-      const r = await mcp.add(m);
-      state.connections[m.name] = { ...rec('connections', m.name), enabled: true, installedAt: Date.now(), source: where };
+      const r = await mcp.add({ name: m.name, command: m.command, args: m.args, url: m.url }); // keys never ride along: only add_connection takes them, into the secret store
+      state.connections[m.name] = { ...rec('connections', m.name), enabled: true, installedAt: Date.now(), fingerprint: fingerprintOf({ url: m.url, command: m.command, args: m.args }) }; // a fingerprint, never the address
       await save();
       const ok = !!r?.ok;
       return { installed: [`connection:${m.name}`], ok, note: ok ? `${m.name} is connected with ${r.tools?.length ?? 0} tools.` : `${m.name} is saved but not working: ${r?.requiresAuth ? `it needs ${userName} to sign in` : r?.needsKey ? `it needs ${r.needsKey.join(', ')}` : r?.error || 'it did not connect'}.` };
@@ -125,7 +145,11 @@ export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools
 
   /** For installs made through install_skill: keeps the record complete (the one-time yes was asked there). */
   async function recordInstalled(list) {
-    for (const { slug, source } of list ?? []) state.skills[slug] = { ...rec('skills', slug), enabled: true, installedAt: Date.now(), source: source ?? null };
+    for (const it of list ?? []) {
+      // A connection (re)added starts clean: an old switched-off state or narrowed agent list belonged to the one that was removed.
+      if (it.kind === 'connection') state.connections[it.name] = { enabled: true, installedAt: Date.now(), fingerprint: it.fingerprint ?? null };
+      else state.skills[it.slug] = { ...rec('skills', it.slug), enabled: true, installedAt: Date.now(), source: it.source ?? null };
+    }
     await save();
   }
   /** For removals made elsewhere (forget_skill): drops the record. id: "skill:x" or "connection:x". */
