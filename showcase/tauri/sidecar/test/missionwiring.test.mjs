@@ -65,7 +65,7 @@ function adapter(askFn) {
   const text = build({ replies: 'text' }); await text.fn(q);
   assert.equal(text.seen().mission.spokenAt, null, 'a bubble is not "spoken aloud"');
   const live = build({ replies: 'voice', liveOn: true }); await live.fn(q);
-  assert.deepEqual(live.spoke, [], 'silent while Live is on'); assert.equal(live.seen().mission.spokenAt, null);
+  assert.equal(live.spoke.length, 1, 'still read aloud while Live is on (M5)'); assert.ok(live.seen().mission.spokenAt > 0);
   assert.equal(q.mission.spokenAt, undefined, 'the caller\'s object is not mutated');
 }
 
@@ -152,10 +152,11 @@ assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id,
 assert.match(src, /skip: \[retryNext\?\.info\?\.historyId, missions\.currentTaskId\(\)\]\.filter\(Boolean\)/);
 assert.match(src, /missions\.recover\(\)/);
 
-// ---- milestones: a second desk with its own words, held during Live
-assert.match(src, /live\.on \|\| onLiveModel\(\) \? \[\] : missions\.news\(\)/);
+// ---- milestones: a second desk with its own words, NOT held during Live any more (M2: held lines were dropped, and nothing said a mission ended)
+assert.doesNotMatch(src, /live\.on \|\| onLiveModel\(\) \? \[\] : missions\.news\(\)/);
+assert.match(src, /news: \(\) => \{ try \{ return missions\.news\(\); \} catch \{ return \[\]; \} \}/);
 assert.match(src, /signedIn: \(\) => false, userName, textOf:/, 'milestones are fixed lines, never a model turn');
-assert.match(src, /setInterval\(\(\) => \{ try \{ missionDesk\.tick\(\)/);
+assert.match(src, /setInterval\(\(\) => \{ try \{ missions\.overdue\(\); missionDesk\.tick\(\)/);
 assert.match(src, /const missionLine = \(\) => \{ try \{ const t = missions\.liveText\(\)/);
 assert.match(src, /\$\{wsNote\(\)\}\$\{missionLine\(\)\}/);
 
@@ -176,3 +177,10 @@ assert.match(src, /import \{ checkHealth, summarizeTasks \} from '\.\/health\.mj
 assert.match(section('async function healthReport()', 'tools.push(...createMissionTools'), /catch \(e\) \{ return `\(the health check failed/, 'a failing check cannot break the diagnostics file');
 
 console.log('missionwiring tests: passed');
+
+// ---- M2: the end of a mission is told by the chat when it can, by a plain line otherwise, and is never dropped
+assert.match(src, /enqueue\(deliveryText\(state, userName\), \{ news: \[`mission-end:\$\{state\.id\}`\] \}\)/);
+assert.match(src, /!onLiveModel\(\)\) enqueue\(deliveryText/, 'a Live model gets the plain line, not a system turn into a socket that may be closed');
+assert.match(src, /missions\.markEndTold\(String\(id\)\.slice\(12\)\)/);
+assert.match(src, /missions\.overdue\(\); missionDesk\.tick\(\)/);
+assert.match(src, /createMissionApprovals\(\{ ask: missionAsk, onTimeout: missionAskTimedOut,/);

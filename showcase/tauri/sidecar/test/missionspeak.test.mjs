@@ -1,4 +1,4 @@
-// A mission approval is read aloud: once per ask, clipped and cleaned, never twice with spoken replies, never over Live audio.
+// A mission approval is read aloud: once per ask, clipped and cleaned, never twice with spoken replies, also while Live is on (M5).
 // The REAL speakMissionAsk and missionAsk are cut out of sidekick.mjs and run with fakes. Run: npm test
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -47,11 +47,11 @@ const opts = (q) => ({ placeholder: q, choices: ['Allow', "Don't allow"], always
   assert.deepEqual(spoken.map((s) => s[0]), ['Send an email to Sam?']);
   assert.ok(!spoken.some((s) => /yes or no/i.test(s[0])), 'the yes/no instruction is not repeated');
 }
-// Live audio: silent (same hold as the milestones: Live on, or a Live model chosen)
+// Live (M5): the question is still read aloud. Dropping it left an unseen approval to time out as "no" with nothing said.
 for (const o of [{ liveOn: true }, { liveModel: true }]) {
   const { spoken, missionAsk } = rig(o);
   assert.equal(await missionAsk(opts('Send an email?')), true);
-  assert.equal(spoken.length, 0, JSON.stringify(o));
+  assert.deepEqual(spoken.map((x) => x[0]), ['Send an email? Say yes or no.'], JSON.stringify(o));
 }
 // a prompt without buttons or text is not spoken; speech failing never changes the answer
 {

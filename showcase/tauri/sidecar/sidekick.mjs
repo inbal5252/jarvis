@@ -831,11 +831,11 @@ const agents = createAgents({
 // and never reaches a normal chat turn.
 let missionAsks = 0; // prompts open right now (several mission agents can ask at once)
 // Reads a mission approval aloud (showAsk only says a generic line). With spoken replies showAsk already adds "say yes or no", so only
-// the question is added; held while Live is on, like the milestones. Control characters stripped, clipped to 160. Never throws.
+// the question is added; also said while Live is on (M5: a held question timed out unseen as a "no"). Control characters stripped, clipped to 160. Never throws.
 // Returns true only when the question was read ALOUD (spoken replies on): only then may a bare yes/no answer it (voiceallow.mjs).
 function speakMissionAsk(opts) {
   try {
-    if (!opts?.choices || live.on || onLiveModel()) return false;
+    if (!opts?.choices) return false;
     const q = String(opts.placeholder ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!q) return false;
     const line = q.length > 160 ? `${q.slice(0, 159).trimEnd()}…` : q;
@@ -851,7 +851,15 @@ async function missionAsk(opts, signal) {
   try { const v = await ask(opts, signal); return v === true || (typeof v === 'string' && isYes(v)); }
   finally { missionAsks--; try { missions.setAwaiting(missionAsks > 0); } catch { /* best effort */ } }
 }
-const approvals = createMissionApprovals({ ask: missionAsk, off: () => (Array.isArray(config.approvalsOff) ? config.approvalsOff.filter((c) => ACTION_CLASSES.includes(c)) : []) });
+// A question nobody answered in time is said plainly, never as the owner saying no.
+function missionAskTimedOut({ question }) {
+  try {
+    const q = String(question ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+    logLine('mission_ask_timeout', { question: q });
+    speakLine(`Nobody answered this question in time, so I did not do it, and that was not a no: ${q}`, 'concerned');
+  } catch { /* reporting never breaks the mission */ }
+}
+const approvals = createMissionApprovals({ ask: missionAsk, onTimeout: missionAskTimedOut, off: () => (Array.isArray(config.approvalsOff) ? config.approvalsOff.filter((c) => ACTION_CLASSES.includes(c)) : []) });
 // The planner: the strongest model that can run right now (by costTier, as brain.mjs ranks them), on its own, never the cheaper summary model.
 function plannerRoute() {
   const cands = [];
@@ -873,11 +881,17 @@ const orchestrator = createOrchestrator({
   },
   // (no `log`: missions.mjs already writes every progress event to Task History, and the orchestrator sends each one to both)
 });
+// The end of a mission is kept until it has been TOLD (mission.mjs keeps it, on disk too). Two routes:
+//  - the chat says it in character (a system turn); that turn starting marks it told (prompt() below), and if it did not start within
+//    DELIVERY_RETRY_MS (a queue behind a long turn, a failed turn) a plain line is said by the mission desk instead;
+//  - on a Gemini Live model, or with no sign-in, the plain line goes straight to the desk: a system turn into a Live socket that has
+//    closed would be lost, and nothing would have been heard.
 function deliverMission(state) {
   try {
-    if ([...signedIn.values()].some(Boolean)) enqueue(deliveryText(state, userName), { news: ['mission'] }); // the chat says it in character
-    else speakLine(`The mission ended (${state.status}). ${state.outcome?.summary ?? state.stopReason ?? ''}`.slice(0, 400), 'concerned');
-  } catch (e) { logLine('mission_deliver', { error: String(e?.message ?? e) }); }
+    if ([...signedIn.values()].some(Boolean) && !onLiveModel()) enqueue(deliveryText(state, userName), { news: [`mission-end:${state.id}`] });
+    else missions.overdue(0);
+  } catch (e) { logLine('mission_deliver', { error: String(e?.message ?? e) }); try { missions.overdue(0); } catch { /* the 1 s timer retries */ } }
+  logLine('mission_end', { id: state.id, status: state.status, reason: String(state.stopReason ?? state.outcome?.summary ?? '').slice(0, 200) });
 }
 const tokenCarries = new Map(); // mission id -> createTokenCarry()
 const missions = createMissions({
@@ -1759,9 +1773,10 @@ const desk = newsDesk({
   signedIn: () => signedIn.size > 0 && [...signedIn.values()].some(Boolean),
 });
 // Mission milestones: fixed lines (no model call) said through a second desk, so they wait for the same quiet moment.
-// They are held while a Live conversation or a Gemini Live model is on (unverified how local speech mixes with Live audio); held lines are said afterwards.
+// They are NOT held during Live any more (M2: held lines were dropped and an ended mission was never heard); the desk's own gates still wait for a quiet moment.
+// Local speech next to Live audio is unverified on a real session: the gates (busy, voice, saidPending) keep the two apart.
 const missionDesk = newsDesk({
-  gates: deskGates, news: () => { try { return live.on || onLiveModel() ? [] : missions.news(); } catch { return []; } }, markTold: (ids) => missions.markTold(ids),
+  gates: deskGates, news: () => { try { return missions.news(); } catch { return []; } }, markTold: (ids) => missions.markTold(ids),
   enqueue: () => {}, say: (text, mood) => speakLine(text, mood), signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
 });
 const stir = () => { desk.stir(); missionDesk.stir(); };
@@ -1784,6 +1799,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   if (notReady && retrying?.historyId) finishTask(retrying.historyId, { status: 'failed', result: String(notReady) }).catch(() => {}); // a carried task never stays open
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
+  for (const id of news ?? []) if (String(id).startsWith('mission-end:')) { try { missions.markEndTold(String(id).slice(12)); } catch { /* best effort */ } }
   if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
@@ -3637,7 +3653,7 @@ if (mcp.status().some((s) => s.enabled)) setTimeout(() => mcp.ready().then(() =>
 // News from background agents (done, couldn't finish, waiting for a yes): one system turn for all of it, only when
 // the chat is free and it has been quiet a moment. Ended before this launch: kept for their next message instead.
 setInterval(() => desk.tick(), 1000).unref?.();
-setInterval(() => { try { missionDesk.tick(); } catch { /* never breaks the app */ } }, 1000).unref?.();
+setInterval(() => { try { missions.overdue(); missionDesk.tick(); } catch { /* never breaks the app */ } }, 1000).unref?.();
 
 // Tasks left 'running' by a crash or a retry that never ran are closed as failed: once at launch (anything that began
 // before this launch), then hourly, sparing the task a queued retry is still waiting to run.
