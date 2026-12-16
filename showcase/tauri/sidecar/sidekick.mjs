@@ -80,6 +80,7 @@ import { aboutRoamies } from './about.mjs';
 import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
+import { createIntegrationTools, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, updateJob } from './jobs.mjs';
@@ -952,6 +953,12 @@ tools.push(...createMcpTools({
   allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow,
   trusted: (server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always',
   keyStore: MAC ? 'Roamies settings folder' : LINUX ? 'keyring' : 'Windows key store',
+  explainError: (server, e) => explainIntegrationError(server, e, { userName }),
+}));
+// Gmail, Google Calendar, Spotify (presets over the connections above), music, clipboard, notifications (integrations.mjs).
+tools.push(...createIntegrationTools({
+  z, mcp, ask, isYes, secrets, userName, openUrl: (u) => openUrl(u), allowRemote: true,
+  onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]),
 }));
 // Linux: the desktop in one round trip, instead of list_windows plus a few window_control calls.
 if (process.platform === 'linux' && HANDS_OK) tools.push({
