@@ -383,13 +383,14 @@ export class GeminiLive {
     const t0 = Date.now();
     const diag = { audio, ms: 0, firstMs: null, got: false, tools: 0, interrupted: false, ended: 'abort', kind: null };
     const guard = !!runTool; // the screen guard needs a way to look
+    let promiseNoted = false; // one screen-promise note per turn, even across a socket retry
     for (let attempt = 0; ; attempt++) {
       let got = false, transcript = '', modelText = '', heard = '', held = '', retry = false;
       const calls = new Map(); // id → { ctl, name, started, group }
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let screenDone = pictured, shotDone = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudged = false, claimed = false, acted = false, promiseNoted = false; // acted: a tool other than a look ran and succeeded this turn
+      let screenDone = pictured, shotDone = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudged = false, claimed = false, acted = false; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const holding = () => guard && !screenDone && !otherDone && asked(); // he asked about his screen and nothing has looked yet: what the model says is a guess
       // He said he would look at his screen and no look ran this turn (whatever else ran, however the turn ended): one note
@@ -488,7 +489,7 @@ export class GeminiLive {
           }
           else if (it.t === 'end') {
             if (it.interrupted && !got && Date.now() - this.sentAt < this.staleEndMs) continue; // an interrupt of the old answer, not of this one
-            if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) c.ctl.abort(); calls.clear(); if (promiseNote(`${held} ${transcript} ${modelText}`)) { diag.interrupted = false; diag.ended = 'abort'; continue; } if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
+            if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) c.ctl.abort(); calls.clear(); if (!this.micOn && promiseNote(`${held} ${transcript} ${modelText}`)) { diag.interrupted = false; diag.ended = 'abort'; continue; } if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
             if (calls.size) continue; // not over while a tool is still running
             if (!got && !modelText && Date.now() - this.sentAt < this.staleEndMs) continue; // empty and too early to be this turn's: a leftover
             if (guard && !signal?.aborted) {

@@ -131,12 +131,29 @@ for (const p of phrasings) {
 {
   const WS = mockWS((sock, m) => {
     if (m.setup) return sock.server({ setupComplete: {} });
-    if (isNote(m)) return say(sock, 6, 'It shows a chart.');
+    if (m.toolResponse) return say(sock, 6, 'It shows a chart.');
+    if (isNote(m)) return sock.server({ toolCall: { functionCalls: [{ id: 'c2', name: 'take_screenshot', args: {} }] } });
     if (m.clientContent?.turnComplete) { audioChunk(sock, 4); sock.server({ serverContent: { outputTranscription: { text: 'Let me look at your screen.' } } }); sock.server({ serverContent: { interrupted: true } }); }
   });
   const s = mk(WS, { staleEndMs: 0 }), calls = [];
   await collect(s.turn('tell me a joke', { runTool: async (c) => { calls.push(c.name); return SHOT; } }));
-  assert.ok(calls.includes('take_screenshot') || WS.made[0].sent.some(isNote), 'interrupted promise is corrected');
+  assert.equal(WS.made[0].sent.filter(isNote).length, 1, 'exactly one corrective note');
+  assert.deepEqual(calls, ['take_screenshot'], 'the screenshot is taken once');
+  s.close();
+}
+// The same interrupt caused by him talking over it (mic on): no note, no screenshot; the turn just ends.
+{
+  let s;
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete) { s.micOn = true; audioChunk(sock, 4); sock.server({ serverContent: { outputTranscription: { text: 'Let me look at your screen.' } } }); sock.server({ serverContent: { interrupted: true } }); }
+  });
+  s = mk(WS, { staleEndMs: 0 });
+  const calls = [];
+  const ev = await collect(s.turn('tell me a joke', { runTool: async (c) => { calls.push(c.name); return SHOT; } }));
+  assert.equal(WS.made[0].sent.filter(isNote).length, 0, 'no note when he barged in');
+  assert.deepEqual(calls, [], 'no screenshot when he barged in');
+  assert.ok(ev.some((e) => e.type === 'interrupted'), 'the turn ends as interrupted');
   s.close();
 }
 // The past-tense claim check still runs when a screen promise matched: promise note first, then the claim note.
@@ -153,5 +170,15 @@ for (const p of phrasings) {
   const notes = WS.made[0].sent.filter(isNote).map(noteOf);
   assert.ok(notes.some((t) => /no tool ran for that/.test(t)), 'the claim note is sent: ' + JSON.stringify(notes));
   s.close();
+}
+// promiseNoted is declared once per turn, outside the socket retry loop.
+{
+  const g = read('../geminilive.mjs'), loopAt = g.indexOf('for (let attempt = 0; ; attempt++) {'), declAt = g.indexOf('promiseNoted = false');
+  assert.ok(loopAt > 0 && declAt > 0 && declAt < loopAt, 'promiseNoted is set up before the attempt loop');
+}
+// The other guide tools return nothing speakable.
+{
+  const gt = tools.match(/name: 'guide_stop'[\s\S]*?\}\] : \[\]\)/)?.[0] ?? '';
+  assert.ok(gt && !/Say nothing|Guide mode is off|was not on/.test(gt), 'guide_wait and guide_stop do not return speakable text');
 }
 console.log('guideandpromise ok');

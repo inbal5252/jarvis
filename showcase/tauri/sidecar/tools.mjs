@@ -936,12 +936,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       name: 'guide_stop',
       description: 'Turn guide mode off: he said stop or cancel, or the goal is done.',
       parameters: z.object({}),
-      execute: async () => (coach.stop('stop') ? 'Guide mode is off.' : 'Guide mode was not on.'),
+      execute: async () => (coach.stop('stop'), 'ok'),
     }, {
       name: 'guide_wait',
       description: "In a guide-mode check: the step isn't finished yet or nothing relevant changed. Call it instead of speaking; then end your turn with no words.",
       parameters: z.object({}),
-      execute: async () => 'ok. Say nothing; end your turn.',
+      execute: async () => 'ok',
     }] : []),
     {
       name: 'pin_avatar',
