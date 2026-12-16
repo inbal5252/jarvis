@@ -954,7 +954,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       const seen = blobOfRead(await hands('ui', spec).catch(() => null));
       // Readable: its text shows, or the very field (by label, or the focused one) is listed, so an empty value really is empty.
       const want = String(s.field ?? '').toLowerCase();
-      const readable = !!seen.blob.trim() || seen.controls.some((c) => (s.do === 'fill' && want ? String(c.label ?? '').toLowerCase().includes(want) : c.focused === true));
+      // Readable only when the place itself is: the named field, or the focused text field. Toolbar text of a canvas editor does not make its body readable.
+      const readable = seen.controls.some((c) => (s.do === 'fill' && want ? String(c.label ?? '').toLowerCase().includes(want) : c.focused === true && /field$|area$/.test(String(c.role ?? ''))));
       if (seen.blob.trim() && countIn(seen.blob, probeOf(s.text)) > 0) {
         steps = steps.filter((x) => x !== s);
         notes.push(`Not typed again: "${probeOf(s.text).slice(0, 40)}" is already in ${asked}. An earlier attempt did land.`);

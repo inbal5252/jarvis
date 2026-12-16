@@ -65,7 +65,7 @@ export const probeOf = (text) => normText(text).slice(0, 40).trim();
 
 /** Did the text land? before/after: the window's readable text (controls' values + page text). 'landed', 'duplicated', 'missing' (the app shows
  *  its text and it is not there) or 'unknown' (the app shows no text to check, e.g. a canvas). inTitle: the window title now holds it. */
-export function judgeTyped({ before = '', after = '', text, inTitle = false }) {
+export function judgeTyped({ before = '', after = '', text, inTitle = false, readable = true }) {
   const p = probeOf(text);
   if (!p) return 'unknown';
   if (inTitle) return 'title';
@@ -74,7 +74,7 @@ export function judgeTyped({ before = '', after = '', text, inTitle = false }) {
   if (a > b) return 'landed';
   if (!normText(after)) return 'unknown';
   // Text that was already there before (b > 0) and did not grow: cannot tell a miss from nothing new, and a canvas shows nothing at all.
-  return b > 0 ? 'unknown' : 'missing';
+  return b > 0 || !readable ? 'unknown' : 'missing'; // "missing" only when the place the text goes is provably readable (a focused text field), never for a canvas that shows its toolbar
 }
 
 /** The words of a result about a typed text, honest about what was checked. */
@@ -205,7 +205,8 @@ export async function pasteInto({ read, key, text }) {
       after = blobOfRead(await read().catch(() => null));
       const p = probeOf(text);
       const inTitle = !!p && normText(after.title).includes(p) && !normText(before.title).includes(p);
-      verdict = judgeTyped({ before: before.blob, after: after.blob, text, inTitle });
+      const readable = after.controls.some((c) => c.focused === true && /field$|area$/.test(String(c.role ?? '')));
+      verdict = judgeTyped({ before: before.blob, after: after.blob, text, inTitle, readable });
       if (verdict !== 'missing') break; // a retry only after a verified miss (the window shows text and the paste is not in it)
     }
   } finally {

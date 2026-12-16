@@ -15,7 +15,7 @@ const st = JSON.parse(fs.readFileSync(SF, 'utf8'));
 const save = () => fs.writeFileSync(SF, JSON.stringify(st));
 const win = { id: 7, app: st.app ?? 'Notes', title: st.title ?? 'x', bounds: [0, 0, 1000, 800] };
 if (a[0] === 'locate') { console.log(JSON.stringify({ ok: true, window: win })); process.exit(0); }
-if (a[0] === 'ui') { console.log(JSON.stringify({ ok: true, window: win, texts: st.doc && !st.hideDoc ? [st.doc] : [], controls: st.noControls ? [] : [{ id: 1, role: 'text field', label: 'Message', value: st.field ?? '', focused: true }, { id: 2, role: 'search field', label: '', value: '' }] })); process.exit(0); }
+if (a[0] === 'ui') { console.log(JSON.stringify({ ok: true, window: win, texts: [...(st.toolbar ? ['File Edit View Insert Format Tools'] : []), ...(st.doc && !st.hideDoc ? [st.doc] : [])], controls: st.noControls ? [] : [{ id: 1, role: 'text field', label: 'Message', value: st.field ?? '', focused: !st.noFocus }, { id: 2, role: 'search field', label: '', value: '' }] })); process.exit(0); }
 if (a[0] === 'act') {
   const plan = JSON.parse(a[1]), done = [];
   const apply = (st) => {
@@ -207,6 +207,20 @@ assert.equal(A.clipboardIsText('«class PNGf», 5000'), false);
   const r = String(await m.act.execute({ target: 'Google Docs', steps: [{ do: 'paste', text: 'Never arrives text' }] }, {}));
   assert.equal(acts().flatMap((p) => p.steps).filter((s) => s.do === 'key').length, 2);
   assert.match(r, /does not show it/);
+}
+// I3: a Docs canvas body: the window shows toolbar text but never the body, and nothing readable has the focus. A paste that landed must not be judged
+// "missing" and pasted again: exactly one cmd+v, "could not read it back", and the ledger keeps the entry (a model retry is refused, not retyped).
+{
+  reset({ app: 'Google Chrome', title: 'Essay - Google Docs', doc: 'Untitled', noFocus: true, hideDoc: true, toolbar: true });
+  const m = make();
+  const text = 'Canvas body essay text that cannot be read back';
+  const r = String(await m.act.execute({ target: 'Google Docs', steps: [{ do: 'paste', text }] }, {}));
+  assert.equal(acts().flatMap((p) => p.steps).filter((s) => s.do === 'key').length, 1, 'one paste, never an automatic second');
+  assert.match(r, /could not read it back/);
+  const n0 = acts().length;
+  const r2 = String(await m.act.execute({ target: 'Google Docs', steps: [{ do: 'paste', text }] }, {}));
+  assert.equal(acts().length, n0, 'the model repeating it is refused: the body cannot be read, so it is not known to be missing');
+  assert.match(r2, /cannot read the window/);
 }
 // The paste lands twice: it says so and does not paste again.
 {
