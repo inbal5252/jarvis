@@ -81,7 +81,7 @@ import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { createCapabilities, createCapabilityTools } from './capabilities.mjs';
-import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './skills.mjs';
+import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
@@ -780,7 +780,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
   // Looked up when a tool runs (the real scheduler is made further down, once the missions exist).
   scheduler: { schedule: async (a) => { const id = await scheduler.schedule(a); scheduleJobs(); panel(); return id; }, get: (id) => scheduler.get(id), list: () => scheduler.list(), cancel: async (id) => { const j = await scheduler.cancel(id); scheduleJobs(); panel(); return j; } },
-  skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); } },
+  skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); }, installed: (list) => capabilities.recordInstalled(list.map((k) => ({ slug: k.slug, source: k.from }))), removed: (slug) => capabilities.recordRemoved(`skill:${slug}`) },
   saveAvatarPin: (pin) => { if (pin) config.avatarPin = pin; else delete config.avatarPin; saveConfig(); },
   // web_search's side search runs on the chat's own Anthropic sign-in; other providers use the keyless engines.
   sideSearch: async () => {
@@ -821,8 +821,10 @@ const agents = createAgents({
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
+    skills: { list: (agent) => listSkills({ agent }).map((s) => ({ slug: s.slug, description: s.description })), read: (name, agent, file) => skillForAgent(name, agent, file) },
     connections: {
-      names: () => mcp.status().filter((s) => s.enabled).map((s) => s.name),
+      names: (agent) => mcp.status().filter((s) => s.enabled && capabilities.connectionAllowed(s.name, agent)).map((s) => s.name),
+      allowed: (server, agent) => capabilities.connectionAllowed(server, agent),
       tools: (server, query) => mcp.tools(server, query), tool: (server, name) => mcp.tool(server, name),
       trusted: (server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always',
     },

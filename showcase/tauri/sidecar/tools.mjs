@@ -1598,6 +1598,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
           const r = await installSkill(k);
           done.push(`${r.slug}${k.files.length ? ` (with ${k.files.length} file${k.files.length === 1 ? '' : 's'})` : ''}${k.skipped ? `, leaving out ${k.skipped} (images, binaries or too big)` : ''}`);
         }
+        skills.installed?.(list);
         skills.changed?.(null);
         return `Installed ${done.join('; ')}. ${list.length === 1 ? 'It shows' : 'They show'} on the Abilities page's Skills tab; use_skill reads ${list.length === 1 ? 'it' : 'one'} when a request fits.`;
       },
@@ -1613,7 +1614,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     }, {
       name: 'forget_skill', description: 'Delete a learned skill that is wrong or that the user asks you to forget.',
       parameters: z.object({ name: z.string().min(1).max(60) }),
-      execute: async ({ name }) => { const s = await deleteSkill(name); if (!s) throw new Error(`No skill called "${name}".`); skills.changed?.(null); return `Removed the skill ${s.slug}.`; },
+      execute: async ({ name }) => { const s = await deleteSkill(name); if (!s) throw new Error(`No skill called "${name}".`); skills.removed?.(s.slug); skills.changed?.(null); return `Removed the skill ${s.slug}.`; },
     }] : []),
     ...(instinct ? [{
       name: 'configure_instinct',

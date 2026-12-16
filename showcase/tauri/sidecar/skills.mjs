@@ -274,3 +274,17 @@ export function readSkillFile(slug, rel) {
   if (!to.startsWith(root + path.sep)) return null;
   try { return readFileSync(to, 'utf8'); } catch { return null; }
 }
+
+/** What an agent gets from use_skill: the steps (and a file by relative path), or a thrown reason. The gate is applied on every call,
+ *  so a skill switched off, or not granted to this agent, is as good as absent. agent is null for the chat's own assistant or a plain agent. */
+export function skillForAgent(name, agent = null, file = null) {
+  const s = readSkill(name, { agent });
+  if (!s) throw new Error(`No skill called "${name}".`);
+  if (file) {
+    const text = readSkillFile(s.slug, file);
+    if (text == null) throw new Error(`${s.slug} has no file ${file}. Its files: ${skillFiles(s.slug).join(', ') || 'none'}.`);
+    return text;
+  }
+  const files = skillFiles(s.slug);
+  return `Skill ${s.slug}: ${s.description}\n\n${s.steps}${files.length ? `\n\nFiles with this skill (read one with use_skill and file): ${files.slice(0, 60).join(', ')}` : ''}`;
+}

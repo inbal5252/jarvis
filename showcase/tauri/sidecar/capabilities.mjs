@@ -23,7 +23,7 @@ const KNOWN = [
 const clean = (s) => String(s ?? '').toLowerCase();
 const words = (s) => clean(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2);
 
-export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools = () => [], approve = async () => false, fetchFn = fetchSkills, userName = 'Inbal', log = () => {} } = {}) {
+export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools = () => [], approve = async () => false, fetchFn = fetchSkills, userName = 'Inbal', log = () => {}, bind = true } = {}) {
   let state = (() => { const j = readJson(file); return j && typeof j === 'object' ? { skills: j.skills ?? {}, connections: j.connections ?? {} } : { skills: {}, connections: {} }; })();
   const save = () => writeJson(file, { version: 1, updatedAt: new Date().toISOString(), skills: state.skills, connections: state.connections });
   const rec = (kind, key) => state[kind][key];
@@ -34,7 +34,7 @@ export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools
     if (r?.enabled === false) return false;
     return !(agent && r?.agents && !r.agents.includes(agent));
   };
-  setSkillGate(allowed);
+  if (bind) setSkillGate(allowed); // skills.mjs has one gate (it reads the disk by itself); bind:false builds a view that leaves it alone
 
   const connectionRows = () => { try { return mcp?.status?.() ?? []; } catch { return []; } };
   /** id → { kind: 'skill'|'connection', key } or null. Accepts "skill:x", "connection:x", or a bare name. */
@@ -123,6 +123,19 @@ export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools
     return { installed };
   }
 
+  /** For installs made through install_skill: keeps the record complete (the one-time yes was asked there). */
+  async function recordInstalled(list) {
+    for (const { slug, source } of list ?? []) state.skills[slug] = { ...rec('skills', slug), enabled: true, installedAt: Date.now(), source: source ?? null };
+    await save();
+  }
+  /** For removals made elsewhere (forget_skill): drops the record. id: "skill:x" or "connection:x". */
+  async function recordRemoved(id) {
+    const m = /^(skill|connection):(.+)$/.exec(String(id));
+    if (!m) return;
+    delete state[m[1] === 'skill' ? 'skills' : 'connections'][m[2]];
+    await save();
+  }
+
   /** Removes a skill or a connection and drops its record. A connection also holds keys, so it asks first. */
   async function remove(id, { signal } = {}) {
     const { kind, key } = need(id);
@@ -162,7 +175,7 @@ export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools
     return { kind: 'missing', how: 'skill', capability: text, say: `I cannot do that yet, ${userName}. I do not have a skill or connection for "${text.slice(0, 80)}". If you point me to one, I can install it.` };
   }
 
-  return { listCapabilities, enable, disable, install, remove, recommend, grantToAgent, forAgent, connectionAllowed, resolve, allowed, get record() { return JSON.parse(JSON.stringify(state)); }, file };
+  return { listCapabilities, enable, disable, install, remove, recordInstalled, recordRemoved, recommend, grantToAgent, forAgent, connectionAllowed, resolve, allowed, get record() { return JSON.parse(JSON.stringify(state)); }, file };
 }
 
 /** The three assistant tools. Descriptions are kept short (the prompt budget). */
