@@ -80,7 +80,8 @@ import { aboutRoamies } from './about.mjs';
 import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
-import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './skills.mjs';
+import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
+import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
@@ -779,7 +780,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
   // Looked up when a tool runs (the real scheduler is made further down, once the missions exist).
   scheduler: { schedule: async (a) => { const id = await scheduler.schedule(a); scheduleJobs(); panel(); return id; }, get: (id) => scheduler.get(id), list: () => scheduler.list(), cancel: async (id) => { const j = await scheduler.cancel(id); scheduleJobs(); panel(); return j; } },
-  skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); } },
+  skills: { missing: (n) => capabilities.recommend(n).say, changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); }, installed: (list) => capabilities.recordInstalled(list.map((k) => ({ slug: k.slug, source: k.from }))), removed: (slug) => capabilities.recordRemoved(`skill:${slug}`) },
   saveAvatarPin: (pin) => { if (pin) config.avatarPin = pin; else delete config.avatarPin; saveConfig(); },
   // web_search's side search runs on the chat's own Anthropic sign-in; other providers use the keyless engines.
   sideSearch: async () => {
@@ -820,8 +821,10 @@ const agents = createAgents({
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
+    skills: { list: (agent) => listSkills({ agent }).map((s) => ({ slug: s.slug, description: s.description })), read: (name, agent, file) => skillForAgent(name, agent, file) },
     connections: {
-      names: () => mcp.status().filter((s) => s.enabled).map((s) => s.name),
+      names: (agent) => mcp.status().filter((s) => s.enabled && capabilities.connectionAllowed(s.name, agent)).map((s) => s.name),
+      allowed: (server, agent) => capabilities.connectionAllowed(server, agent),
       tools: (server, query) => mcp.tools(server, query), tool: (server, name) => mcp.tool(server, name),
       trusted: (server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always',
     },
@@ -941,8 +944,11 @@ tools.push(...createMissionTools({ missions, allowActions: () => !!config.allowA
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking the Roamie. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
 const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });
+// Capabilities: the on/off switch and per-agent grants over skills and connections (also the gate skills.mjs checks).
+const capabilities = createCapabilities({ mcp, tools: () => tools, userName, log: (kind, data) => logLine(kind, data), approve: async (q, o) => isYes(await ask({ placeholder: q, choices: ['Install', "Don't install"] }, o?.signal)) });
+tools.push(...createCapabilityTools({ caps: capabilities, z }));
 tools.push(...createMcpTools({
-  mcp, ask, isYes, userName, checkCall: checkMcpCall, openUrl: (u) => openUrl(u),
+  mcp, ask, isYes, userName, checkCall: checkMcpCall, onMissing: (server) => capabilities.recommend(server).say, onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]), onRemoved: (n) => capabilities.recordRemoved(`connection:${n}`), openUrl: (u) => openUrl(u),
   allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow,
   trusted: (server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always',
   keyStore: MAC ? 'Roamies settings folder' : LINUX ? 'keyring' : 'Windows key store',
@@ -2751,7 +2757,7 @@ function panelState() {
     jobs: listJobs().map(jobRow),
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
     trustAll: !!config.mcpTrustAll,
-    skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description })), learnSkills: config.learnSkills !== false,
+    skills: listSkills({ all: true }).map((k) => ({ slug: k.slug, name: k.name, description: k.description, enabled: capabilities.allowed(k.slug, null) })), learnSkills: config.learnSkills !== false,
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? 'classic', looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
@@ -3086,10 +3092,10 @@ async function onMenu(id, via) {
   // Learned skills, from the Abilities page's Skills tab: View opens the SKILL.md, Remove (asked first in the panel) deletes it.
   else if (/^skill:(view|forget):[a-z0-9-]+$/.test(id)) {
     const [, what, slug] = id.split(':');
-    const k = readSkill(slug);
+    const k = readSkill(slug, { all: true });
     if (!k) return;
     if (what === 'view') { if (process.platform === 'win32') winOpen(k.path); else execFile(MAC ? 'open' : 'xdg-open', [k.path], () => {}); }
-    else { await deleteSkill(slug); panelNote(`Removed the skill “${k.name}”.`); menu(); }
+    else { await deleteSkill(slug); await capabilities.recordRemoved(`skill:${slug}`); panelNote(`Removed the skill “${k.name}”.`); menu(); }
   }
   // Connections, from their page. Adding one is only by asking (add_connection); Remove is asked first in the panel.
   else if (/^mcp:trust:[a-z0-9][a-z0-9_-]{0,31}:(ask|always)$/i.test(id)) {
