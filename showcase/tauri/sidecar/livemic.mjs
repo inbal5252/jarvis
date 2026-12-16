@@ -12,7 +12,8 @@ const MAX_BUFFERED = 16000 * 2 * 10;
 // signal that nothing was heard, so it always says what happened and that the words were lost. No turn is started on a dead socket.
 // onTrouble(line): the moment a take finds Live unreachable (a second or two after it began, not when he lets go), so the
 // capsule can say so while he is still talking instead of vanishing; the full telling still comes once, from onDown, at the end.
-export function createLiveMic({ session, active, startTurn, log = () => {}, onDown = () => {}, onTrouble = () => {} }) {
+// onSilent(): the take had no voice (or was a tap), so no turn will start: the overlay must not wait for one.
+export function createLiveMic({ session, active, startTurn, log = () => {}, onDown = () => {}, onTrouble = () => {}, onSilent = () => {} }) {
   let open = false, ready = null, buffered = [], size = 0, took = 0, failure = null, warned = false;
   const down = (kind, detail) => {
     log('live_mic_error', { kind });
@@ -53,7 +54,7 @@ export function createLiveMic({ session, active, startTurn, log = () => {}, onDo
       open = false;
       if (!s) { drop(); return false; }
       const silent = !spoke || took < 3200; // under 0.1 s: nothing to answer
-      if (silent) { drop(); s.discardAudio(); log('live_mic', { bytes: took, spoke }); return false; } // no activityEnd: the model would answer nothing
+      if (silent) { drop(); s.discardAudio(); log('live_mic', { bytes: took, spoke }); try { onSilent(); } catch { /* telling is best effort */ } return false; } // no activityEnd: the model would answer nothing
       flush(s);
       // It dropped during the take: the words are gone with it, and a turn started now would wait on nothing.
       if (!s.open) { drop(); down('dropped', ''); return false; }

@@ -86,6 +86,13 @@ assert.equal(calls.slice(-1)[0][0], 'think', 'it goes on to Thinking');
 assert.ok(timers.some((t) => t.ms === 30000));
 timers.filter((t) => t.ms === 30000).forEach((t) => t.f());
 assert.ok(names().includes('close'), 'after 30 s of nothing it folds away');
+// a take that turned out silent (a tap, or no voice): the capsule folds at once, not after 30 s; never under a running turn
+reset(); window.Roamie.live = true;
+voice({ type: 'state', state: 'listening' }); voice({ type: 'state', state: 'idle' });
+ev({ type: 'take_silent' });
+assert.ok(names().includes('close'), 'a silent take clears the Thinking');
+reset(); ev({ type: 'start' }); ev({ type: 'take_silent' });
+assert.ok(!names().includes('close'), 'not while a turn is on'); ev({ type: 'done' });
 // a cancelled take closes at once, live or not
 reset();
 voice({ type: 'state', state: 'listening' });

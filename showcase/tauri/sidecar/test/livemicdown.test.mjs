@@ -4,14 +4,14 @@ import { createLiveMic } from '../livemic.mjs';
 
 const b64 = (n = 4000) => Buffer.alloc(n, 1).toString('base64');
 function rig({ audioStart = async () => {}, open = true } = {}) {
-  const r = { sent: [], logs: [], trouble: [], kinds: [], told: [], turns: 0, ended: 0, discarded: 0, open };
+  const r = { sent: [], logs: [], trouble: [], silent: 0, kinds: [], told: [], turns: 0, ended: 0, discarded: 0, open };
   r.session = {
     get open() { return r.open; },
     audioStart: () => audioStart(r),
     sendAudio: (b) => { if (!r.open) return false; r.sent.push(b.length); return true; },
     audioEnd: () => { r.ended++; }, discardAudio: () => { r.discarded++; },
   };
-  r.mic = createLiveMic({ session: () => r.session, active: () => true, startTurn: () => { r.turns++; }, log: (k, d) => r.logs.push([k, d]), onDown: (why, kind) => { r.told.push(why); r.kinds.push(kind); }, onTrouble: (line) => r.trouble.push(line) });
+  r.mic = createLiveMic({ session: () => r.session, active: () => true, startTurn: () => { r.turns++; }, log: (k, d) => r.logs.push([k, d]), onDown: (why, kind) => { r.told.push(why); r.kinds.push(kind); }, onTrouble: (line) => r.trouble.push(line), onSilent: () => { r.silent++; } });
   return r;
 }
 
@@ -66,6 +66,19 @@ for (const kind of ['offline', 'key', 'limit', 'setup', 'connect']) {
 {
   const r = rig(); r.mic.begin(); r.mic.chunk(b64(100));
   assert.equal(await r.mic.end({ spoke: false }), false); assert.deepEqual(r.told, []); assert.equal(r.turns, 0);
+}
+// A silent take (no voice, or under 0.1 s) tells the overlay at once, so its "Thinking" does not wait for an answer that is never coming.
+{
+  const r = rig(); r.mic.begin(); r.mic.chunk(b64(100)); await r.mic.end({ spoke: false });
+  assert.equal(r.silent, 1);
+  const q = rig(); q.mic.begin(); q.mic.chunk(b64(100)); await q.mic.end({ spoke: true }); // a quick tap: under 0.1 s of audio
+  assert.equal(q.silent, 1);
+  const real = rig(); real.mic.begin(); real.mic.chunk(b64()); real.mic.chunk(b64()); await real.mic.end({ spoke: true });
+  assert.equal(real.silent, 0, 'a take that was answered is not silent');
+  const c = rig(); c.mic.begin(); c.mic.cancel(); await c.mic.end({ spoke: false });
+  assert.equal(c.silent, 0, 'a cancelled take already closed the capsule');
+  const down = rig({ audioStart: async () => { throw Object.assign(new Error('x'), { kind: 'offline', live: true }); } }); down.mic.begin(); await down.mic.end({ spoke: false });
+  assert.equal(down.silent, 0, 'a take that could not connect says so instead');
 }
 // The socket failed EARLY (while the owner was still holding the key): still reported when the take ends, and a cancelled take stays silent.
 {

@@ -2901,6 +2901,7 @@ const liveMic = createLiveMic({
   startTurn: () => { speech.stop(); enqueue(AUDIO_TURN_TEXT, { interrupt: true, byVoice: true }); },
   log: (kind, data) => logLine(kind, data),
   onDown: (text, kind) => tellLiveDown(text, kind), // Live is down: said by the local voice (Live cannot speak) and shown in the capsule as an error
+  onSilent: () => ui({ kind: 'agent', e: { type: 'take_silent' } }), // a tap or a take with no voice: no answer is coming, so the capsule's Thinking goes
   onTrouble: (line) => ui({ kind: 'agent', e: { type: 'paused', label: line } }), // while he is still talking: amber "No internet connection"
 });
 // Live could not be reached: the capsule shows the error (the same path a failed typed turn uses, so it cannot be dropped

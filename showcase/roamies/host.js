@@ -426,6 +426,10 @@
         // The last tool is done and no words yet: it is putting the answer together, not "Thinking".
         if (notchOn() && !silentTurn && pillTools.delete(e.id) && !pillTools.size && responding) N().tool('Putting it together');
         break;
+      // A live take with no voice in it: no turn will start, so the capsule's Thinking (set at the end of the take) goes.
+      case 'take_silent':
+        if (notchOn() && !responding && !ask && !N().speaking) N().close();
+        break;
       // Waiting on something outside it (the connection coming back): amber, with the reason.
       case 'paused':
         if (notchOn() && !silentTurn) N().pause(e.label);
