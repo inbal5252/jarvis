@@ -734,7 +734,7 @@ const APP_VERBS = {
 };
 const APP_SAFE = {
   gmail: /^(get|list|search|read|find|fetch|create_draft|update_draft|label|unlabel|update_message_labels|create_label|update_label|untrash|mark|unmark|apply_sensitive)(_|$)/,
-  calendar: /^(get|list|search|find|suggest|fetch|create_event|update_event)(_|$)/,
+  calendar: /^(get|list|search|find|suggest|fetch|create_event)(_|$)/,
   spotify: /^(get|list|search|find|fetch|check|start|pause|resume|play|skip|next|previous|seek|set|add|create|save|queue|transfer|shuffle|repeat|follow)(_|$)/,
 };
 const hasInvitees = (v, depth = 0) => {
@@ -763,6 +763,8 @@ function checkAppCall(app, name, args, preset = false) {
   // Deleting and the like first (Spotify's transfer_playback is not a payment, Gmail's untrash is not a trash: whole words only).
   if (risky('delete')) return asks('delete', 'It deletes things.');
   if (app === 'calendar' && /^(create|update|patch|move|quick_add)(_|$)/.test(n) && /event/.test(n)) {
+    // Any update or move: Google notifies guests by default and the arguments can't say who the guests are, so it always asks.
+    if (/^(update|patch|move)(_|$)/.test(n)) return asks('message', 'It changes an event, and Google tells its guests by default.');
     const invites = notifiesOthers(args && typeof args === 'object' ? args : {});
     if (invites) return asks('message', 'It invites or notifies other people.');
     return preset ? { ...verdict(SAFE), cls: null } : null;
