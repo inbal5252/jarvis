@@ -262,3 +262,8 @@ console.log('freshscreen ok');
   s.turning = false; s.close();
 }
 
+// ---- k: the bare "what am I doing" ask survives trailing space and punctuation ----
+for (const w of ['what am I doing ', 'what am I doing?', 'What am I doing?! '])
+  assert.equal(screenIntent(w, { camera: false }), true, w);
+assert.equal(screenIntent('what am I doing ', { camera: true }), false);
+

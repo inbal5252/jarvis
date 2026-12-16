@@ -104,7 +104,7 @@ const EXPLICIT_ASKS = [
 // Asks that point at "this" without naming the screen (with the camera on they may mean what he is holding up).
 const GENERIC_ASKS = [
   /\bwhat (am i|i'm|are we) (looking at|reading|watching)\b/,
-  /\bwhat (am i|i'm) (doing|working on)[?.!]*$/, // bare, camera off only: with any more words it is not about the screen
+  /\bwhat (am i|i'm) (doing|working on)\s*[?.!]*\s*$/, // bare, camera off only: with any more words it is not about the screen
   /\bwhat (do|can|did) you see\b/,
   /\bcan you (still |also )?see (this|that|it|what)\b/,
   /\blook at (this|that|these|those|it)\b/,
