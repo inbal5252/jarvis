@@ -280,6 +280,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
     id: a.id, title: a.title, type: a.type, sub: a.subLabel ?? null, state: a.state, step: a.step ?? '', tool: a.tool ?? null, started: a.started, ended: a.ended ?? null,
+    mission: a.mission?.id ?? null, step_id: a.mission?.stepId ?? null, doing: a.state === 'working' ? a.doing ?? null : null,
     workMs: a.workMs + (a.state === 'working' && a.workFrom ? now() - a.workFrom : 0), live: a.state === 'working',
     ask: a.ask ? { question: a.ask.question } : null, reason: a.reason ?? null,
     result: a.result ? { outcome: a.result.outcome, needs_you: a.result.needs_you, files: a.result.files.map((f) => ({ name: f.name, rel: f.rel, what: f.what, dir: !!f.dir })),
@@ -367,7 +368,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     }
     if (cont) { if (mission) a.mission = mission; else delete a.mission; }
     a.returns = returnsOf(a);
-    Object.assign(a, { state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
+    Object.assign(a, { hasPlan: false, doing: null, state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
     // A model that can't see images (a text-only subagent) gets the pictures as files only.
     const images = [], given = [], sees = md.images !== false;
     for (const item of (Array.isArray(inputs) ? inputs : []).slice(0, 10)) {
@@ -428,11 +429,16 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (m.t === 'tick') p.event = now();
     // The overlay's hands events from the worker's screen tools (the Sidekick hops to each step; clicks go through the overlay). Nothing else gets through.
     else if (m.t === 'ui') { const u = m.m; if (u && typeof u === 'object' && u.kind === 'hands') { p.event = now(); try { ui(u); } catch { /* the overlay never breaks an agent */ } } }
-    else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; update(a); }
+    else if (m.t === 'tool') {
+      p.event = now(); a.tool = GLYPH[m.name] ?? null;
+      // What it is doing right now ("Typing in Google Docs", from statusline.mjs): its row says so until it plans a stage itself, and the mission's pill line follows it.
+      if (typeof m.label === 'string' && m.label.trim()) { a.doing = one(m.label, 60); if (!a.hasPlan) a.step = a.doing; }
+      update(a);
+    }
     else if (m.t === 'turn') {
       p.event = now(); a.turns++; a.tokens.in += m.usage?.in ?? 0; a.tokens.out += m.usage?.out ?? 0;
       if (a.turns > LIMITS.turns) stop(a.id, { state: 'failed', reason: `Used all its ${LIMITS.turns} turns` });
-    } else if (m.t === 'plan') { p.event = now(); a.step = one(m.text, 60); update(a); }
+    } else if (m.t === 'plan') { p.event = now(); a.hasPlan = true; a.step = one(m.text, 60); update(a); }
     else if (m.t === 'ask' && a.mission && config.missionAsk) {
       // A mission's ask goes to the mission's own approvals (never auto-yes here, never the news desk).
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
@@ -490,7 +496,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     clearTimeout(p.kill);
     p.askAbort?.abort();
     if (a.state === 'working' && a.workFrom) a.workMs += now() - a.workFrom;
-    a.workFrom = null; a.ask = null; a.ended = now(); a.tool = null;
+    a.workFrom = null; a.ask = null; a.ended = now(); a.tool = null; a.doing = null;
     if (p.stopping) { a.state = p.stopping.state; a.reason = p.stopping.reason; if (a.state !== 'done') a.result = null; }
     else if (p.end?.ok && a.result) a.state = 'done';
     else { a.state = 'failed'; a.result = null; a.reason = p.end?.error ? one(p.end.error, 120) : `It crashed (${code ?? signal})`; }
@@ -581,6 +587,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     return true;
   }
   function dismiss(id) { const a = agents.get(String(id)); if (!a) return; a.seen = true; if (!procs.has(a.id)) saveState(a); }
+  // The whole of what a row says, for its Copy chip (the row clips long text to a line).
+  const statusText = (id) => { const a = agents.get(String(id)); return a ? `${a.title}: ${a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.state === 'waiting' ? 'Waiting for a yes' : a.step || a.state}` : null; };
 
   async function steer(id, message) {
     const a = agents.get(String(id)), p = procs.get(String(id));
@@ -642,7 +650,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
 
   return {
     onEnd: (fn) => { endListeners.add(fn); return () => endListeners.delete(fn); },
-    tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report,
+    tools, loaded, check, stop, answer, openFile, openFolder, dismiss, statusText, steer, report,
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
     running: () => running().length,
     news: () => agentNews([...agents.values()], { launchAt }),

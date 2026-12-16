@@ -17,6 +17,7 @@ import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
 import { createMcpTools } from './mcp.mjs';
 import { checkMcpCall } from './safety.mjs';
 import { createToolTicker } from './toolticker.mjs';
+import { statusFor } from './statusline.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
 console.log = console.info = (...a) => console.error(...a);
@@ -171,9 +172,9 @@ async function run({ agent: a, model: md, content }) {
   const once = async (input) => {
     for await (const e of agentEvents(agent.prompt(input))) {
       if (e.type === 'text_delta' || e.type === 'thinking_delta' || e.type === 'toolcall_delta') tick();
-      else if (e.type === 'tool_call_start') { open.start(e.toolCallId ?? e.name); send({ t: 'tool', name: e.name }); }
+      else if (e.type === 'tool_call_start') { open.start(e.toolCallId ?? e.name); send({ t: 'tool', name: e.name, label: statusFor(e.name, e.args) }); }
       else if (e.type === 'tool_call_end') { open.end(e.toolCallId ?? e.name); tick(); }
-      else if (e.type === 'server_tool_call') send({ t: 'tool', name: 'web_search' });
+      else if (e.type === 'server_tool_call') send({ t: 'tool', name: 'web_search', label: statusFor('web_search', {}) });
       else if (e.type === 'turn_end') { const u = e.usage ?? {}; send({ t: 'turn', usage: { in: (u.inputTokens ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0), out: u.outputTokens ?? 0 } }); }
       else if (e.type === 'max_turns') outOfTurns = true;
       else if (e.type === 'error') throw e.error;

@@ -16,7 +16,7 @@ const T0 = new Date(2026, 11, 14, 10, 0, 0).getTime();
 
 // Everything faked. run() is controlled by the test: finish(outcome) / fail(err); honours the abort signal unless hang is set.
 function rig(opts = {}) {
-  const r = { clock: opts.clock ?? T0, runs: [], tasks: [], events: [], finished: [], delivered: [], begun: [], ended: [], saved: [], intervals: [], delays: [], dayWrites: [], live: { in: 0, out: 0 }, grants: [] };
+  const r = { clock: opts.clock ?? T0, runs: [], tasks: [], events: [], finished: [], delivered: [], begun: [], ended: [], saved: [], intervals: [], delays: [], dayWrites: [], live: { in: 0, out: 0 }, grants: [], status: [] };
   r.day = opts.day ?? null;
   r.orchestrator = {
     run(objective, o) {
@@ -35,7 +35,7 @@ function rig(opts = {}) {
     finishTask: async (id, f) => { if (opts.finishGate) await opts.finishGate; r.finished.push([id, f]); },
     store: { read: () => r.day, write: (o) => { r.day = o; r.dayWrites.push(o); } },
     saveMission: async (s) => { r.saved.push(s); }, loadMissions: async () => opts.leftovers ?? [],
-    liveTokens: () => r.live, deliver: (s) => r.delivered.push(s), now: () => r.clock,
+    liveTokens: () => r.live, deliver: (s) => r.delivered.push(s), now: () => r.clock, onStatus: (e) => r.status.push(e),
     setTimer: (fn, ms) => { r.intervals.push({ fn, ms, cleared: false }); return r.intervals.length - 1; }, clearTimer: (h) => { r.intervals[h].cleared = true; },
     delay: (fn, ms) => { r.delays.push({ fn, ms, cleared: false }); return r.delays.length - 1; }, clearDelay: (h) => { r.delays[h].cleared = true; },
   });
@@ -333,7 +333,75 @@ for (const [o, status, task] of [['done', 'done', 'done'], ['direct', 'done', 'd
   assert.deepEqual(fixed, ['m-aaaa', 'm-bbbb']);
   assert.deepEqual(r.saved.map((s) => [s.id, s.status, s.stopReason]), [['m-aaaa', 'stopped', 'Interrupted: Roamies closed'], ['m-bbbb', 'stopped', 'Interrupted: Roamies closed']]);
   assert.ok(r.saved.every((s) => s.endedAt === T0));
-  assert.equal(r.finished.length, 0, 'finishes no task'); assert.equal(r.begun.length, 0);
+  // Task History: an interrupted mission's task is finished as stopped, not left "running" until the stale sweep.
+  assert.deepEqual(r.finished.map(([id, f]) => [id, f.status, f.result.mission]), [['t-a', 'stopped', 'stopped'], ['t-b', 'stopped', 'stopped']]);
+  assert.equal(r.begun.length, 0);
+  assert.deepEqual(r.status.map((e) => [e.phase, e.mission]), [['reset', undefined]], 'the overlay is told to forget any mission it still shows (it may have outlived the sidecar)');
+}
+{ // a finishTask that throws does not stop the others being recovered
+  const r = rig({ leftovers: [{ id: 'm-aaaa', taskId: 't-a', status: 'running', objective: 'x', endedAt: null }, { id: 'm-bbbb', taskId: 't-b', status: 'running', objective: 'y', endedAt: null }] });
+  let n = 0;
+  const m = createMissions({ ...{ orchestrator: r.orchestrator, approvals: r.approvals, startTask: () => 't', saveMission: async () => {}, loadMissions: async () => [{ id: 'm-aaaa', taskId: 't-a', status: 'running', objective: 'x' }, { id: 'm-bbbb', taskId: 't-b', status: 'running', objective: 'y' }], store: { read: () => null, write: () => {} }, now: () => T0 }, finishTask: async () => { n++; throw new Error('db'); } });
+  const origErr = console.error; console.error = () => {};
+  try { assert.deepEqual(await m.recover(), ['m-aaaa', 'm-bbbb']); } finally { console.error = origErr; }
+  assert.equal(n, 2);
+}
+
+// ---- snapshot(): where the mission is now, or an explicit reset when there is none (a reloaded overlay must clear a stale one)
+{
+  const r = rig();
+  assert.deepEqual(JSON.parse(JSON.stringify(r.m.snapshot())), { phase: 'reset' });
+  const st = r.m.start(OBJ);
+  r.runs[0].onProgress(planned(2)); r.runs[0].onProgress({ type: 'step_start', id: 's1', title: 'A', agent: 'scout' });
+  const snap = r.m.snapshot();
+  assert.equal(snap.phase, 'step'); assert.equal(snap.mission, st.id); assert.equal(snap.label, 'Step 1 of 2: A');
+  r.m.stop('you'); await until(() => r.m.current() === null, 'ended');
+  assert.deepEqual(JSON.parse(JSON.stringify(r.m.snapshot())), { phase: 'reset' }, 'after the end: reset again');
+}
+
+// ---- live status for the pill (onStatus): what the mission is doing, step i of n, and the end
+{
+  const r = rig();
+  const st = r.m.start(OBJ);
+  assert.deepEqual(r.status.map((e) => [e.phase, e.mission, e.label]), [['start', st.id, 'Planning the mission']]);
+  const run = r.runs[0];
+  run.onProgress(planned(3));
+  run.onProgress({ type: 'step_start', id: 's2', title: 'Open Google Docs', agent: 'scout' });
+  const last = () => r.status.at(-1);
+  assert.equal(last().label, 'Step 2 of 3: Open Google Docs');
+  assert.deepEqual(last().steps, { done: 0, total: 3 });
+  assert.equal(last().phase, 'step');
+  // what the step's agent is doing right now, from its tool events (a statusFor label); not for another step or mission
+  r.m.detail(st.id, 's2', 'Typing in Google Docs');
+  assert.equal(last().label, 'Step 2 of 3: Typing in Google Docs');
+  const n = r.status.length;
+  r.m.detail('m-other', 's2', 'Nope'); r.m.detail(st.id, 's9', 'Nope');
+  assert.equal(r.status.length, n, 'a detail for another mission, or a step that is not planned, is ignored');
+  r.m.detail(st.id, 's2', 'Typing in Google Docs');
+  assert.equal(r.status.length, n, 'the same label twice is one event');
+  run.onProgress({ type: 'retry', id: 's2', title: 'Open Google Docs', how: 'new_approach' });
+  assert.equal(last().label, 'Step 2 of 3: trying another way');
+  run.onProgress({ type: 'step_done', id: 's2', title: 'Open Google Docs' });
+  assert.deepEqual(last().steps, { done: 1, total: 3 });
+  assert.match(last().label, /^Step 2 of 3 done/);
+  run.onProgress({ type: 'step_failed', id: 's3', title: 'Write the essay', userLine: 'x' });
+  assert.equal(last().label, 'Step 3 of 3 failed: Write the essay');
+  // the label never carries control characters or an unbounded title
+  run.onProgress({ type: 'step_start', id: 's1', title: 'A\nvery '.repeat(30), agent: 'scout' });
+  assert.ok(last().label.length <= 90 && !/[\n\u0000-\u001f]/.test(last().label), last().label);
+  run.finish(outcome('failed', { summary: 'Got stuck (nothing happened for 3 minutes) and then a very long reason that goes on' }));
+  await until(() => r.delivered.length === 1, 'the end');
+  const end = last();
+  assert.equal(end.phase, 'end'); assert.equal(end.mission, st.id); assert.equal(end.status, 'failed');
+  assert.match(end.text, /did not work out/, 'the end text is the honest one, in full');
+  assert.ok(end.text.includes('Got stuck (nothing happened for 3 minutes)'));
+  r.m.detail(st.id, 's1', 'late'); assert.equal(last().phase, 'end', 'nothing after the end');
+}
+{ // a stopped mission and a throwing onStatus
+  const r = rig();
+  const m = createMissions({ orchestrator: r.orchestrator, approvals: r.approvals, startTask: () => 't-1', saveMission: async () => {}, loadMissions: async () => [], store: { read: () => null, write: () => {} }, now: () => T0, onStatus: () => { throw new Error('ui down'); }, finishTask: async () => {} });
+  const origErr = console.error; console.error = () => {};
+  try { const st = m.start(OBJ); assert.ok(st.id); m.stop('you'); await until(() => m.current() === null, 'ended despite a broken listener'); } finally { console.error = origErr; }
 }
 
 // ---- default storage: state persisted to <Data>/missions/<id>.json and reloadable; recover works on real files

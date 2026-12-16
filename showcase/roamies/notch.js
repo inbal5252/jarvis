@@ -30,7 +30,7 @@
   // GAP is past the goo's reach, so the neck always breaks once the pill has settled.
   const DROP_ROW = 40, GAP = 15;
   // The widest the status gets before it ends in …: a long tool line used to stretch the pill to ~600px.
-  const STATUS_MAX = 168;
+  const STATUS_MAX = 240;
   // Rating and thanks icons (drawn as CSS masks in the text's colour).
   const UP = '<path d="M5 7.2V13H3.2a.7.7 0 0 1-.7-.7V7.9a.7.7 0 0 1 .7-.7H5Zm0 0 2.6-4.4c.8 0 1.5.7 1.4 1.5L8.7 6.6h3.6c.9 0 1.5.8 1.3 1.6l-1 4a1.2 1.2 0 0 1-1.2.9H5"/>';
   const DOWN = '<path d="M11 8.8V3h1.8c.4 0 .7.3.7.7v4.4c0 .4-.3.7-.7.7H11Zm0 0-2.6 4.4c-.8 0-1.5-.7-1.4-1.5l.3-2.3H3.7c-.9 0-1.5-.8-1.3-1.6l1-4A1.2 1.2 0 0 1 4.6 3H11"/>';
@@ -174,6 +174,8 @@
 .nc-goo .g-notch { border-radius: 0 0 14px 14px; }
 .nc-goo .g-tongue { border-radius: 0 0 50% 50% / 0 0 16px 16px; }
 .nc[data-mode="error"] .nc-status, .nc[data-mode="error"] .nc-label { color: #ffb4a8; }
+/* Paused (amber): waiting for a yes, or for the connection to come back. */
+.nc[data-mode="pause"] .nc-status, .nc[data-mode="pause"] .nc-label { color: #ffd27a; }
 .nc-body { position: absolute; left: 0; right: 0; top: var(--row); padding-inline: 20px; box-sizing: border-box; opacity: 0;
   transition: opacity .2s ease .18s; }
 /* Words show the frame they arrive: no fade on the way in. */
@@ -353,8 +355,18 @@
   const jst = { t: 0, dt: 0.016, mode: null, act: null, actA: 0, open: 1, look: [0, 0], sq: 0, wide: 0, dizzy: 0, happy: 0, sleepy: 0, voice: null, heard: 0 };
 
   const statusEl = $('.nc-status');
+  // What a long job says: the label, then how long it has been going once it has been quiet for a while ("Reading
+  // example.com · 12s"), so it can be told from a hang. Under 8 s the label stands alone.
+  const SHOW_AFTER = 8000;
+  R.workLabel = (text, ms) => {
+    const label = String(text ?? '') || 'Working';
+    if (!(ms >= SHOW_AFTER)) return label;
+    const s = Math.floor(ms / 1000), m = Math.floor(s / 60);
+    return `${label} · ${m ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`}`;
+  };
   const setMode = (m, words = '') => {
     if (st.mode === m && label.textContent === words) return;
+    if (m !== 'tool') st.shown = null;
     st.mode = m;
     el.dataset.mode = m ?? '';
     label.textContent = words;
@@ -399,7 +411,7 @@
       apply('compact');
       return;
     }
-    st.open = false; st.prompt = null; st.lingerAt = 0;
+    st.open = false; st.prompt = null; st.lingerAt = 0; st.work = null; st.shown = null;
     pour('in');
     hot(false); el.classList.remove('hov');
     el.classList.add('closing');
@@ -565,7 +577,7 @@
       let l, r;
       if (m === 'listen') { const v = 0.22 + st.mic * 0.78; l = v * (0.92 + 0.08 * Math.sin(t * 5)); r = v * (0.92 + 0.08 * Math.sin(t * 5 + 2)); }
       else if (playing) { const v = 0.25 + level * 0.75; l = r = v; }
-      else if (m === 'think' || m === 'tool') { const p = 0.5 + 0.5 * Math.sin(t * 1.9); l = 0.3 + 0.6 * p; r = 0.3 + 0.6 * (1 - p); }
+      else if (m === 'think' || m === 'tool' || m === 'pause') { const p = 0.5 + 0.5 * Math.sin(t * 1.9); l = 0.3 + 0.6 * p; r = 0.3 + 0.6 * (1 - p); }
       else if (m === 'reply') { const flick = Math.exp(-(now - (st.tokAt ?? 0)) / 220); l = r = 0.5 + 0.35 * flick; }
       else if (m === 'ask') { l = r = 0.5 + 0.18 * Math.sin(t * 2.2); }
       else if (m === 'error') { l = r = 0.55; }
@@ -580,14 +592,19 @@
     if (st.open && !st.retractT && !st.prompt && st.mode !== 'listen' && st.mode !== 'error') {
       if (talking && (playing || st.speech != null || st.mode === 'talk')) setMode('talk');
       else if (!talking && st.mode === 'talk') {
-        const status = st.lingerAt ? DONE : 'Answering';
+        const status = st.lingerAt ? doneWord() : 'Answering';
         setMode(st.lingerAt ? 'done' : 'reply', st.folded && st.text ? st.text.replace(/\s+/g, ' ').trim() : status);
       }
     }
     if (st.open && (st.mode === 'listen' || st.mode === 'talk')) drawWave(now / 1000);
     if (st.open && st.lingerAt && !st.prompt) {
       if (talking || st.hover) st.lingerAt = now;
-      else if (now - st.lingerAt > st.linger) close();
+      else if (now - st.lingerAt > st.linger) settle();
+    }
+    // A job that runs a while counts the seconds on its label, so it can be told from a hang.
+    if (st.shown && st.mode === 'tool' && st.open) {
+      const text = R.workLabel(st.shown.label, performance.now() - st.shown.since);
+      if (label.textContent !== text) { label.textContent = text; st.layoutDirty = true; refit(); }
     }
     raf = requestAnimationFrame(frame);
   };
@@ -712,19 +729,32 @@
   // Drop: a click folds the reply into the pill (its first words as the status) and opens it again.
   el.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button, .nc-body') || st.prompt) return;
-    if (!drop()) { if (!speaking() && !R.notch._busy?.()) close(); return; }
+    if (!drop()) { if (!speaking() && !R.notch._busy?.()) settle(); return; }
     if (!st.text || st.retractT) return;
     st.folded = !st.folded;
     if (st.folded) st.preFoldW = st.minW; else st.minW = st.preFoldW ?? 0;
     st.lingerAt &&= performance.now();
-    if (st.mode !== 'talk') setMode(st.mode, st.folded ? st.text.replace(/\s+/g, ' ').trim() : st.mode === 'done' ? DONE : 'Answering');
+    if (st.mode !== 'talk') setMode(st.mode, st.folded ? st.text.replace(/\s+/g, ' ').trim() : st.mode === 'done' ? doneWord() : 'Answering');
     refit();
   });
   addEventListener('resize', () => { st.layoutDirty = true; refit(); });
 
   // ---------- API ----------
+  // A mission keeps the capsule up between turns: when a reply has been read (or a turn ends with nothing to show),
+  // the capsule goes back to the mission's label instead of folding away. Without a mission it closes, as before.
+  const turnActive = () => !!st.prompt || !!R.notch._busy?.() || !!st.work || (st.open && !closing() && (st.lingerAt || ['listen', 'think', 'reply', 'talk', 'ask', 'error', 'pause'].includes(st.mode)));
+  const showMission = () => {
+    if (!st.mission) return false;
+    fresh();
+    st.work = null; st.shown = st.mission;
+    setMode('tool', R.workLabel(st.mission.label, performance.now() - st.mission.since));
+    show();
+    return true;
+  };
+  const settle = () => { if (!showMission()) close(); };
   // A new turn starts clean: anything left from the last one (a reply still lingering, or one folding away) goes.
   const fresh = () => {
+    st.work = null; st.shown = null;
     clearTimeout(announceT);
     st.text = ''; st.heard = ''; st.prompt = null; st.folded = false; st.lingerAt = 0; st.speech = null; st.minW = 0; st.statusW = null; st.follow = true;
     textEl.textContent = ''; choicesEl.hidden = true; choicesEl.textContent = ''; unrate();
@@ -761,6 +791,8 @@
     refit();
   };
   const DONE = 'Done';
+  // "Done" only when nothing in the turn failed: a reply written after a failed step says so.
+  const doneWord = () => (st.toolFailed ? 'Finished, something failed' : DONE);
   const linger = () => {
     // Long enough to read it: about a third of a second a word, between 3 and 14 seconds.
     const words = (st.text.match(/\S+/g) ?? []).length;
@@ -788,36 +820,81 @@
     listen() {
       fresh(); setMode('listen', 'Listening'); render(); show();
     },
+    // What it is doing right now, in words (statusline.mjs): the turn's tool, or the mission's step. `owner` 'turn'
+    // (default) is replaced by the next turn; 'mission' outlives turns and comes back after each reply. think() and
+    // begin() never overwrite a turn's label, and a question waiting for a yes is never covered.
+    work(words, owner = 'turn') {
+      const text = String(words || 'Working').replace(/\s+/g, ' ').trim().slice(0, 90) || 'Working';
+      if (owner === 'mission') {
+        const showing = !!st.mission && st.shown === st.mission && st.open && !closing() && st.mode === 'tool'; // already on show: keep it current
+        if (!st.mission || st.mission.label !== text) st.mission = { label: text, since: performance.now() };
+        if (showing || !turnActive()) showMission();
+        return;
+      }
+      if (st.prompt) return;
+      if (closing() || st.lingerAt) fresh();
+      st.lingerAt = 0;
+      if (!st.work || st.work.label !== text) st.work = { label: text, since: performance.now() };
+      st.shown = st.work;
+      setMode('tool', R.workLabel(text, performance.now() - st.work.since));
+      show();
+    },
+    // The mission ended: its label goes, and the end is shown in full, honestly worded (Done only when it was checked).
+    workEnd(owner, { status, text, checked } = {}) {
+      if (owner !== 'mission') { st.work = null; return; }
+      st.mission = null;
+      if (st.shown && st.mode === 'tool' && !st.work) st.shown = null;
+      if (st.prompt || R.notch._busy?.()) return; // a turn is on: the chat tells it in its own words
+      const word = status === 'failed' ? null : status === 'stopped' ? 'Stopped' : status === 'partial' ? 'Partly done' : checked ? DONE : 'Finished, not fully checked';
+      const msg = String(text ?? '').trim();
+      if (word == null) { this.fail(msg || 'The mission did not work out.'); return; }
+      fresh(); st.text = msg; render(); setMode('done', word); show(); announce(msg); linger();
+    },
+    // The sidecar restarted: no mission exists any more. Its label goes; a turn on top is left alone, otherwise the capsule folds.
+    workReset() {
+      if (!st.mission) return;
+      const showing = st.shown === st.mission;
+      st.mission = null;
+      if (showing) { st.shown = null; if (!st.prompt && !R.notch._busy?.() && !st.lingerAt) close(); }
+    },
+    // Paused (amber): waiting on something outside it, like the connection coming back. The next turn clears it.
+    pause(words) {
+      if (st.prompt) return;
+      if (closing() || st.lingerAt) fresh();
+      st.lingerAt = 0; st.work = null;
+      setMode('pause', String(words || 'Paused').slice(0, 90)); show();
+    },
     level(v) { st.mic = clamp(+v || 0, 0, 1); },
     heard(text) { st.heard = String(text ?? ''); if (!st.text) render(); },
     // Where replies show: 'capsule' (default) or 'cursor' (the sidekick's bubble; the capsule shows the state only).
     replies: 'capsule',
     // Replies at the cursor: the capsule shows it's answering, the words are elsewhere.
     // While an Allow question waits, nothing else takes the card: what comes meanwhile shows once it's answered.
-    replying() { if (st.prompt) return; st.tokAt = performance.now(); st.lingerAt = 0; if (st.mode !== 'talk') setMode('reply', 'Answering'); show(); },
+    replying() { if (st.prompt) return; st.tokAt = performance.now(); st.lingerAt = 0; st.work = null; if (st.mode !== 'talk') setMode('reply', 'Answering'); show(); },
     // The answer is being drawn on screen: the capsule folds its text away (one place for the answer) and says so.
     // A click on the pill still opens the text.
-    yieldTo(words) { if (st.prompt) return; st.folded = true; st.lingerAt = 0; setMode('tool', words || 'Showing you'); show(); refit(); },
+    yieldTo(words) { if (st.prompt) return; st.folded = true; st.lingerAt = 0; st.work = null; setMode('tool', words || 'Showing you'); st.shown = null; show(); refit(); },
     // A new request: clears the last reply, then thinks.
     begin() { fresh(); this.think(); },
     think(text) {
       if (st.prompt) return;
       if (closing() || st.lingerAt) fresh();
       st.lingerAt = 0;
+      if (st.work) { show(); return; } // the label of what it is doing is not replaced by "Thinking"
       if (st.mode !== 'tool' || text == null) setMode('think', 'Thinking');
       show();
     },
-    tool(words) { if (st.prompt) return; if (closing() || st.lingerAt) fresh(); st.lingerAt = 0; setMode('tool', words || 'Working'); show(); },
+    tool(words) { this.work(words, 'turn'); },
     text(chunk) {
       if (st.prompt) { st.reply = (st.reply ?? '') + chunk; return; }
       if (closing()) fresh();
-      st.lingerAt = 0;
+      st.lingerAt = 0; st.work = null; st.shown = null;
       if (!st.text) chunk = String(chunk).replace(/^\s+/, '');
       st.text += chunk; st.heard = ''; st.tokAt = performance.now();
       if (!st.folded && st.mode !== 'talk') setMode('reply', 'Answering');
       render(); show();
     },
-    done({ speech, rate: onRate, quiet, silent } = {}) {
+    done({ speech, rate: onRate, quiet, silent, toolFailed } = {}) {
       // A guide check that said nothing: the capsule was never opened for it, so there is nothing to close or flash.
       if (silent && !st.open && !st.text) return;
       // A turn cut short by talking again ends while the mic is already on: the capsule stays listening.
@@ -825,17 +902,19 @@
       st.speech = speech ?? null;
       // Regression: lingering under a prompt let the next status wipe the Allow buttons. Answering it lingers instead.
       if (st.prompt) return;
+      st.work = null; // the turn is over: its label goes (a mission's stays)
+      st.toolFailed = !!toolFailed;
       const talking = speaking(), trimmed = st.text.trimEnd();
       if (st.text !== trimmed) { st.text = trimmed; render(); }
       if (!st.text && !talking) {
         // Nothing to show and nothing playing: only a deliberate quiet end, or a reply that was heard (voice only), closes
         // without a word. Anything else is a turn that produced nothing, and he is told so instead of the capsule vanishing.
         const heard = (R.voiceOut?.played?.() ?? 0) > 0;
-        if (quiet || heard) close(); else this.fail("I didn't catch an answer. Ask me again?");
+        if (quiet || heard) settle(); else this.fail("I didn't catch an answer. Ask me again?");
         return;
       }
       if (talking) { setMode('talk'); show(); }
-      else if (!st.folded && st.mode !== 'error') setMode('done', DONE);
+      else if (!st.folded && st.mode !== 'error') setMode('done', doneWord());
       if (st.text && st.mode !== 'error') announce(st.text);
       linger();
       if (st.text && typeof onRate === 'function' && st.mode !== 'error') rate(onRate);
@@ -843,7 +922,7 @@
     fail(message, speech) {
       if (st.mode === 'listen' && st.open) return;
       if (closing()) fresh();
-      unrate();
+      unrate(); st.work = null;
       st.text = String(message ?? 'Something went wrong.'); st.speech = speech ?? null;
       setMode('error', 'Couldn’t finish'); render(); show(); linger(); announce(st.text);
     },
@@ -863,7 +942,7 @@
     prompt(question, choices, onChoose) {
       if (closing()) fresh();
       const me = { onChoose };
-      st.prompt = me; st.lingerAt = 0; st.folded = false;
+      st.prompt = me; st.lingerAt = 0; st.folded = false; st.work = null;
       unrate();
       st.reply = st.text; // the reply so far comes back once it's answered
       st.text = String(question ?? '');
@@ -895,7 +974,9 @@
         set() {}, focus() {},
       };
     },
-    close,
+    // Closing for real (Esc, hiding it, switching it off) passes force; any other close while a mission runs goes
+    // back to the mission's label, so the capsule never vanishes under a running mission.
+    close(force) { if (force === true) { st.mission = null; st.work = null; st.shown = null; close(); } else settle(); },
     rect: () => R.notchRect(),
     // The host says whether a turn is still going, so an answered prompt goes back to thinking instead of closing.
     _busy: null,

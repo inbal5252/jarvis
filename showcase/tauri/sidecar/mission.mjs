@@ -120,7 +120,7 @@ const TASK_STATUS = { done: 'done', partial: 'failed', failed: 'failed', stopped
 export function createMissions({
   orchestrator, approvals, startTask, logEvent = async () => {}, finishTask = async () => {},
   store = defaultStore(), saveMission = defaultSave, loadMissions = defaultLoad,
-  liveTokens = () => ({ in: 0, out: 0 }), deliver = () => {}, now = Date.now,
+  liveTokens = () => ({ in: 0, out: 0 }), deliver = () => {}, now = Date.now, onStatus = () => {},
   setTimer = (fn, ms) => { const h = setInterval(fn, ms); h.unref?.(); return h; }, clearTimer = (h) => clearInterval(h),
   delay = (fn, ms) => { const h = setTimeout(fn, ms); h.unref?.(); return h; }, clearDelay = (h) => clearTimeout(h),
 } = {}) {
@@ -162,19 +162,38 @@ export function createMissions({
     e.line = true; say(endLine(e.state), { endOf: id }); return true;
   };
   const title = (t) => clip(t, 60);
+  // ---- what the mission is doing now, for the pill and the agents' panel: a short label (step i of n, the sanitised
+  // title or what the step's agent is doing), never a model call. A throwing listener never breaks a mission.
+  const status = (c, phase, label, extra = {}) => {
+    if (!c || c.finalized) return;
+    const text = clip(label, 90);
+    if (phase !== 'end' && c.lastLabel === `${phase}:${text}` && !extra.force) return;
+    c.lastLabel = `${phase}:${text}`;
+    try { onStatus({ phase, mission: c.state.id, label: text, steps: { done: c.state.steps?.done ?? 0, total: c.stepsTotal ?? 0 }, ...extra }); } catch (e) { warn('status listener failed', e); }
+  };
+  const stepNo = (c, id) => { const i = (c.stepIds ?? []).indexOf(String(id)); return i < 0 ? null : i + 1; };
+  const stepLine = (c, id, rest, sep = ': ') => { const i = stepNo(c, id), n = c.stepsTotal ?? 0; return i && n ? `Step ${i} of ${n}${sep}${rest}` : rest; };
   function translate(ev) {
     const st = cur.state;
     switch (ev?.type) {
       case 'planned': {
         const n = Array.isArray(ev.steps) ? ev.steps.length : 0;
         cur.stepsTotal = n; st.steps = { total: n, done: 0 };
+        cur.stepIds = (Array.isArray(ev.steps) ? ev.steps : []).map((s) => String(s?.id));
+        cur.titles = new Map((Array.isArray(ev.steps) ? ev.steps : []).map((s) => [String(s?.id), title(s?.title)]));
+        status(cur, 'step', n ? `Planned ${n} step${n === 1 ? '' : 's'}` : 'Planning the mission');
         if (st.status === 'planning') st.status = 'running';
         save(st);
         if (n > 0) say(`On it: ${n} step${n === 1 ? '' : 's'}. Say 'stop the mission' any time.`);
         break;
       }
+      case 'step_start':
+        cur.current = String(ev.id); cur.detail = null;
+        status(cur, 'step', stepLine(cur, ev.id, title(ev.title)));
+        break;
       case 'step_done': {
         st.steps = { total: cur.stepsTotal ?? 0, done: (st.steps?.done ?? 0) + 1 };
+        status(cur, 'step', stepLine(cur, ev.id, 'done', ' ') + (title(ev.title) ? `: ${title(ev.title)}` : ''));
         // one line per finished step, only for plans of 3+ steps, and never more than one a minute
         if ((cur.stepsTotal ?? 0) >= MIN_STEPS_FOR_LINES && (cur.lastStepAt == null || now() - cur.lastStepAt >= STEP_LINE_GAP_MS)) {
           cur.lastStepAt = now();
@@ -185,13 +204,22 @@ export function createMissions({
       case 'retry':
         // how:'same' is a quiet second try; only a change of approach is worth saying aloud
         if (ev.how === 'new_approach') say(`${title(ev.title)} failed; trying another way.`);
+        status(cur, 'step', stepLine(cur, ev.id, ev.how === 'new_approach' ? 'trying another way' : 'trying again'));
         break;
       case 'step_failed':
         // The orchestrator only emits this when it has given up on the step, so "trying another way" would be untrue.
         say(`${title(ev.title)} failed.`);
+        status(cur, 'step', stepLine(cur, ev.id, title(ev.title), ' failed: '));
         break;
       default: break;
     }
+  }
+  // What a step's agent is doing right now ("Typing in Google Docs"): the pill reads "Step 2 of 5: Typing in Google Docs".
+  function detail(missionId, stepId, text) {
+    const c = cur;
+    if (!c || c.finalized || c.state.id !== missionId || stepNo(c, stepId) == null || !clean(text)) return;
+    c.detail = clean(text);
+    status(c, 'step', stepLine(c, stepId, clean(text)));
   }
   // One progress callback PER mission: a late event from an old run (after a forced stop) must not write into whatever mission is current now.
   const progressFor = (c) => (ev) => {
@@ -255,6 +283,8 @@ export function createMissions({
     try { st.held = approvals.held?.(st.id) ?? []; } catch { /* none */ }
     try { approvals.end(st.id); } catch (e) { warn('ending approvals failed', e); }
     const summary = st.outcome?.summary ?? st.stopReason ?? '';
+    // The pill and the panel hear the end with its whole honest text (never "Done" unless it was verified).
+    try { onStatus({ phase: 'end', mission: st.id, status: st.status, label: '', steps: { done: st.steps?.done ?? 0, total: st.steps?.total ?? 0 }, text: endLine(st), checked: st.status === 'done' && st.outcome?.reviewed === true }); } catch (e) { warn('status listener failed', e); }
     await guard('finishing the task failed', () => finishTask(st.taskId, {
       status: TASK_STATUS[st.status] ?? 'failed',
       result: { summary, mission: st.status, partial: st.status === 'partial', stopReason: st.stopReason ?? null },
@@ -289,6 +319,7 @@ export function createMissions({
     try { approvals.begin(id, { unattended: !!unattended }); } catch (e) { warn('beginning approvals failed', e); }
     cur.timer = setTimer(tick, TICK_MS);
     save(state);
+    status(cur, 'start', 'Planning the mission');
 
     const c = cur;
     const forced = new Promise((resolve) => { c.force = () => resolve({ forced: true }); });
@@ -314,13 +345,17 @@ export function createMissions({
   // After a restart: a mission cut off (still planning/running on disk) is marked stopped and REPORTED; a finished one that was never told
   // is reported too. It is not resumed: its agents are gone and the half-done work can't be trusted, so the owner is told and decides.
   async function recover() {
+    // Nothing runs after a restart: whatever mission line or "retrying" the overlay still shows is stale.
+    try { onStatus({ phase: 'reset' }); } catch (e) { warn('status listener failed', e); }
     const list = await loadMissions();
     const fixed = [];
     for (const m of Array.isArray(list) ? list : []) {
       if (!m || m.id === cur?.state.id) continue;
       if (m.status === 'planning' || m.status === 'running') {
         const next = { ...m, status: 'stopped', stopReason: 'Interrupted: Roamies closed', endedAt: now(), told: false };
-        try { await saveMission(snapshot(next)); fixed.push(m.id); ends.set(m.id, { state: snapshot(next), since: now(), line: false }); queueLine(m.id); } catch (e) { warn(`could not mark ${m.id} stopped`, e); }
+        try { await saveMission(snapshot(next)); fixed.push(m.id); ends.set(m.id, { state: snapshot(next), since: now(), line: false }); queueLine(m.id); } catch (e) { warn(`could not mark ${m.id} stopped`, e); continue; }
+        // Task History: its task is "running" until something finishes it; nothing else will after a restart.
+        await guard('finishing the interrupted task failed', () => m.taskId && finishTask(m.taskId, { status: 'stopped', result: { summary: next.stopReason, mission: 'stopped', partial: false, stopReason: next.stopReason } }));
       } else if (m.told === false && now() - (Number(m.endedAt) || 0) < RECOVER_DAYS * 86400_000) {
         ends.set(m.id, { state: snapshot(m), since: now(), line: false }); queueLine(m.id);
       }
@@ -329,7 +364,10 @@ export function createMissions({
   }
 
   return {
-    start, stop, current, currentTaskId: () => cur?.state.taskId ?? null,
+    start, stop, current, currentTaskId: () => cur?.state.taskId ?? null, detail,
+    // For a pill that (re)loads while a mission runs: where it is now.
+    // With no mission it is an explicit reset, so an overlay that outlived the sidecar forgets a mission that no longer exists.
+    snapshot: () => (cur && !cur.finalized ? { phase: 'step', mission: cur.state.id, label: clip(cur.lastLabel?.replace(/^\w+:/, '') || 'Working on the mission', 90), steps: { done: cur.state.steps?.done ?? 0, total: cur.stepsTotal ?? 0 } } : { phase: 'reset' }),
     awaitingApproval: () => !!cur && awaiting, setAwaiting: (v) => { awaiting = !!v; },
     liveText,
     news: () => items.filter((i) => !i.told),

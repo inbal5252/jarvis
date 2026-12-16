@@ -9,7 +9,7 @@ import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
 import { createCamera, previewSettings, PREVIEW_CORNERS, PREVIEW_SIZES } from './camera.mjs';
 import { createCoach, intervalFromConfig, silentFlag } from './coach.mjs';
-import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
+import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, dnsProbe, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
 import { liveDeclarations, runLiveTool } from './livetools.mjs';
 import { errorClass, stopWhy } from './toolerrors.mjs';
 import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
@@ -70,6 +70,8 @@ import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL,
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity, describe as describeTool } from './activity.mjs';
+import { statusFor } from './statusline.mjs';
+import { createConnWatch } from './connwatch.mjs';
 import { createInteractionState } from './interactionstate.mjs';
 import { createContext } from './context.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
@@ -182,6 +184,7 @@ const DEFAULTS = {
   replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
   cameraPreview: true, cameraPreviewCorner: 'bottom-left', cameraPreviewSize: 'medium', // the camera's self-view on screen (camera.mjs previewSettings)
   keepReplies: false, // replies, and the card, stay on screen until clicked away or Esc (#213)
+  homePos: null, // where the agents' panel was dragged to: { dx, dy } from its corner (agent-home.js), null = the corner
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
   tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini' or 'voicestudio' (the VoiceStudio app on this computer)
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
@@ -324,6 +327,7 @@ const liveChat = createLiveChat({
   getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data),
   frames: { on: () => camera.on, frame: async () => { const i = await camera.sample(); return i ? { mimeType: i.mediaType, data: i.data } : null; } },
   onInterrupt: () => speech.stop(),
+  probe: dnsProbe(), // Wi-Fi off: say so within a second or two instead of after a long connect
   takeNote: () => liveTurnNote(), // his state goes in as a take starts (before activityStart), never after it ends
 });
 const onLiveModel = () => config.provider === 'gemini' && isLiveModel(config.model);
@@ -814,7 +818,7 @@ tools.push({
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
 const agents = createAgents({
-  fork, ui: (m) => { ui(m); try { const a = m?.kind === 'agents' && m.e?.agent; if (a) { if (a.state === 'working') agentsWorking.set(a.id, a.title || 'An agent'); else agentsWorking.delete(a.id); istate('agentWorking', agentsWorking.size ? [...agentsWorking.values()].at(-1) : null); } } catch { /* never break the agents */ } }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
+  fork, ui: (m) => { ui(m); try { const a = m?.kind === 'agents' && m.e?.agent; if (a) { if (a.state === 'working') agentsWorking.set(a.id, a.title || 'An agent'); else agentsWorking.delete(a.id); istate('agentWorking', agentsWorking.size ? [...agentsWorking.values()].at(-1) : null); if (a.mission && a.step_id && a.doing && a.state === 'working') missions.detail(a.mission, a.step_id, a.doing); } } catch { /* never break the agents */ } }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, missionScreen: () => !!config.allowActions && config.missionScreen !== false, image: () => turnImage,
@@ -903,6 +907,8 @@ function deliverMission(state) {
 const tokenCarries = new Map(); // mission id -> createTokenCarry()
 const missions = createMissions({
   orchestrator, approvals, startTask, logEvent, finishTask, deliver: deliverMission,
+  // What the mission is doing now (step i of n, what its agent is doing) goes to the capsule and the agents' panel; its end too, in full.
+  onStatus: (e) => ui({ kind: 'work', ...e }),
   // Per mission, a carry keeps the count from dropping when a reworked agent's own counter restarts (agents.mjs resets it on continue).
   liveTokens: (id) => {
     let c = tokenCarries.get(id);
@@ -2016,7 +2022,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         logCurrent('step', { name: e.name, args: redactArgs(e.name, e.args ?? {}) });
         toolNames.set(e.toolCallId, e.name);
         if (process.env.ROAMIES_USAGE) { toolT.set(e.toolCallId, Date.now()); console.error(`[tool] ${e.name} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`); }
-        ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}) } });
+        ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}), label: statusFor(e.name, e.args ?? {}) } });
         if (activity.start(e.toolCallId, e.name, e.args ?? {})) panel();
       } else if (e.type === 'tool_call_end') {
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
@@ -2028,7 +2034,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
         ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } });
       }
-      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); istate('toolStart', e.id, toolLabel('web_search', {})); }
+      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}), label: statusFor('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); istate('toolStart', e.id, toolLabel('web_search', {})); }
       else if (e.type === 'server_tool_result') { ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolUseId ?? e.id, isError: false } }); activity.end(e.toolUseId ?? e.id, false); panel(); istate('toolEnd', e.toolUseId ?? e.id); }
       else if (e.type === 'error') throw e.error;
     }
@@ -2057,7 +2063,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
-    lastFailed = true;
+    // Live could not make out the take: not a failure. He is asked to say it again; nothing is recorded as failed.
+    const unclear = !controller.signal.aborted && !stalled && err?.live === true && err.kind === 'unclear';
+    lastFailed = !unclear;
     hatchOff();
     if (controller.signal.aborted) voice?.abort(); else { spoken?.flush(); voice?.end(); }
     // A usage limit: note when it resets, and carry the request on with the next model that's free. The next model
@@ -2074,7 +2082,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       }
     }
     if (retryNext) ui({ kind: 'agent', e: { type: 'done', ...silentFlag(text) } });
-    else if (controller.signal.aborted && quiet) ui({ kind: 'agent', e: { type: 'done', quiet: true, ...silentFlag(text) } });
+    else if ((controller.signal.aborted && quiet) || unclear) {
+      ui({ kind: 'agent', e: { type: 'done', quiet: true, ...silentFlag(text) } });
+      if (unclear) { logLine('live_unclear', { turn }); speakLine("I didn't catch that. Say it again?", 'concerned'); }
+    }
     else {
       const msg = stalled ? stallMessage() : controller.signal.aborted ? 'Okay, stopping.' : err?.live ? err.message : aloud(problem('reply', err, { who: PROVIDER_LABELS[config.provider] }));
       console.error('prompt failed', err);
@@ -2889,8 +2900,20 @@ const liveMic = createLiveMic({
   active: () => pcmMode && liveMicOn(),
   startTurn: () => { speech.stop(); enqueue(AUDIO_TURN_TEXT, { interrupt: true, byVoice: true }); },
   log: (kind, data) => logLine(kind, data),
-  onDown: (text) => speakLine(text, 'concerned'), // Live is down: said by the local voice, since Live cannot speak
+  onDown: (text, kind) => tellLiveDown(text, kind), // Live is down: said by the local voice (Live cannot speak) and shown in the capsule as an error
+  onSilent: () => ui({ kind: 'agent', e: { type: 'take_silent' } }), // a tap or a take with no voice: no answer is coming, so the capsule's Thinking goes
+  onTrouble: (line) => ui({ kind: 'agent', e: { type: 'paused', label: line } }), // while he is still talking: amber "No internet connection"
 });
+// Live could not be reached: the capsule shows the error (the same path a failed typed turn uses, so it cannot be dropped
+// the way a plain say() is while the capsule is busy), it is said aloud, and a watch tells him when the connection is back.
+function tellLiveDown(text, kind) {
+  if (onboarding) return speakLine(text, 'concerned');
+  const v = config.replies === 'voice' ? speech.start() : null;
+  if (v) { v.say(text); v.end(); }
+  ui({ kind: 'agent', e: { type: 'error', message: text, speech: v?.id ?? null } });
+  try { if (kind === 'offline') connWatch.start(); } catch { /* the watch is a courtesy */ } // never for a rejected key, a limit or a setup error: the network was fine
+}
+const connWatch = createConnWatch({ probe: dnsProbe(), onBack: () => { if (!busy) speakLine("The connection is back. You can talk to me again.", 'happy'); } });
 function onVoice(m) {
   if (m.type === 'voice_state') { if (m.state === 'listening') istate('listening', true); else { istate('listening', false); if (m.state === 'processing') istate('thinking', true); else if (m.state === 'idle' && !busy) istate('thinking', false); } }
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
@@ -3513,6 +3536,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });
     ui({ kind: 'keep_replies', on: !!config.keepReplies });
+    if (config.homePos) ui({ kind: 'home_pos', dx: config.homePos.dx, dy: config.homePos.dy });
+    try { const w = missions.snapshot(); if (w) ui({ kind: 'work', ...w }); } catch { /* the overlay reloaded mid-mission: it hears the next step instead */ }
     ui({ kind: 'volume', v: volumeNow() / 100 });
     notchUi();
     ui({ kind: 'size', size: sizeNow() });
@@ -3576,6 +3601,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'agent_open') agents.openFile(String(m.id), String(m.path ?? '')).catch((e) => console.error('agent open', e));
   else if (m.type === 'agent_folder') agents.openFolder(String(m.id), { files: m.files === true }).catch((e) => console.error('agent folder', e));
   else if (m.type === 'agent_dismiss') agents.dismiss(String(m.id));
+  else if (m.type === 'home_pos') { const dx = Math.round(Number(m.dx)), dy = Math.round(Number(m.dy)); if (Number.isFinite(dx) && Number.isFinite(dy) && Math.abs(dx) < 20000 && Math.abs(dy) < 20000) { config.homePos = dx || dy ? { dx, dy } : null; saveConfig(); } }
+  else if (m.type === 'agent_copy') { const t = agents.statusText(String(m.id)); if (t) copyText(t, shellCall).catch(() => {}); }
 }).on('close', () => {
   // The app quit (or is restarting for an update): save a reply still running, let the last saves land, never hang.
   if (busy) syncSession();

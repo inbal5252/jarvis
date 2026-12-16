@@ -8,16 +8,42 @@
   const R = window.Roamie;
   const INSET = 12;
   // Its top-left for its size [w, h] inside the safe area { top, right, bottom, left } of a [w, h] viewport.
-  R.agentHomePlace = (size, safe, view) => {
+  // `offset` {dx, dy} is how far it was dragged from that default corner (stored that way, not as a screen spot, so
+  // another screen size or a moved screen still lands it in view); the result is clamped into the safe area, and at
+  // least its header stays on screen. No (or an invalid) offset: the corner.
+  const HEAD = 44;
+  const num = (v) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : 0);
+  R.agentHomeClamp = (size, safe, view, offset) => {
     const s = safe ?? { top: 0, right: 0, bottom: 0, left: 0 };
-    return [Math.round(Math.max(s.left + INSET, view[0] - s.right - INSET - size[0])), Math.round(s.top + INSET)];
+    const minX = s.left + INSET, x0 = Math.max(minX, view[0] - s.right - INSET - size[0]), y0 = s.top + INSET;
+    const maxY = Math.max(y0, view[1] - s.bottom - INSET - Math.min(Number.isFinite(size[1]) ? size[1] : HEAD, HEAD));
+    const x = Math.min(x0, Math.max(minX, x0 + num(offset?.dx))), y = Math.min(maxY, Math.max(y0, y0 + num(offset?.dy)));
+    return { x: Math.round(x), y: Math.round(y), dx: Math.round(x - x0), dy: Math.round(y - y0) };
   };
+  R.agentHomePlace = (size, safe, view, offset) => { const c = R.agentHomeClamp(size, safe, view, offset); return [c.x, c.y]; };
   // The made panel's open button: where it worked (a folder, a file, a page), else its files; null for neither.
   R.agentOpenLabel = (result) => {
     const kind = result?.place?.kind;
     if (kind) return { folder: 'Open folder', file: 'Open file', url: 'Open page' }[kind] ?? null;
     return result?.files?.length ? 'Open folder' : null;
   };
+  // What a row says it is doing, in full (the CSS clips a closed row to one line; an open one shows all of it).
+  R.agentStatusText = (a) => (a.state === 'waiting' ? 'Waiting for your yes' : a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.step || 'Starting');
+  // One state per mission. A mission's steps run as agents, and a failed attempt is retried by a new agent, so rows
+  // alone would show "1 working, 1 failed" for one mission. `active` is the set of missions the sidecar says are
+  // still running: a failed attempt of one of those is "retrying"; a mission that ended shows its failure once.
+  R.agentDisplayState = (a, active) => (a.state === 'failed' && a.mission && active?.has?.(a.mission) ? 'retrying' : a.state);
+  R.agentCounts = (list, active) => {
+    const groups = new Map();
+    for (const a of list) { const k = a.mission ? `m:${a.mission}` : `a:${a.id}`; (groups.get(k) ?? groups.set(k, []).get(k)).push(R.agentDisplayState(a, active)); }
+    const c = { working: 0, waiting: 0, retrying: 0, failed: 0 };
+    for (const st of groups.values()) {
+      const one = st.includes('waiting') ? 'waiting' : st.includes('working') ? 'working' : st.includes('retrying') ? 'retrying' : st.includes('failed') ? 'failed' : null;
+      if (one) c[one]++;
+    }
+    return c;
+  };
+  R.agentCountText = (c) => [c.working && `${c.working} working`, c.waiting && `${c.waiting} waiting`, c.retrying && `${c.retrying} retrying`, c.failed && `${c.failed} failed`].filter(Boolean).join(' · ');
   if (typeof document === 'undefined') return;
 
   const css = `
@@ -35,7 +61,8 @@
 .ah.on { opacity: 1; transition-duration: .22s; animation: ah-unfold .22s var(--ease); }
 @keyframes ah-unfold { from { transform: scale(.9); } }
 .ah.gone { display: none; }
-.ah-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px 8px 14px; border-bottom: 1px solid #12302e; }
+.ah-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px 8px 14px; border-bottom: 1px solid #12302e; cursor: grab; touch-action: none; user-select: none; }
+.ah.drag .ah-head { cursor: grabbing; }
 .ah-dot { width: 6px; height: 6px; flex: none; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 .ah-count { flex: 1; min-height: 1.3em; font-size: 11px; line-height: 1.3; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
 .ah-rows { list-style: none; margin: 0; padding: 0; }
@@ -53,7 +80,12 @@
 .ah-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ah-title { font-size: 13px; line-height: 1.35; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ah-status { font-size: 11px; line-height: 1.35; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ah-row[data-state="failed"] .ah-status { color: var(--note); }
+.ah-row[data-state="failed"] .ah-status, .ah-row[data-state="retrying"] .ah-status { color: var(--note); }
+/* A click on the status opens it: the whole text wraps (a failed row starts open), with a Copy chip under it. */
+.ah-status { cursor: pointer; }
+.ah-row.open .ah-status { white-space: normal; overflow: auto; overflow-wrap: anywhere; text-overflow: clip; max-height: 6.2em; user-select: text; }
+.ah-copy { display: none; align-self: flex-start; margin-top: 4px; height: 20px; padding: 0 8px; font-size: 10.5px; }
+.ah-row.open .ah-copy { display: inline-grid; }
 .ah-x, .ahs-x { all: unset; border-radius: var(--roam-radius); box-sizing: border-box; width: 26px; height: 26px; display: grid; place-items: center; color: var(--ink-3); cursor: pointer; flex: none; transition: color .12s var(--ease), background-color .12s var(--ease); }
 .ah-x:hover, .ahs-x:hover { color: var(--ink); background: #0d2a2a; }
 .ah-x:active, .ahs-x:active { color: var(--ink); background: #12302e; }
@@ -156,6 +188,35 @@
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
   const say = (text) => { live.textContent = ''; setTimeout(() => { live.textContent = text; }, 30); };
 
+  // ---------- moving it: drag the header; double-click the header to put it back in the corner ----------
+  let off = { dx: 0, dy: 0 }, drag = null, rects = null, rectsAt = 0;
+  try { const s = JSON.parse(localStorage.getItem('roamie.homePos') ?? 'null'); if (s) off = { dx: num(s.dx), dy: num(s.dy) }; } catch { /* no storage */ }
+  const keepPos = () => {
+    try { localStorage.setItem('roamie.homePos', JSON.stringify(off)); } catch { /* no storage */ }
+    send({ type: 'home_pos', dx: off.dx, dy: off.dy });
+  };
+  const clampNow = () => R.agentHomeClamp([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight], off);
+  head.addEventListener('pointerdown', (e) => {
+    if (e.button || e.target?.closest?.('button')) return;
+    drag = { x: e.clientX, y: e.clientY, dx: off.dx, dy: off.dy, id: e.pointerId };
+    try { head.setPointerCapture?.(e.pointerId); } catch { /* not capturable */ }
+    home.classList.add('drag');
+    e.preventDefault?.();
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (e.buttons === 0) return endDrag(); // the button came up somewhere we did not hear (outside the window): never follow a plain hover
+    const c = R.agentHomeClamp([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight], { dx: drag.dx + e.clientX - drag.x, dy: drag.dy + e.clientY - drag.y });
+    off = { dx: c.dx, dy: c.dy };
+    rects = null; // the click-through region follows the panel while it moves
+    place();
+  });
+  function endDrag() { if (!drag) return; drag = null; rects = null; home.classList.remove('drag'); keepPos(); }
+  head.addEventListener('pointerup', endDrag);
+  head.addEventListener('pointercancel', endDrag);
+  head.addEventListener('lostpointercapture', endDrag);
+  head.addEventListener('dblclick', () => { off = { dx: 0, dy: 0 }; rects = null; place(); keepPos(); });
+
   const rows = new Map(); // id → row
   const shelves = []; // newest first
   const flights = new Set();
@@ -184,7 +245,9 @@
   const refit = () => { for (const s of shelves) fitNames(s.el); };
   document.fonts?.load('400 11px "Martian Mono"').then(refit, () => {});
   document.fonts?.addEventListener?.('loadingdone', refit);
-  const statusOf = (a) => (a.state === 'waiting' ? 'Waiting for your yes' : a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.step || 'Starting');
+  const activeMissions = new Set(), retired = new Set();
+  const disp = (a) => R.agentDisplayState(a, activeMissions);
+  const statusOf = (a) => (disp(a) === 'retrying' ? 'Retrying with another approach' : R.agentStatusText(a));
   function makeRow(a) {
     const el = mk('li', 'ah-row shut'), inner = mk('div', 'ah-row-in'), line = mk('div', 'ah-line');
     const mini = mk('canvas', 'ah-mini'); mini.setAttribute('aria-hidden', 'true');
@@ -197,9 +260,15 @@
     yes.type = no.type = 'button';
     const askIn = mk('div', 'ah-ask-in'), askPad = mk('div', 'ah-ask-pad');
     btns.append(yes, no); askPad.append(q, btns); askIn.append(askPad); ask.append(askIn);
-    text.append(title, status); line.append(mini, text, x); inner.append(line, ask); el.append(inner);
-    const row = { id: a.id, el, mini, ctx: mini.getContext('2d'), title, status, x, ask, q, yes, no, agent: a, pose: 'work', poseAt: now(), hidden: false, seed: Math.random() * 6 };
+    const copy = mk('button', 'ah-chip ah-copy', 'Copy'); copy.type = 'button';
+    text.append(title, status, copy); line.append(mini, text, x); inner.append(line, ask); el.append(inner);
+    const row = { id: a.id, el, mini, ctx: mini.getContext('2d'), title, status, x, ask, q, yes, no, copy, agent: a, pose: 'work', poseAt: now(), hidden: false, seed: Math.random() * 6, open: false, toggled: false };
     row.d = sizeCanvas(mini, 32);
+    status.addEventListener('click', () => { row.toggled = true; row.open = !row.open; el.classList.toggle('open', row.open); });
+    copy.addEventListener('click', () => {
+      send({ type: 'agent_copy', id: row.id });
+      copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+    });
     x.addEventListener('click', () => {
       if (row.agent.state === 'failed') { send({ type: 'agent_dismiss', id: row.id }); removeRow(row, 'stop'); return; }
       if (armed !== row) { arm(row); return; }
@@ -223,19 +292,21 @@
   }
   function paint(row) {
     const a = row.agent;
-    row.el.dataset.state = a.state;
+    row.el.dataset.state = disp(a);
     row.title.textContent = a.title;
     row.title.title = a.title;
     if (!row.x.disabled || a.state === 'failed') row.status.textContent = statusOf(a);
     row.status.title = row.status.textContent;
     const failed = a.state === 'failed';
+    // A failure is read in full from the start (until they close it themselves); a retry has nothing to read.
+    if (failed && disp(a) === 'failed' && !row.toggled && !row.open) { row.open = true; row.el.classList.add('open'); }
     if (failed && armed === row) disarm();
     row.x.setAttribute('aria-label', armed === row ? `Confirm: stop ${a.title}` : `${failed ? 'Dismiss' : 'Stop'} ${a.title}`);
     if (failed) row.x.disabled = false;
     const waiting = a.state === 'waiting' && !!a.ask;
     if (waiting) { row.q.textContent = a.ask.question; row.yes.disabled = row.no.disabled = false; }
     row.ask.classList.toggle('open', waiting);
-    const pose = failed ? 'fail' : waiting ? 'wait' : 'work';
+    const pose = failed && disp(a) === 'failed' ? 'fail' : waiting ? 'wait' : 'work';
     if (pose !== row.pose && row.pose !== 'done' && row.pose !== 'stop') { row.pose = pose; row.poseAt = now(); }
     countLine();
   }
@@ -257,10 +328,8 @@
   }
   document.addEventListener('pointerdown', (e) => { if (armed && !e.target.closest?.('.ah-x[aria-pressed="true"]')) disarm(); }, true);
   function countLine() {
-    const all = [...rows.values()].filter((r) => !r.leaving).map((r) => r.agent.state);
-    const w = all.filter((s) => s === 'working').length, q = all.filter((s) => s === 'waiting').length, f = all.filter((s) => s === 'failed').length;
     const left = [...rows.values()].filter((r) => r.leaving), d = left.filter((r) => r.pose === 'done').length, x = left.length - d;
-    count.textContent = [w && `${w} working`, q && `${q} waiting`, f && `${f} failed`].filter(Boolean).join(' · ')
+    count.textContent = R.agentCountText(R.agentCounts([...rows.values()].filter((r) => !r.leaving).map((r) => r.agent), activeMissions))
       || [d && `${d} done`, x && `${x} stopped`].filter(Boolean).join(' · ');
   }
   function removeRow(row, pose) {
@@ -454,6 +523,18 @@
     send: null,
     hatch(at) { mount(); if (!away) startHatch(at); },
     hatchOff: endHatch,
+    // The mission engine's progress (sidecar mission.mjs): which missions are still running, so a failed attempt of
+    // one shows as "retrying", and a failed row turns into a failure once its mission has ended.
+    mission(e) {
+      if (e?.phase === 'reset') { activeMissions.clear(); for (const r of rows.values()) paint(r); countLine(); return; } // the sidecar restarted: nothing runs
+      if (!e?.mission) return;
+      if (e.phase === 'end') activeMissions.delete(e.mission); else activeMissions.add(e.mission);
+      for (const r of rows.values()) paint(r);
+      countLine();
+    },
+    // The saved spot from the sidecar's config (the same on every screen); not while it is being dragged.
+    setPos(dx, dy) { if (drag) return; off = { dx: num(dx), dy: num(dy) }; rects = null; place(); },
+    get pos() { return { ...off }; },
     // Ctrl+Alt+S: the corner goes with the sidekick and comes back on the next summon, even if agents ran meanwhile.
     hide() { away = true; endHatch(); col.style.display = 'none'; },
     show() { away = false; col.style.display = ''; place(); showHome(); },
@@ -461,12 +542,21 @@
       mount();
       const a = e.agent;
       if (e.type === 'hatch_off') return endHatch();
-      if (!a?.id) return;
+      if (e.type === 'launch' && a?.id) retired.delete(a.id);
+      if (!a?.id || retired.has(a.id)) return;
       let row = rows.get(a.id);
+      // A failed row never comes back to life through a late update (a new attempt is a new agent, or a launch).
+      if (row && e.type === 'update' && row.agent.state === 'failed' && a.state !== 'failed') return;
       const fresh = !row;
       if (e.type === 'launch' || e.type === 'update' || e.type === 'ask') {
         if (row?.leaving) return;
-        if (!row) row = makeRow(a);
+        if (!row) {
+          row = makeRow(a);
+          // A new attempt at a mission step replaces the failed one: a mission shows one state, not both.
+          if (a.mission && a.step_id) for (const old of [...rows.values()]) {
+            if (old !== row && !old.leaving && old.agent.mission === a.mission && old.agent.step_id === a.step_id && old.agent.state === 'failed') { retired.add(old.id); send({ type: 'agent_dismiss', id: old.id }); removeRow(old, 'stop'); }
+          }
+        }
         row.agent = a;
         if (row.x.disabled && a.state !== 'failed' && e.type === 'launch') row.x.disabled = false;
         paint(row);
@@ -508,7 +598,6 @@
   R.agentHome = api;
 
   // ---------- clicks on a click-through overlay ----------
-  let rects = null, rectsAt = 0;
   const visibleRects = () => {
     if (rects && performance.now() - rectsAt < 100) return rects;
     rects = []; rectsAt = performance.now();
@@ -516,12 +605,14 @@
     for (const s of shelves) { const r = s.el.getBoundingClientRect(); if (r.width) rects.push([r.left, r.top, r.width, r.height]); }
     return rects;
   };
-  R.homeHit = (x, y) => visibleRects().some(([l, t, w, h]) => x >= l && x <= l + w && y >= t && y <= t + h);
+  // While a header drag is on, the whole screen is the panel's: the overlay is click-through outside the panel, so a
+  // pointer that outruns it (or is held at an edge) would otherwise hand its button-up to the app below and the drag would stick.
+  R.homeHit = (x, y) => !!drag || visibleRects().some(([l, t, w, h]) => x >= l && x <= l + w && y >= t && y <= t + h);
   // Linux: part of the window's click shape (host.js).
-  R.homeRects = () => visibleRects();
+  R.homeRects = () => (drag ? [...visibleRects(), [0, 0, innerWidth, innerHeight]] : visibleRects());
   // Top right of the screen this overlay is on, inside its safe area; again when it moves to another screen.
   const place = () => {
-    const [x, y] = R.agentHomePlace([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight]);
+    const [x, y] = R.agentHomePlace([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight], off);
     col.style.transform = `translate(${x}px, ${y}px)`;
     // A short screen: the oldest shelves go rather than running off its bottom.
     const room = innerHeight - (R.safe?.bottom ?? 0) - INSET - y;
