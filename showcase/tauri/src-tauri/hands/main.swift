@@ -1433,6 +1433,21 @@ func runGuide(_ rest: [String]) -> Never {
     exit(0)
 }
 
+// A stop (the sidecar's SIGTERM when he barges in or presses Stop, or Ctrl-C) hands the real cursor and the front app back before the helper goes:
+// otherwise a step that had borrowed them leaves the pointer where it was moved and his app behind the target. The handler runs on its own queue,
+// so it works while a step is busy.
+signal(SIGTERM, SIG_IGN)
+signal(SIGINT, SIG_IGN)
+let stopSignals: [DispatchSourceSignal] = [SIGTERM, SIGINT].map { (sig: Int32) -> DispatchSourceSignal in
+    let src = DispatchSource.makeSignalSource(signal: sig, queue: DispatchQueue.global())
+    src.setEventHandler {
+        giveBack()
+        exit(0)
+    }
+    src.resume()
+    return src
+}
+
 // ---------- commands ----------
 
 let args = Array(CommandLine.arguments.dropFirst())
