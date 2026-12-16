@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { NO_RESULT, packagedFileProblem, verifyWritten } from '../effects.mjs';
 import { runLiveTool } from '../livetools.mjs';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-effects-'));
+const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-effects-')));
+process.env.HOME = process.env.USERPROFILE = dir; // write_file only writes inside the home folder
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 // verifyWritten: real file ok; missing / wrong size / directory throw.

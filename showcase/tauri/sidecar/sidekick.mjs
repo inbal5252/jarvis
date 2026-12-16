@@ -1799,8 +1799,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const notReady = await readyAgent();
   if (notReady && retrying?.historyId) finishTask(retrying.historyId, { status: 'failed', result: String(notReady) }).catch(() => {}); // a carried task never stays open
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
-  desk.started(news);
   for (const id of news ?? []) if (String(id).startsWith('mission-end:')) { try { missions.markEndTold(String(id).slice(12)); } catch { /* best effort */ } }
+  desk.started(news);
   if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
