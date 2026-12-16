@@ -9,7 +9,10 @@ export const MAX_ATTEMPTS = 3;
 const RULES = [
   // [pattern, kind, retry, switch, line(label)]
   [/already working|at once is the most/i, 'busy', false, false, () => 'All three agent slots are busy right now, so the next step has to wait.'],
-  [/stopped by you|mission stopped|roamies closed/i, 'stopped', false, false, (w) => `${w} was stopped, so I stopped here.`],
+  // 'Mission stopped' (the orchestrator's own abort) and 'Roamies closed' end the whole mission. 'Stopped by you' is ONE agent stopped by hand
+  // (a tile, stop_agent): only that step fails; the mission goes on with whatever does not need it, unless the owner says "stop the mission".
+  [/mission stopped|roamies closed/i, 'stopped', false, false, (w) => `${w} was stopped, so I stopped here.`],
+  [/stopped by you/i, 'stopped_one', false, false, (w) => `${w} was stopped by you, so this step is not done.`],
   [/\bsaid no\b|\bwon't be run\b|\bdeclined\b/i, 'refused', false, false, (w) => `${w} needed an action that was not allowed, so this step is not done.`],
   [/froze|no heartbeat/i, 'transient', true, false, (w) => `${w} froze and I could not finish this step.`],
   [/crashed/i, 'transient', true, false, (w) => `${w} crashed and I could not finish this step.`],
@@ -29,9 +32,9 @@ export function classifyFailure(end) {
   const reason = String(startError ?? e.reason ?? '').trim();
   const who = cap(String(e.label ?? 'the agent').trim() || 'the agent');
   const mk = (kind, retry, sw, userLine) => ({ kind, retry, switch: sw, reason, userLine });
-  if (!startError && e.state === 'timeout') return mk('timeout', false, true, RULES[6][4](who));
+  if (!startError && e.state === 'timeout') return mk('timeout', false, true, RULES[7][4](who));
   for (const [re, kind, retry, sw, line] of RULES) if (re.test(reason)) return mk(kind, retry, sw, line(who));
-  if (!startError && e.state === 'stopped') return mk('stopped', false, false, RULES[1][4](who));
+  if (!startError && e.state === 'stopped') return mk('stopped_one', false, false, RULES[2][4](who));
   // Anything else: is it a platform limit, a sign-in problem or an outage? (limitFrom reads message-only errors too.)
   const lim = reason ? limitFrom(new Error(reason)) : null;
   if (lim) {

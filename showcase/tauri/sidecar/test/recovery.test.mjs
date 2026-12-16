@@ -14,13 +14,14 @@ const cases = [
   ['Used all its 80 turns', 'turns', 'switch'],
   ['Ended without a result', 'no_result', 'switch'],
   ['Ken said no, so run_command wasn\'t run.', 'refused', 'give_up'],
-  ['Stopped by you', 'stopped', 'halt'],
+  ['Stopped by you', 'stopped_one', 'give_up'],
+  ['Roamies closed', 'stopped', 'halt'],
   ['Mission stopped', 'stopped', 'halt'],
   ['2 agents are already working, and 3 at once is the most. Tell Ken: they can stop one.', 'busy', 'wait'],
   ['FROZE (NO HEARTBEAT FOR A MINUTE)', 'transient', 'retry'],
 ];
 for (const [reason, kind, action] of cases) {
-  const r = f(reason, reason.startsWith('Stopped') || reason.startsWith('Mission') ? { state: 'stopped' } : {});
+  const r = f(reason, reason.startsWith('Stopped') || reason.startsWith('Mission') || reason.startsWith('Roamies') ? { state: 'stopped' } : {});
   assert.equal(r.kind, kind, reason);
   assert.equal(nextAction(r, 1), action, `${reason} -> ${action}`);
   assert.ok(r.userLine && r.userLine.length > 10 && r.userLine.length < 200, `userLine: ${reason}`);
@@ -67,7 +68,8 @@ assert.equal(classifyFailure({ startError: '3 agents are already working, and 3 
   assert.equal(nextAction(t, MAX_ATTEMPTS), 'give_up');
   assert.equal(nextAction(s, 0), 'switch', 'zero attempts counts as the first');
   // stop and busy win over the cap
-  assert.equal(nextAction(f('Stopped by you', { state: 'stopped' }), 9), 'halt');
+  assert.equal(nextAction(f('Mission stopped', { state: 'stopped' }), 9), 'halt');
+  assert.equal(nextAction(f('Stopped by you', { state: 'stopped' }), 9), 'give_up', 'one agent stopped by hand does not halt the mission');
   assert.equal(nextAction(f('1 agent is already working'), 9), 'wait');
   assert.equal(nextAction(null, 1), 'give_up');
 }

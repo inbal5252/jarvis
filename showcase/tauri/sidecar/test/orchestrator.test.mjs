@@ -323,9 +323,17 @@ for (const [name, bad] of [['garbage', 'not json at all'], ['unknown agent', P([
   const out = await mk(ag, pl).run(OBJ, { ...RUN, signal: ctl.signal });
   assert.equal(out.status, 'stopped'); assert.equal(pl.calls.length, 0); assert.equal(ag.starts.length, 0);
 }
-// Recovery says halt (someone stopped a tile): the whole mission stops.
+// Stopping ONE agent (a tile, stop_agent: 'Stopped by you') fails only that step; the owner stopping the mission is a different path.
 {
-  const ag = fakeAgents({ auto: (args) => (args.mission.stepId === 's1' ? { state: 'stopped', reason: 'Stopped by you' } : null) });
+  const ag = fakeAgents({ auto: (args, a) => (args.mission.stepId === 's1' ? { state: 'stopped', reason: 'Stopped by you' } : happy(args, a)) });
+  const out = await mk(ag, planner(P([{ id: 's1', review: false }, { id: 's2', review: false }]))).run(OBJ, RUN);
+  assert.notEqual(out.status, 'stopped', 'the mission is not stopped by one agent stop');
+  assert.equal(out.steps.s1.status, 'failed'); assert.equal(out.steps.s2.status, 'done', 'an independent step still ran');
+  assert.ok(!ag.stops.some((s) => s.reason === 'Mission stopped'), 'no other agent is stopped');
+}
+// A halt (Roamies closed) still stops the whole mission.
+{
+  const ag = fakeAgents({ auto: (args) => (args.mission.stepId === 's1' ? { state: 'stopped', reason: 'Roamies closed' } : null) });
   const out = await mk(ag, planner(P([{ id: 's1', review: false }, { id: 's2', review: false }]))).run(OBJ, RUN);
   assert.equal(out.status, 'stopped'); assert.ok(!Object.values(out.steps).some((s) => s.status === 'done'));
   assert.ok(ag.stops.some((s) => s.id === 'a2' && s.reason === 'Mission stopped'), 'the other agent is stopped too');
