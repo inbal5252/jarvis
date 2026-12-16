@@ -396,7 +396,7 @@ export class GeminiLive {
 
   // Answers the model's function calls: one toolResponse per toolCall message, after any pictures (as video frames).
   sendToolResults(results) {
-    if (!this.ws || this.ws.readyState !== 1) return; // also while a goAway socket finishes its answer
+    if (!this.ws || this.ws.readyState !== 1) { this.log('live_toolresult_dropped', { n: results.length, names: results.map((r) => r.name) }); return false; } // also while a goAway socket finishes its answer; never silent
     for (const r of results) for (const img of r.images ?? []) this.send({ realtimeInput: { video: { mimeType: img.mimeType, data: img.data } } });
     this.send({ toolResponse: { functionResponses: results.map((r) => ({ id: r.id, name: r.name, response: r.isError ? { error: r.text } : { output: r.text } })) } });
   }
