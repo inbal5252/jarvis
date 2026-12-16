@@ -18,14 +18,22 @@ if (a[0] === 'locate') { console.log(JSON.stringify({ ok: true, window: win }));
 if (a[0] === 'ui') { console.log(JSON.stringify({ ok: true, window: win, texts: st.doc && !st.hideDoc ? [st.doc] : [], controls: st.noControls ? [] : [{ id: 1, role: 'text field', label: 'Message', value: st.field ?? '', focused: true }, { id: 2, role: 'search field', label: '', value: '' }] })); process.exit(0); }
 if (a[0] === 'act') {
   const plan = JSON.parse(a[1]), done = [];
-  for (const s of plan.steps) {
-    if (s.do === 'fill') { if (st.missField) { console.log(JSON.stringify({ ok: false, error: 'Step 1: no text field called "' + s.field + '" here. Check its label with read_window.' })); process.exit(0); } st.field = s.text; done.push('filled'); }
-    else if (s.do === 'type') { if (st.focusMiss) { console.log(JSON.stringify({ ok: false, error: "Step 2: the cursor isn't in a text field, so nothing was typed." })); process.exit(0); } st.field = (st.field ?? '') + s.text; done.push('typed'); }
-    else if (s.do === 'key' && /cmd\\+v/.test(s.key)) { if (st.dropPaste > 0) st.dropPaste--; else { st.doc = (st.doc ?? '') + st.clip; if (st.dup) st.doc += st.clip; } done.push('pressed cmd+v'); }
-    else done.push(s.do);
-  }
-  save();
-  if (st.delay) await new Promise((r) => setTimeout(r, st.delay));
+  const apply = (st) => {
+    for (const s of plan.steps) {
+      if (s.do === 'fill') { if (st.missField) return { ok: false, error: 'Step 1: no text field called "' + s.field + '" here. Check its label with read_window.' }; st.field = s.text; done.push('filled'); }
+      else if (s.do === 'type') { if (st.focusMiss) return { ok: false, error: "Step 2: the cursor isn't in a text field, so nothing was typed." }; st.field = (st.field ?? '') + s.text; done.push('typed'); }
+      else if (s.do === 'key' && /cmd\\+v/.test(s.key)) { if (st.dropPaste > 0) st.dropPaste--; else { st.doc = (st.doc ?? '') + st.clip; if (st.dup) st.doc += st.clip; } done.push('pressed cmd+v'); }
+      else done.push(s.do);
+    }
+    return null;
+  };
+  // late: the effect happens only AFTER the delay (a killed helper never gets there); otherwise it is saved first and then lingers.
+  if (st.late) await new Promise((r) => setTimeout(r, st.delay ?? 0));
+  const cur = st.late ? JSON.parse(fs.readFileSync(SF, 'utf8')) : st;
+  const bad = apply(cur);
+  if (bad) { console.log(JSON.stringify(bad)); process.exit(0); }
+  fs.writeFileSync(SF, JSON.stringify(cur));
+  if (!st.late && st.delay) await new Promise((r) => setTimeout(r, st.delay));
   console.log(JSON.stringify({ ok: true, done, window: win }));
   process.exit(0);
 }
@@ -104,6 +112,19 @@ assert.equal(A.clipboardIsText('«class PNGf», 5000'), false);
   const r3 = await live(m, { target: 'Notes', steps: [{ do: 'type', text: 'something else' }] });
   assert.equal(r3.isError, false);
   assert.equal(readState().field, 'hello worldsomething else');
+}
+// I2: the helper is really killed on abort: a helper whose effect comes only after its delay never lands anything.
+{
+  reset({ late: true, delay: 2500 });
+  const m = make();
+  const ac = new AbortController();
+  const first = live(m, { target: 'Notes', steps: [{ do: 'type', text: 'never typed' }] }, ac.signal);
+  await new Promise((r) => setTimeout(r, 600));
+  ac.abort();
+  const r = await first;
+  assert.match(r.text, /Stopped/);
+  await new Promise((r2) => setTimeout(r2, 3200));
+  assert.equal(readState().field, '', 'the killed helper never typed');
 }
 // C1: the model follows the cancel message and reads the window first; the retry then resolves to window:7, not "Notes". The ledger must still know.
 {
