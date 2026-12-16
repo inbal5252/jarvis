@@ -80,7 +80,7 @@ import { aboutRoamies } from './about.mjs';
 import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
-import { createIntegrationTools, explainError as explainIntegrationError } from './integrations.mjs';
+import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, updateJob } from './jobs.mjs';
@@ -944,7 +944,7 @@ async function healthReport() {
 tools.push(...createMissionTools({ missions, allowActions: () => !!config.allowActions, words: () => turnWords || turnHeard, crew: () => crewNow(), wsId: () => wsId(), userName, health: () => collectHealth() }));
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking the Roamie. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
-const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });
+const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data), afterRemove: googleClientCleanup(secrets) });
 // Capabilities: the on/off switch and per-agent grants over skills and connections (also the gate skills.mjs checks).
 const capabilities = createCapabilities({ mcp, tools: () => tools, userName, log: (kind, data) => logLine(kind, data), approve: async (q, o) => isYes(await ask({ placeholder: q, choices: ['Install', "Don't install"] }, o?.signal)) });
 tools.push(...createCapabilityTools({ caps: capabilities, z }));

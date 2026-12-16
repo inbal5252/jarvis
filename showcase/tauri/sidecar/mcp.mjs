@@ -40,7 +40,7 @@ export const whereOf = (e) => (e.url ? e.url : [e.command, ...(e.args ?? [])].jo
 // hasTokens(name): has this remote server been signed in to (gg keeps the sign-in in ~/.gg/mcp-auth.json)? Only asked for servers saved
 // with their own OAuth client (Google's, which can't register one by itself and lists its tools before anyone signs in).
 const defaultHasTokens = (name) => new McpOAuthStore().hasTokens(name).catch(() => false);
-export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager = null, loadManager = defaultManager, paths = importPaths(), log = () => {}, hasTokens = defaultHasTokens, clearTokens = (n) => new McpOAuthStore().clear(n) } = {}) {
+export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager = null, loadManager = defaultManager, paths = importPaths(), log = () => {}, hasTokens = defaultHasTokens, clearTokens = (n) => new McpOAuthStore().clear(n), afterRemove = null } = {}) {
   const live = new Map(); // name → { ok, tools, error, requiresAuth, needsKey }
   let mgr = manager, started = null;
   const getManager = async () => (mgr ??= await loadManager());
@@ -126,6 +126,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     if (e.oauth?.clientSecret === SECRET_MARK) await secrets.delete(secretName(name, 'oauth:clientSecret')).catch(() => {});
     delete j.mcpServers[name];
     await write(j);
+    try { await afterRemove?.(name, e, Object.values(j.mcpServers)); } catch { /* clean-up never fails a removal */ }
     return true;
   }
 

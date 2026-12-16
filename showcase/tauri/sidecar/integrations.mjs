@@ -19,10 +19,17 @@ export const PRESETS = {
   spotify: { app: 'spotify', name: 'spotify', title: 'Spotify', url: 'https://mcp-gateway-external-pilot.spotify.net/mcp', google: false },
 };
 export const APPS = Object.keys(PRESETS);
+export const GOOGLE_CLIENT_KEYS = { id: 'integrations-google-client-id', secret: 'integrations-google-client-secret' };
+const isGoogleEntry = (e) => /^https:\/\/(gmail|calendar)mcp\.googleapis\.com\//.test(String(e?.url ?? ''));
+/** For createMcp({ afterRemove }): when the last Gmail/Calendar connection is removed, the shared Google client id and secret go too. */
+export const googleClientCleanup = (secrets) => async (_name, removed, remaining) => {
+  if (!isGoogleEntry(removed) || remaining.some(isGoogleEntry)) return;
+  for (const k of Object.values(GOOGLE_CLIENT_KEYS)) await secrets.delete(k).catch(() => {});
+};
 
 /**
  * How one preset is doing: { app, name, title, state, reason?, say }.
- * state: not_installed | needs_sign_in | ready | failed (reason says why). `say` is what Jarvis tells Inbal, in plain words.
+ * state: not_installed | needs_sign_in | ready | failed (reason says why) | unknown (connected, but the sign-in can't be checked: Spotify). `say` is what Jarvis tells Inbal, in plain words.
  */
 export function appStatus(app, { mcp, userName = 'Inbal' } = {}) {
   const p = PRESETS[app];
@@ -32,7 +39,11 @@ export function appStatus(app, { mcp, userName = 'Inbal' } = {}) {
   if (!row) return { ...base, state: 'not_installed', say: `${p.title} isn't connected yet, ${userName}. I can connect it.` };
   if (!row.enabled) return { ...base, state: 'failed', reason: 'it is switched off', say: `${p.title} is switched off in the Connections tab, ${userName}.` };
   if (row.state === 'needs-login') return { ...base, state: 'needs_sign_in', say: `${p.title} needs you to sign in, ${userName}.` };
-  if (row.state === 'connected') return { ...base, state: 'ready', say: `${p.title} is connected and signed in.` };
+  if (row.state === 'connected') {
+    // Only Google's sign-in can be checked (saved tokens). Spotify's server lists its tools either way: say so rather than claim a sign-in.
+    if (!p.google) return { ...base, state: 'unknown', reason: "I can't check Spotify's sign-in", say: `${p.title} is connected, but I can't check that you're signed in to it, ${userName}. If it fails, sign in on the Connections tab.` };
+    return { ...base, state: 'ready', say: `${p.title} is connected and signed in.` };
+  }
   if (row.state === 'connecting' || row.state === 'idle') return { ...base, state: 'failed', reason: 'it has not finished connecting yet', say: `${p.title} hasn't finished connecting yet. Try again in a moment, ${userName}.` };
   const reason = row.state === 'needs-key' ? `a saved key is missing (${row.error})` : String(row.error || 'no answer from the server').slice(0, 200);
   return { ...base, state: 'failed', reason, say: `${p.title} isn't working: ${reason}.` };
@@ -157,7 +168,7 @@ export function createClipboardReader({ read = async () => runInput('pbpaste', [
  *  The tool checks use the chat's own seams: ask (approval bubble, also answerable by voice), isYes, openUrl, the secret store. */
 export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = () => {}, userName = 'Inbal', onAdded = null, allowRemote = true,
   music = createMusic(), notify = createNotify(), clipboard = createClipboardReader() }) {
-  const GKEY = { id: 'integrations-google-client-id', secret: 'integrations-google-client-secret' };
+  const GKEY = GOOGLE_CLIENT_KEYS;
   const confirmInstall = async (p, ctx) => isYes(await ask({ placeholder: `Connect ${p.name}? Connect to ${p.url}`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal));
   const googleClient = async (ctx) => {
     let clientId = await secrets.get(GKEY.id).catch(() => null), clientSecret = await secrets.get(GKEY.secret).catch(() => null);
@@ -190,7 +201,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
         }
         const p = PRESETS[app];
         const s = appStatus(app, { mcp, userName });
-        if (s.state === 'ready') return s.say;
+        if (s.state === 'ready' || s.state === 'unknown') return s.say;
         if (s.state === 'needs_sign_in') return signIn(p);
         if (s.state === 'failed' && mcp.has(p.name)) return `${s.say} I did not change anything. Remove the connection and connect it again if you want a fresh start.`;
         if (!allowRemote) throw new Error('Connections are switched off.');
@@ -206,7 +217,8 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
         if (r && !r.ok && !r.requiresAuth) return `${p.title} is saved but not working: ${r.error ?? 'unknown'}.`;
         const after = appStatus(app, { mcp, userName });
         if (after.state === 'needs_sign_in') return signIn(p);
-        return after.state === 'ready' ? `${p.title} is connected.${app === 'spotify' ? ' Its tools search and manage playlists; to play, pause or skip I use the Spotify app itself (play_music).' : ''}` : `${p.title} is saved but ${after.reason ?? after.state}.`;
+        if (after.state === 'unknown') return `${p.title} is connected, but I can't tell whether you are signed in to it. Its tools search and manage playlists; to play, pause or skip I use the Spotify app itself (play_music). If a call fails for sign-in, I will say so.`;
+        return after.state === 'ready' ? `${p.title} is connected.` : `${p.title} is saved but ${after.reason ?? after.state}.`;
       },
     },
     {

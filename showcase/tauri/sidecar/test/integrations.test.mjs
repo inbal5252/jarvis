@@ -10,7 +10,7 @@ process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.ROAMIE
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const { SECRET_MARK, createMcp } = await import('../mcp.mjs');
 const { DIR, flushWrites } = await import('../store.mjs');
-const { APPS, PRESETS, appStatus, explainError, createIntegrationTools, createMusic, createNotify, createClipboardReader } = await import('../integrations.mjs');
+const { APPS, PRESETS, googleClientCleanup, appStatus, explainError, createIntegrationTools, createMusic, createNotify, createClipboardReader } = await import('../integrations.mjs');
 const { isYes } = await import('../safety.mjs');
 const { findCalendar } = await import('../brief.mjs');
 const { LIVE_PRIORITY, MAX_DECLARATIONS } = await import('../livetools.mjs');
@@ -33,7 +33,7 @@ const manager = {
 let signInFails = false;
 const kept = new Map();
 const secrets = { get: async (k) => kept.get(k) ?? null, set: async (k, v) => { kept.set(k, v); }, delete: async (k) => { kept.delete(k); } };
-const mcp = createMcp({ secrets, manager, paths: {}, hasTokens: async (n) => tokens.has(n), clearTokens: (n) => { tokens.delete(n); } });
+const mcp = createMcp({ secrets, manager, paths: {}, afterRemove: googleClientCleanup(secrets), hasTokens: async (n) => tokens.has(n), clearTokens: (n) => { tokens.delete(n); } });
 
 // ---- status: not_installed, needs_sign_in, ready, failed(reason)
 assert.equal(appStatus('gmail', { mcp }).state, 'not_installed');
@@ -104,13 +104,23 @@ down = 'spotify'; asked.length = 0; answers = ['yes'];
 await assert.rejects(T.connect_app.execute({ app: 'spotify' }), /Couldn't reach Spotify \(getaddrinfo ENOTFOUND\)\. Nothing was saved/);
 assert.equal(mcp.has('spotify'), false);
 down = null; answers = ['yes'];
-assert.match(await T.connect_app.execute({ app: 'spotify' }), /^Spotify is connected\./);
-assert.equal(appStatus('spotify', { mcp }).state, 'ready');
+assert.match(await T.connect_app.execute({ app: 'spotify' }), /^Spotify is connected, but I can't tell whether you are signed in to it/);
+// Spotify's server lists its tools without a sign-in we can see: honest "unknown", never "ready".
+assert.equal(appStatus('spotify', { mcp }).state, 'unknown');
+assert.match(appStatus('spotify', { mcp }).say, /can't check that you're signed in/);
+assert.match(await T.connect_app.execute({ app: 'spotify' }), /can't check that you're signed in/, 'asked again: no second install');
 
 // Removing a Google connection also drops its sign-in and its secret.
 await mcp.remove('google-calendar');
 assert.equal(tokens.has('google-calendar'), false);
 assert.equal([...kept.keys()].filter((k) => k.startsWith('mcp-')).length, 1, 'only gmail keeps a client secret');
+assert.ok(kept.has('integrations-google-client-id') && kept.has('integrations-google-client-secret'), 'Gmail still needs the shared Google client');
+// The last Google connection goes: the shared client id and secret go with it. Spotify's removal touches nothing.
+await mcp.remove('spotify');
+assert.ok(kept.has('integrations-google-client-id'));
+await mcp.remove('gmail');
+assert.equal([...kept.keys()].length, 0, `nothing of Google is left in the secret store: ${[...kept.keys()]}`);
+assert.equal(tokens.has('gmail'), false);
 
 // A failing call that is really a sign-in problem says which app and what to do.
 assert.match(explainError('gmail', new Error('HTTP 401 Unauthorized'), { userName: 'Inbal' }), /^Gmail needs you to sign in again, Inbal/);
