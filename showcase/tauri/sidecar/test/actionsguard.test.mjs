@@ -4,7 +4,7 @@
 // opening it is nudged; a screenshot frame is given a moment before the tool answer.
 import assert from 'node:assert/strict';
 import { GeminiLive, promisesAction } from '../geminilive.mjs';
-import { lookupIntent } from '../actions.mjs';
+import { isRetryWords, lookupIntent } from '../actions.mjs';
 
 function mockWS(script) {
   const made = [];
@@ -33,6 +33,15 @@ const texts = (ev) => ev.filter((e) => e.type === 'text').map((e) => e.text).joi
 for (const t of ['Let me type it now.', "I'll go type it right now.", "I'm going to click it.", 'Let me go and paste that in.', 'Done. Let me type it into the document now.']) assert.equal(promisesAction(t), true, t);
 for (const t of ['I typed it.', 'Let me know if you want me to type it.', 'If you like, I can open it.', 'It is done.', '']) assert.equal(promisesAction(t), false, t);
 assert.equal(promisesAction(`${'A long and rambling sentence about the weather. '.repeat(8)}Let me type it now.`), true, 'no length limit');
+// I4: future-tense lines about something that was scheduled or is conditional on time are not unkept promises.
+for (const t of ["Done. I'll remind you at five.", "All set. I'll text you when the job finishes.", "Your mission is running. I'll send you the essay when it is done.", "I'll open it whenever you say.", "I'll tell you tomorrow morning."]) assert.equal(promisesAction(t), false, t);
+assert.equal(promisesAction("Let me type it now."), true);
+assert.equal(promisesAction("Done. I'll remind you.", { scheduled: false }), true, 'without a scheduling tool, "I\'ll remind you" is still a promise');
+assert.equal(promisesAction("Done. I'll remind you.", { scheduled: true }), false);
+assert.equal(promisesAction("Saved. Let me type it now.", { scheduled: true }), true, 'a scheduling tool does not excuse typing');
+// I5: a bare retry or confirmation
+for (const t of ['try again', 'yes do it', 'do it again', 'go ahead', 'yes', 'please try again', 'okay, once more', 'retry']) assert.equal(isRetryWords(t), true, t);
+for (const t of ['type hello there into the note', 'what time is it', '', 'yes open Safari and search for cats']) assert.equal(isRetryWords(t), false, t);
 assert.deepEqual(lookupIntent('look up the definition of human in Dictionary'), { app: 'Dictionary' });
 assert.deepEqual(lookupIntent('search for pizza in Notes please'), { app: 'Notes' });
 assert.equal(lookupIntent('find me a pizza place in Boston') !== null, true, 'a candidate; the guard also needs the app to have been opened');
@@ -93,6 +102,11 @@ console.log('text from a failed earlier request is not typed fo');
   // turn 3: he says it again: allowed
   await collect(s.turn('type purple elephant again', { runTool }));
   assert.equal(ran.length, 2);
+  // I5: after another failure, a bare "try again" retries the SAME pending text; a different request still cannot reuse it
+  await collect(s.turn('try again', { runTool }));
+  assert.equal(ran.length, 3, 'a bare retry may redo the most recent failed text');
+  await collect(s.turn('open the calendar please', { runTool }));
+  assert.equal(ran.length, 3, 'an unrelated request cannot');
   s.close();
 }
 
@@ -114,6 +128,20 @@ console.log('"let me type it now" after another tool ran: nudge');
   assert.deepEqual(ran, ['open', 'act_in_app'], 'the nudge got the tool called');
   s.close();
   void ev;
+}
+// I4: after a reminder tool succeeded, "I'll remind you at five" is not an unkept promise.
+{
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete) return calls(sock, ['r1', 'remember_commitment', { text: 'call mum' }]);
+    if (m.toolResponse) say(sock, "Done. I'll remind you at five.");
+  });
+  const s = mk(WS), ran = [];
+  const ev = await collect(s.turn('remind me to call mum at five', { runTool: async (c) => { ran.push(c.name); return { text: 'saved' }; } }));
+  assert.deepEqual(ran, ['remember_commitment']);
+  assert.equal(WS.made[0].sent.filter(isNote).length, 0, 'no nudge');
+  assert.doesNotMatch(texts(ev), /wasn't able/);
+  s.close();
 }
 // A promise before the tool, a clean answer after it: no nudge.
 {

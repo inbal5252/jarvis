@@ -19,7 +19,7 @@
 // - Microphone: audioStart()/sendAudio()/audioEnd() stream 16 kHz PCM as realtimeInput.audio; the server's own activity
 //   detection decides when the owner has finished. turn(null, { audio: true }) then waits for the answer.
 
-import { lookupIntent, normText as normWords, textFromThisTurn, unknownDo } from './actions.mjs';
+import { isRetryWords, lookupIntent, normText as normWords, textFromThisTurn, unknownDo } from './actions.mjs';
 
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 // Ephemeral tokens work only on the Constrained endpoint.
@@ -146,12 +146,16 @@ export function announcesLook(transcript) {
 const ACTION_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(search|look up|look into|look for|see what|open|find|send|create|write|run|play|book|schedule|draft|click|type|launch|pull up|fetch|remind|save|delete|move|call|text|email|enter|paste|fill(?: in)?|press|hit|tap|select|choose|input|quit|close)\\b|\\bi'?m (looking (into|up|for)|searching|working on)\\b`);
 /** True when the model says it will do something (not look at the screen). */
 export function announcesAction(transcript) { const t = norm(transcript); return !!t && !announcesLook(t) && ACTION_VERBS.test(t); }
-const CONDITIONAL = /\b(if you|once you|when you|after you|should you|want me to|would you like|shall i|do you want)\b/;
+const CONDITIONAL = /\b(if you|once you|when you|whenever you|after you|should you|want me to|would you like|shall i|do you want)\b/;
+// A line about later ("when the job finishes", "at five", "tomorrow") is a commitment already set up or a plan, not an action owed right now.
+const LATER = /\b(when|whenever|once|as soon as|after (it|that|the|this)|at (\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)|tomorrow|tonight|later|this (morning|afternoon|evening)|in (a|an|\d+) (minute|hour|moment|day)s?)\b/;
+const SCHEDULED_VERBS = /\b(remind|text|send|email|call|notify|message|tell|let you know)\b/;
+export const SCHEDULING_TOOLS = new Set(['remember_commitment', 'update_commitment', 'snooze_reminder', 'schedule_job', 'update_job', 'schedule_task', 'start_mission', 'send_agent', 'tell_agent', 'notify']);
 /** True when the END of what the model said (its last two sentences, any length) promises an action that nothing has done yet. A conditional offer is not a promise. */
-export function promisesAction(transcript) {
+export function promisesAction(transcript, { scheduled = false } = {}) {
   const sentences = String(transcript ?? '').trim().split(/(?<=[.!?])\s+/).filter(Boolean).slice(-2).join(' ');
   const t = norm(sentences);
-  return !!t && !CONDITIONAL.test(t) && announcesAction(t);
+  return !!t && !CONDITIONAL.test(t) && !LATER.test(t) && !(scheduled && SCHEDULED_VERBS.test(t)) && announcesAction(t);
 }
 // Past-tense claims of something he did on the Mac ("I clicked it", "I've sent it"): only true when a tool did it.
 const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed)';
@@ -190,7 +194,7 @@ export class GeminiLive {
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
     modelPrefix = 'models/', connectMs = CONNECT_MS, silenceMs = SILENCE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, counters = { takeNo: 0, turnNo: 0 } }) {
     Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, counters });
-    this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = '';
+    this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = ''; // failedTyped: [{ k, at }]
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
     this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0; this.takeWs = null; this.shotTurn = null;
   }
@@ -457,7 +461,7 @@ export class GeminiLive {
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
       // A typing tool that failed or was cancelled: its text is remembered, so a later call can't reuse it for a different request.
-      const markFailed = (c) => { for (const tx of c.typed ?? []) { const k = normWords(tx); if (k && !this.failedTyped.includes(k)) this.failedTyped.push(k); } this.failedTyped.splice(0, Math.max(0, this.failedTyped.length - 10)); };
+      const markFailed = (c) => { for (const tx of c.typed ?? []) { const k = normWords(tx); if (!k) continue; this.failedTyped = this.failedTyped.filter((f) => f.k !== k); this.failedTyped.push({ k, at: Date.now() }); } this.failedTyped = this.failedTyped.slice(-10); };
       // A screen-dependent step with no screenshot this turn: take one now (so the call is not a wasted round trip), send it, and tell the model to redo the step with it.
       const autoShot = async (c, entry) => {
         const call = { id: `auto-shot-${c.id}`, name: 'take_screenshot', args: {} };
@@ -497,7 +501,13 @@ export class GeminiLive {
         if (c.name === 'type_in_window' || (c.name === 'act_in_app' && (c.args?.steps ?? []).some((st) => ['search', 'fill', 'type', 'paste', 'choose'].includes(st?.do)))) searched = true;
         const words = userWords().trim();
         const bad = c.name === 'act_in_app' ? unknownDo(c.args?.steps) : null;
-        const stale = entry.typed.length && words ? entry.typed.find((tx) => self.failedTyped.includes(normWords(tx)) && !textFromThisTurn(tx, words)) : null;
+        // Failed phrases are remembered for 10 minutes. A bare retry ("try again", "yes do it") may redo the MOST RECENT one (within 2 minutes).
+        const recent = self.failedTyped.filter((f) => Date.now() - f.at < 600_000);
+        const stale = entry.typed.length && words ? entry.typed.find((tx) => {
+          const hit = recent.find((f) => f.k === normWords(tx));
+          if (!hit || textFromThisTurn(tx, words)) return false;
+          return !(isRetryWords(words) && hit === recent.at(-1) && Date.now() - hit.at < 120_000);
+        }) : null;
         if (stale) self.log('live_guard', { kind: 'stale_text' });
         const run = bad ? Promise.resolve({ text: bad, isError: true, images: [] })
           : stale ? Promise.resolve({ text: `Not typed: "${String(stale).slice(0, 60)}" is the text of an earlier request that failed, and he did not say it this turn (he said: "${words.slice(-120)}"). Ask him what exactly to type; do not reuse the old phrase.`, isError: true, images: [] })
@@ -583,7 +593,7 @@ export class GeminiLive {
             if (TYPING_TOOLS.has(c.name) && c.typed?.length) {
               if (it.r.isError) { markFailed(c); it.r = { ...it.r, text: `${it.r.text}
 That attempt is over: do not reuse its text unless he says it again.` }; }
-              else this.failedTyped = this.failedTyped.filter((k) => !c.typed.some((tx) => normWords(tx) === k));
+              else this.failedTyped = this.failedTyped.filter((f) => !c.typed.some((tx) => normWords(tx) === f.k));
             }
             yield { type: 'tool_end', id: it.id, name: c.name, isError: !!it.r.isError, result: it.r.text, ms: Date.now() - c.started };
             c.group.done.push({ id: it.id, name: c.name, ...it.r });
@@ -591,7 +601,7 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
           }
           else if (it.t === 'end') {
             if (it.interrupted && !got && Date.now() - this.sentAt < this.staleEndMs) continue; // an interrupt of the old answer, not of this one
-            if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) { c.ctl.abort(); markFailed(c); } calls.clear(); { const tail0 = `${held} ${transcript} ${modelText}`.slice(tailStart); if (promisesAction(tail0)) { this.carry = tail0.trim().slice(-160); this.carryAt = Date.now(); } } if (!this.micOn && promiseNote(`${held} ${transcript} ${modelText}`)) { diag.interrupted = false; diag.ended = 'abort'; continue; } if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
+            if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) { c.ctl.abort(); markFailed(c); } calls.clear(); { const tail0 = `${held} ${transcript} ${modelText}`.slice(tailStart); if (promisesAction(tail0, { scheduled: [...called].some((n) => SCHEDULING_TOOLS.has(n)) })) { this.carry = tail0.trim().slice(-160); this.carryAt = Date.now(); } } if (!this.micOn && promiseNote(`${held} ${transcript} ${modelText}`)) { diag.interrupted = false; diag.ended = 'abort'; continue; } if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
             if (calls.size) continue; // not over while a tool is still running
             if (!got && !modelText && Date.now() - this.sentAt < this.staleEndMs) continue; // empty and too early to be this turn's: a leftover
             if (guard && !signal?.aborted) {
@@ -639,8 +649,8 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
                 continue;
               }
               // He said he would do something and nothing was done after that (also when another tool ran earlier in the turn): up to two nudges, then he is told it was not done.
-              const tail = said.slice(Math.min(tailStart, said.length));
-              if (nudges < 2 && promisesAction(tail)) {
+              const tail = said.slice(Math.min(tailStart, said.length)), scheduled = [...called].some((n) => SCHEDULING_TOOLS.has(n));
+              if (nudges < 2 && promisesAction(tail, { scheduled })) {
                 nudges++;
                 this.log('live_guard', { kind: 'nudge', n: nudges, screenIntent: intent });
                 sendNote(nudges === 1 ? '[system note: you said you would do something but called no tool after that. Call the tool now, or say plainly that you cannot.]' : '[system note: you still did nothing. Say in one short sentence that you could not do it and why, and what he can do instead. Do not promise it again.]');
@@ -653,7 +663,7 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
                 sendNote('[system note: no tool ran for that; do not say you did it. Say plainly that you have not done it yet, or call the tool now.]');
                 continue;
               }
-              if (nudges >= 2 && promisesAction(tail)) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I wasn't able to do that." }; }
+              if (nudges >= 2 && promisesAction(tail, { scheduled })) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I wasn't able to do that." }; }
             }
             if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got });
             diag.ended = 'end';

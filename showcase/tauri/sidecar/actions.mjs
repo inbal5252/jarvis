@@ -224,3 +224,12 @@ export function macOpenArgs({ isUrl, isPath, reveal, app, target, expanded }) {
   const inApp = app && (isUrl || isPath) ? ['-a', String(app)] : [];
   return isUrl || isPath ? [...inApp, isPath ? expanded : target] : ['-a', target];
 }
+
+const RETRY_WORDS = new Set('yes yeah yep yup ok okay sure please go ahead do it again try retry that this once more time one the same now then and you can could just redo type paste also right thanks thank'.split(' '));
+/** True when his words are only a retry or a confirmation ("try again", "yes do it"): no new text, so they refer to the last pending request. */
+export function isRetryWords(words) {
+  const t = normText(words);
+  if (!t) return false;
+  const w = t.split(' ');
+  return w.length <= 8 && w.every((x) => RETRY_WORDS.has(x));
+}
