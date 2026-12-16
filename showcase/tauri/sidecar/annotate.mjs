@@ -90,15 +90,15 @@ export function noteObjects(note, W, H, first, font, lost) {
 
 export const QPDF_MISSING = 'qpdf is not installed. Install it with: brew install qpdf';
 
-/** Where qpdf is. Checked with fs.accessSync(X_OK), in order: $QPDF_BIN (if executable), /opt/homebrew/bin/qpdf (Apple Silicon),
- *  /usr/local/bin/qpdf (Intel), then 'qpdf' in the PATH folders. A Finder / menu-bar launch often has no Homebrew in PATH.
+/** Where qpdf is. Checked with fs.accessSync(X_OK), in order: $QPDF_BIN (if absolute and executable), /opt/homebrew/bin/qpdf (Apple Silicon),
+ *  /usr/local/bin/qpdf (Intel), then 'qpdf' in the absolute PATH folders (relative and empty entries are skipped). A Finder / menu-bar launch often has no Homebrew in PATH.
  *  Returns the path, or null when it isn't installed. Runs nothing. `env` and `fs` are injectable for tests. */
 export function qpdfBinary({ env = process.env, fs: fsx = fs } = {}) {
   const ok = (p) => { try { fsx.accessSync(p, constants.X_OK); return true; } catch { return false; } };
-  if (env.QPDF_BIN && ok(env.QPDF_BIN)) return env.QPDF_BIN;
+  if (env.QPDF_BIN && path.isAbsolute(env.QPDF_BIN) && ok(env.QPDF_BIN)) return env.QPDF_BIN;
   for (const c of ['/opt/homebrew/bin/qpdf', '/usr/local/bin/qpdf']) if (ok(c)) return c;
   for (const d of String(env.PATH ?? '').split(path.delimiter)) {
-    if (!d) continue;
+    if (!path.isAbsolute(d)) continue; // '', '.', './', 'bin': never search the current folder
     const c = path.join(d, 'qpdf');
     if (ok(c)) return c;
   }

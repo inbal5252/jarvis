@@ -42,6 +42,35 @@ assert.equal(qpdfBinary({ env: { QPDF_BIN: fake, PATH: '' } }), fake);
 // Nothing anywhere: null.
 assert.equal(qpdfBinary({ env: { PATH: '/nope' }, fs: fakeFs([]) }), null);
 
+// Relative or empty PATH entries are never searched: a qpdf planted in the current folder must not be found.
+{
+  for (const P of ['.', './', 'bin', '']) {
+    const f = fakeFs(['qpdf', './qpdf', 'bin/qpdf']);
+    assert.equal(qpdfBinary({ env: { PATH: P }, fs: f }), null, `PATH=${JSON.stringify(P)}`);
+    assert.deepEqual(f.seen.filter((p) => !path.isAbsolute(p)), [], `PATH=${JSON.stringify(P)} touched a relative path`);
+  }
+  // Mixed: relative entries are skipped, the absolute one after them is still found.
+  assert.equal(qpdfBinary({ env: { PATH: `.${path.delimiter}bin${path.delimiter}${path.delimiter}/somewhere/bin` }, fs: fakeFs(['qpdf', 'bin/qpdf', '/somewhere/bin/qpdf']) }), '/somewhere/bin/qpdf');
+  // Real filesystem: an executable qpdf in the current folder is not returned for any relative PATH.
+  const planted = fs.mkdtempSync(path.join(dir, 'cwd-'));
+  fs.mkdirSync(path.join(planted, 'bin'));
+  for (const rel of ['qpdf', path.join('bin', 'qpdf')]) { fs.writeFileSync(path.join(planted, rel), '#!/bin/sh\nexit 0\n'); fs.chmodSync(path.join(planted, rel), 0o755); }
+  const before = process.cwd();
+  process.chdir(planted);
+  try {
+    for (const P of ['.', './', 'bin', '']) assert.equal(qpdfBinary({ env: { PATH: P }, fs: { accessSync: (p, m) => { if (!path.isAbsolute(p) || p.startsWith(planted)) return fs.accessSync(p, m); throw new Error('no'); } } }) , null, `real cwd PATH=${JSON.stringify(P)}`);
+    // An absolute PATH folder holding an executable qpdf is still found (real accessSync).
+    const found = qpdfBinary({ env: { PATH: `${planted}${path.delimiter}.` }, fs: { accessSync: (p, m) => { if (p.startsWith('/opt/homebrew') || p.startsWith('/usr/local')) throw new Error('no'); return fs.accessSync(p, m); } } });
+    assert.equal(found, path.join(planted, 'qpdf'));
+  } finally { process.chdir(before); }
+}
+// QPDF_BIN must be absolute: a relative value is ignored (even if it is executable from here) and the next candidate is used.
+{
+  const f = fakeFs(['qpdf', './qpdf', 'bin/qpdf', '/opt/homebrew/bin/qpdf']);
+  for (const rel of ['qpdf', './qpdf', 'bin/qpdf']) assert.equal(qpdfBinary({ env: { QPDF_BIN: rel, PATH: '' }, fs: f }), '/opt/homebrew/bin/qpdf', `QPDF_BIN=${rel}`);
+  assert.deepEqual(f.seen.filter((p) => !path.isAbsolute(p)), []);
+}
+
 // annotatePdf with no qpdf: the one-line install message, and nothing is run.
 let ran = 0;
 const runner = async () => { ran++; return { err: null, stdout: '', stderr: '' }; };
