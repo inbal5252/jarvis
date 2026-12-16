@@ -123,10 +123,12 @@ const sizes = (ev) => ev.filter((e) => e.type === 'audio').map((e) => e.pcm.leng
   s.log = (k, d) => logs.push([k, d]);
   const ev = await collect(s.turn('find me a pizza place', { runTool: async () => SHOT }));
   const notes = WS.made[0].sent.filter(isNote);
-  assert.equal(notes.length, 1);
-  assert.equal(noteOf(notes[0]), '[system note: you said you would do something but called no tool. Call the tool now, or say plainly that you cannot.]');
-  assert.deepEqual(logs.filter(([k]) => k === 'live_guard'), [['live_guard', { kind: 'nudge', screenIntent: false }]]);
-  assert.equal(texts(ev), "Let me search for that.I'll open it now.");
+  assert.equal(notes.length, 2, 'two nudges at most');
+  assert.equal(noteOf(notes[0]), '[system note: you said you would do something but called no tool after that. Call the tool now, or say plainly that you cannot.]');
+  assert.match(noteOf(notes[1]), /you still did nothing\. Say in one short sentence that you could not do it/);
+  assert.deepEqual(logs.filter(([k]) => k === 'live_guard').map(([, d]) => d.kind), ['nudge', 'nudge', 'promise_unkept']);
+  assert.match(texts(ev), /I wasn't able to do that/, 'a promise nothing kept is never left silent');
+  assert.equal(texts(ev), "Let me search for that.I'll open it now.I'll open it now. I wasn't able to do that.");
   s.close();
 }
 

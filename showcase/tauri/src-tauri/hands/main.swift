@@ -1433,6 +1433,21 @@ func runGuide(_ rest: [String]) -> Never {
     exit(0)
 }
 
+// A stop (the sidecar's SIGTERM when he barges in or presses Stop, or Ctrl-C) hands the real cursor and the front app back before the helper goes:
+// otherwise a step that had borrowed them leaves the pointer where it was moved and his app behind the target. The handler runs on its own queue,
+// so it works while a step is busy.
+signal(SIGTERM, SIG_IGN)
+signal(SIGINT, SIG_IGN)
+let stopSignals: [DispatchSourceSignal] = [SIGTERM, SIGINT].map { (sig: Int32) -> DispatchSourceSignal in
+    let src = DispatchSource.makeSignalSource(signal: sig, queue: DispatchQueue.global())
+    src.setEventHandler {
+        giveBack()
+        exit(0)
+    }
+    src.resume()
+    return src
+}
+
 // ---------- commands ----------
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -1923,7 +1938,12 @@ case "act":
             }
             let busy = (ok: false, shows: "")
             var r = inBackground && isDate ? withRealCursor { typeInto(app, e, text) } ?? busy : typeInto(app, e, text)
-            if inBackground, !userBusy, !took(r) { r = withRealCursor { typeInto(app, e, text) } ?? busy }
+            if inBackground, !userBusy, !took(r) {
+                // Chrome can deliver the background keys late: wait and read the field again before typing everything a second time (that was the doubled text).
+                Thread.sleep(forTimeInterval: 0.7)
+                r = (ok: r.ok, shows: str(e, kAXValueAttribute) ?? r.shows)
+                if !took(r) { r = withRealCursor { typeInto(app, e, text) } ?? busy }
+            }
             if userBusy || wrongFront != nil { break }
             if !r.ok { out(["ok": false, "error": "Step \(i + 1): couldn't put the cursor in \"\(label)\", so nothing was typed.", "done": done]) }
             let shows = r.shows.trimmingCharacters(in: .whitespacesAndNewlines)
