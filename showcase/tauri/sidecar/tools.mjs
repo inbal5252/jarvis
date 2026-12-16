@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/gg-engine';
 import { z } from 'zod';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
-import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
+import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkQuit, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
@@ -1391,8 +1391,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           if (!appctl.supported()) return 'quit_app works on the Mac only; use run_command here.';
           const name = appName(app);
           if (!name || checkOpen(name, HOME).level === BLOCK) return `"${String(app).slice(0, 40)}" is not an app name I can quit.`;
-          if (/^(roamies|jarvis)$/i.test(name)) return `I won't quit myself (${name}). Say so.`;
-          if (force && !(await confirm(`Force quit ${name}? Unsaved work in it is lost.`, ctx))) return `${userName} said no, so ${name} was not force quit.`;
+          const q = checkQuit(name, { force: !!force });
+          if (q.level === BLOCK) return `I won't quit ${name}: ${q.reason} Say so.`;
+          // Always asks, even with Skip Allow prompts on: it loses unsaved work.
+          if (force && !(isYes(await ask({ placeholder: `Force quit ${name}? Unsaved work in it is lost.`, choices: ['Allow', "Don't allow"], always: true, once: true }, ctx?.signal)))) return `${userName} said no, so ${name} was not force quit.`;
           agentChangesScreen();
           const r = await quitApp(name, { force: !!force });
           const secs = Math.round(timing.quitMs / 1000);

@@ -151,10 +151,12 @@ export const clipboard = {
 export const appctl = {
   supported: () => process.platform === 'darwin',
   osascript: async (script) => { const r = await runCmd('osascript', ['-e', script]); if (r.err) throw new Error(r.stderr.trim() || 'osascript failed'); return r.stdout.trim(); },
-  force: async (name) => (await runCmd('pkill', ['-9', '-x', name])).err == null,
+  force: async (name) => (await runCmd('pkill', pkillArgs(name))).err == null,
 };
 /** A plain app name safe to put in an AppleScript string, or null. */
-export const appName = (s) => { const n = String(s ?? '').trim(); return /^[\p{L}\p{N} .&+'()_-]{1,60}$/u.test(n) ? n : null; };
+export const appName = (s) => { const n = String(s ?? '').trim(); return /^[\p{L}\p{N}&+'()_][\p{L}\p{N} .&+'()_-]{0,59}$/u.test(n) ? n : null; };
+/** pkill arguments: -- ends the options, so a name can never be read as one. */
+export const pkillArgs = (name) => ['-9', '-x', '--', name];
 export const isRunning = async (name) => (await appctl.osascript(`application "${name}" is running`)) === 'true';
 export const frontApp = async () => appctl.osascript('tell application "System Events" to name of first application process whose frontmost is true');
 const sameApp = (a, b) => { const x = normText(a), y = normText(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };

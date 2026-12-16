@@ -516,6 +516,16 @@ const RUNNABLE = /\.(app|command|sh|bash|zsh|tool|terminal|scpt|scptd|applescrip
 const APP_DIRS = ['/Applications/', '/System/Applications/', '/System/Library/CoreServices/', '/usr/share/applications/', '/usr/local/share/applications/', '/var/lib/flatpak/exports/share/applications/', '/var/lib/snapd/desktop/applications/'];
 
 /** open: websites and mail, documents and folders, and apps by name. Not scripts, installers or odd links. */
+// Quitting an app by name (quit_app): the system's own processes are never quit, however it is asked (the same list as the killall/pkill block in
+// classifyCommand). Finder can be asked to quit politely but never force quit.
+const SYSTEM_PROCESSES = /^(loginwindow|windowserver|launchd|kernel_task|coreservicesd|systemuiserver|dock|coreaudiod|universalaccessd|securityd|trustd|cfprefsd|configd|opendirectoryd|powerd|hidd|mds|mds_stores|notifyd|usernoted|syspolicyd|launchservicesd|distnoted|diskarbitrationd|fseventsd|bluetoothd|sharingd|systemstats|roamies|jarvis)$/i;
+export function checkQuit(name, { force = false } = {}) {
+  const n = String(name ?? '').trim();
+  if (SYSTEM_PROCESSES.test(n)) return verdict(BLOCK, `${n} is part of macOS (or is me); stopping it would break the Mac or lose his work until a restart.`);
+  if (force && /^finder$/i.test(n)) return verdict(BLOCK, 'force quitting Finder would break his desktop until it restarts.');
+  return verdict(SAFE);
+}
+
 export function checkOpen(target, home, { executable = false } = {}) {
   home = slash(home);
   const t = String(target ?? '').trim();

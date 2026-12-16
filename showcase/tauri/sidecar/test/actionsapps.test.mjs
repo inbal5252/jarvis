@@ -41,9 +41,9 @@ Object.assign(A.timing, { settle: 0, quitMs: 200, focusMs: 200, launchMs: 200, e
 const state = (o = {}) => fs.writeFileSync(SF, JSON.stringify(o));
 const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const acts = () => calls().filter((c) => c[0] === 'act').map((c) => JSON.parse(c[1]));
-function make(answer = 'Allow') {
+function make(answer = 'Allow', skipAllow = false) {
   const asked = [];
-  const { tools } = createTools({ allowActions: () => true, ui: () => {}, ask: async (q) => { asked.push(q); return answer; }, openUrl: async () => {}, onCommitments: async () => {}, showList: async () => {}, fmtWhen: String, commitmentsText: () => '', userName: 'Test', instinctCtx: () => ({ missionId: 'chat', unattended: false }) });
+  const { tools } = createTools({ allowActions: () => true, ui: () => {}, ask: async (q) => { asked.push(q); return answer; }, openUrl: async () => {}, onCommitments: async () => {}, showList: async () => {}, fmtWhen: String, commitmentsText: () => '', userName: 'Test', skipAllow: () => skipAllow, instinctCtx: () => ({ missionId: 'chat', unattended: false }) });
   return { tools, asked, tool: (n) => tools.find((t) => t.name === n) };
 }
 
@@ -92,8 +92,22 @@ function fakeMac({ running = [], front = '', stubborn = [], frontAfter = 0, kill
 { // names that are not plain app names, and Jarvis himself
   fakeMac({ running: [] }); const m = make();
   assert.match(await m.tool('quit_app').execute({ app: 'X" to quit\n do shell script "rm' }, {}), /not an app name I can quit/);
-  assert.match(await m.tool('quit_app').execute({ app: 'Roamies' }, {}), /won't quit myself/);
+  assert.match(await m.tool('quit_app').execute({ app: 'Roamies' }, {}), /won't quit Roamies/);
   assert.match(await m.tool('quit_app').execute({ app: '../../etc' }, {}), /not an app name/);
+}
+{ // I7: system processes are refused (no osascript, no kill); force quit asks even when Allow prompts are skipped
+  const t = fakeMac({ running: ['loginwindow', 'Stubborn'], stubborn: ['Stubborn'] }), m = make('Allow', true);
+  for (const force of [false, true]) {
+    t.log.length = 0;
+    assert.match(await m.tool('quit_app').execute({ app: 'loginwindow', force }, {}), /won't quit loginwindow/);
+    assert.equal(t.log.length, 0, 'nothing was even asked of the system');
+  }
+  assert.match(await m.tool('quit_app').execute({ app: 'Finder', force: true }, {}), /won't quit Finder/);
+  m.asked.length = 0;
+  const f = await m.tool('quit_app').execute({ app: 'Stubborn', force: true }, {});
+  assert.equal(m.asked.length, 1, 'a force quit asks even with Skip Allow prompts on');
+  assert.ok(m.asked[0].always);
+  assert.match(f, /Force quit Stubborn: checked/);
 }
 // ---- focus_app ----
 {
