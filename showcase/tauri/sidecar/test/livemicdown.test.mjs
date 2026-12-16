@@ -48,4 +48,13 @@ function rig({ audioStart = async () => {}, open = true } = {}) {
   const c = rig({ audioStart: async () => { throw new Error('x'); } });
   c.mic.begin(); await new Promise((x) => setTimeout(x, 20)); c.mic.cancel(); assert.deepEqual(c.told, []);
 }
+// C-2: after a failed connect, the NEXT take reconnects (calls audioStart again) and starts its turn.
+{
+  let tries = 0;
+  const r = rig({ audioStart: async () => { tries++; if (tries === 1) throw Object.assign(new Error('x'), { kind: 'connect' }); } });
+  r.mic.begin(); r.mic.chunk(b64()); assert.equal(await r.mic.end({ spoke: true }), false);
+  assert.equal(r.mic.open, false, 'the failed take is closed');
+  r.mic.begin(); assert.equal(tries, 2, 'take 2 reconnects'); r.mic.chunk(b64());
+  assert.equal(await r.mic.end({ spoke: true }), true); assert.equal(r.turns, 1); assert.equal(r.told.length, 1);
+}
 console.log('live mic down tests: passed');

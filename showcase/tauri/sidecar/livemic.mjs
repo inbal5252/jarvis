@@ -44,7 +44,7 @@ export function createLiveMic({ session, active, startTurn, log = () => {}, onDo
       await ready;
       const s = session();
       // The socket never opened: say so, start nothing. (Reported here, not when it failed, so a cancelled take stays silent.)
-      if (failure) { const f = failure; failure = null; drop(); down(f.kind, f.detail); return false; }
+      if (failure) { const f = failure; failure = null; open = false; drop(); down(f.kind, f.detail); return false; }
       open = false;
       if (!s) { drop(); return false; }
       const silent = !spoke || took < 3200; // under 0.1 s: nothing to answer
