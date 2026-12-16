@@ -5,6 +5,7 @@
 //   confirmations (`ask`) and the hands helper's HANDS_OFF list all apply exactly as in chat. This file only picks
 //   which tools Live is *offered* (LIVE_EXCLUDED, LIVE_PRIORITY) and adapts shapes: zod/JSON schema → Gemini's schema subset, and a tool's
 //   result (text and image blocks) → a toolResponse plus realtime frames (a toolResponse can't carry an image).
+import { NO_RESULT } from './effects.mjs';
 import { redactValue, environmentSecrets, resolveToolSchema } from '@kenkaiiii/gg-ai';
 import { redactSensitive } from './sensitive.mjs';
 
@@ -118,7 +119,7 @@ const TEXT_CAP = 20_000;
  * The arguments are parsed with the tool's own zod schema, as the agent loop does, and the tool gets a ctx with the
  * abort signal and the call id, so its confirmations (`ask`) can be cancelled by the user or the server.
  */
-export async function runLiveTool(tools, call, { signal, allow = null, takes = null } = {}) {
+export async function runLiveTool(tools, call, { signal, allow = null, takes = null, onLate = null } = {}) {
   const tool = liveAllows(call?.name, allow) ? tools.find((t) => t.name === call.name) : null;
   if (!tool) return { text: `There is no tool called ${call?.name}.`, isError: true, images: [] };
   try {
@@ -127,7 +128,15 @@ export async function runLiveTool(tools, call, { signal, allow = null, takes = n
     const ctx = { signal, toolCallId: call.id, onUpdate: () => {} };
     // As in the agent loop, a tool marked sequential (write_file, run_command, act_in_app, draw, add_connection) never
     // overlaps another sequential one, even when the server sends several calls at once.
-    const raw = tool.executionMode === 'sequential' ? await inLane(() => tool.execute(parsed, ctx), signal) : await tool.execute(parsed, ctx);
+    // Stopped before it began: it never runs (a tool that started after "Stopped." was said did its work unseen).
+    if (signal?.aborted) return { text: 'Stopped.', isError: true, images: [] };
+    // Stopped while it runs: "Stopped." goes back now and the tool has the same signal to cancel itself. One that finishes anyway
+    // is reported through onLate, so its effect is never silent.
+    let stoppedFirst = false;
+    const exec = async () => { const r = await tool.execute(parsed, ctx); if (stoppedFirst) { try { onLate?.({ name: call.name, text: typeof r === 'string' ? r : String(r?.content ?? '') }); } catch { /* reporting never throws */ } } return r; };
+    const running = tool.executionMode === 'sequential' ? inLane(exec, signal) : Promise.resolve().then(exec);
+    running.catch(() => {});
+    const raw = signal ? await Promise.race([running, new Promise((_, no) => { const stop = () => { stoppedFirst = true; no(new Error('Stopped.')); }; if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true }); })]) : await running;
     const content = typeof raw === 'string' ? raw : raw?.content;
     const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
     const images = blocks.filter((b) => b?.type === 'image' && b.data).map((b) => ({ mimeType: b.mediaType || 'image/jpeg', data: b.data }));
@@ -136,7 +145,7 @@ export async function runLiveTool(tools, call, { signal, allow = null, takes = n
     // takes (the live session's counter): a screenshot is numbered and timed, and replaces every earlier one.
     const take = images.length && takes && call.name === 'take_screenshot' ? takes.next() : null;
     if (images.length) text = `${text ? `${text}\n` : ''}${take ? `Screenshot #${take.n} at ${take.time} replaces all earlier screenshots. Answer from this one only. It came in as live video.` : `${images.length === 1 ? 'The picture' : 'The pictures'} just came in as live video: look at what you see now.`}`;
-    return { text: text || 'Done.', isError: false, images, ...(take ? { tagged: true } : {}) };
+    return { text: text || NO_RESULT, isError: false, images, ...(take ? { tagged: true } : {}) };
   } catch (e) {
     if (signal?.aborted) return { text: 'Stopped.', isError: true, images: [] };
     return { text: redactValue(String(e?.issues ? 'Invalid arguments for this tool.' : e?.message ?? e), secrets()), isError: true, images: [] };
