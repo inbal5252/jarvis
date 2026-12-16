@@ -205,14 +205,16 @@
   });
   head.addEventListener('pointermove', (e) => {
     if (!drag) return;
+    if (e.buttons === 0) return endDrag(); // the button came up somewhere we did not hear (outside the window): never follow a plain hover
     const c = R.agentHomeClamp([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight], { dx: drag.dx + e.clientX - drag.x, dy: drag.dy + e.clientY - drag.y });
     off = { dx: c.dx, dy: c.dy };
     rects = null; // the click-through region follows the panel while it moves
     place();
   });
-  const endDrag = () => { if (!drag) return; drag = null; home.classList.remove('drag'); keepPos(); };
+  function endDrag() { if (!drag) return; drag = null; rects = null; home.classList.remove('drag'); keepPos(); }
   head.addEventListener('pointerup', endDrag);
   head.addEventListener('pointercancel', endDrag);
+  head.addEventListener('lostpointercapture', endDrag);
   head.addEventListener('dblclick', () => { off = { dx: 0, dy: 0 }; rects = null; place(); keepPos(); });
 
   const rows = new Map(); // id → row
@@ -601,9 +603,11 @@
     for (const s of shelves) { const r = s.el.getBoundingClientRect(); if (r.width) rects.push([r.left, r.top, r.width, r.height]); }
     return rects;
   };
-  R.homeHit = (x, y) => visibleRects().some(([l, t, w, h]) => x >= l && x <= l + w && y >= t && y <= t + h);
+  // While a header drag is on, the whole screen is the panel's: the overlay is click-through outside the panel, so a
+  // pointer that outruns it (or is held at an edge) would otherwise hand its button-up to the app below and the drag would stick.
+  R.homeHit = (x, y) => !!drag || visibleRects().some(([l, t, w, h]) => x >= l && x <= l + w && y >= t && y <= t + h);
   // Linux: part of the window's click shape (host.js).
-  R.homeRects = () => visibleRects();
+  R.homeRects = () => (drag ? [...visibleRects(), [0, 0, innerWidth, innerHeight]] : visibleRects());
   // Top right of the screen this overlay is on, inside its safe area; again when it moves to another screen.
   const place = () => {
     const [x, y] = R.agentHomePlace([col.offsetWidth || 300, col.offsetHeight], R.safe, [innerWidth, innerHeight], off);

@@ -93,6 +93,37 @@ const LONG = 'Got stuck (nothing happened for 3 minutes)';
   assert.equal(at(), 'translate(1028px, 87px)');
   // the hit region (click-through) is measured fresh while it moves
   assert.equal(typeof R.homeHit(1, 1), 'boolean');
+
+  // ---- a drag cannot stick on the click-through overlay (I-2)
+  const start = () => head.fire('pointerdown', { clientX: 1200, clientY: 50, button: 0, buttons: 1, pointerId: 2 });
+  const hot = () => dom.byClass('ah')[0].classList.contains('drag');
+  home.setPos(0, 0); dom.sent.length = 0;
+  start();
+  assert.equal(R.homeHit(5, 880), true, 'while dragging the whole screen is the panel\'s: the pointer leaving its box must not hand the up-event to the app below');
+  assert.deepEqual(J(R.homeRects()).at(-1), [0, 0, 1440, 900], 'Linux: a full-screen region while dragging');
+  head.fire('pointerup', { pointerId: 2 });
+  assert.equal(R.homeHit(5, 880), false, 'and only while dragging'); dom.sent.length = 0;
+  // the button was released outside the window: the next move arrives with no button down
+  start();
+  head.fire('pointermove', { clientX: 1100, clientY: 80, buttons: 1, pointerId: 2 });
+  head.fire('pointermove', { clientX: 300, clientY: 400, buttons: 0, pointerId: 2 });
+  assert.equal(hot(), false, 'a move with no button ends the drag');
+  assert.equal(dom.sent.filter((m) => m.type === 'home_pos').length, 1, 'and keeps where it was');
+  const parked = col.style.transform;
+  head.fire('pointermove', { clientX: 10, clientY: 10, buttons: 0, pointerId: 2 });
+  assert.equal(col.style.transform, parked, 'a plain hover never moves it');
+  // the pointer capture was lost (the window lost the pointer): the same
+  start(); head.fire('lostpointercapture', { pointerId: 2 });
+  assert.equal(hot(), false, 'lostpointercapture ends it');
+  assert.equal(dom.sent.filter((m) => m.type === 'home_pos').length, 2);
+  // pointercancel ends it; an end with nothing dragging does nothing
+  start(); head.fire('pointercancel', { pointerId: 2 });
+  assert.equal(hot(), false);
+  head.fire('lostpointercapture', { pointerId: 2 });
+  assert.equal(dom.sent.filter((m) => m.type === 'home_pos').length, 3, 'once per drag');
+  // dragged to an edge and let go there: clean end, spot kept in range
+  start(); head.fire('pointermove', { clientX: -9000, clientY: 9000, buttons: 1, pointerId: 2 }); head.fire('pointerup', { pointerId: 2 });
+  assert.equal(hot(), false); assert.ok(home.pos.dx >= -1128 + 12 - 12 && home.pos.dy >= 0);
 }
 
 // ---- (b) one state per mission: a failed attempt that is being retried is "retrying", never "failed" beside "working"
