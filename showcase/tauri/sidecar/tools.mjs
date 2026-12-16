@@ -26,6 +26,7 @@ import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 import { packagedFileProblem, verifyWritten } from './effects.mjs';
+import { explainHandsError } from './toolerrors.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -419,7 +420,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
         if (Date.now() - axNudged > 60_000) { axNudged = Date.now(); openUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'); }
         throw new Error('Accessibility is off for Roamies, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on Roamies there, then ask again. Tell the user exactly that, briefly.');
       }
-      throw new Error(res.error || 'That did not work.');
+      throw new Error(explainHandsError(res.error, { app: typeof args[1] === 'string' && /^app:/.test(args[1]) ? args[1].slice(4) : '' }));
     }
     return res;
   }
