@@ -160,7 +160,7 @@ assert.match(LIVE_NOTE, /camera/);
   const sock = WS.made[0];
   const ks = kinds(sock), q = ks.indexOf('clientContent');
   assert.ok(ks[0] === 'setup' && ks[1] === 'realtimeInput.video' && q > 1, 'a frame goes in before the question');
-  assert.match(sock.sent[q].clientContent.turns[0].parts[0].text, /^what do you see\n\(The camera is on\.\)$/);
+  assert.match(sock.sent[q].clientContent.turns[0].parts[0].text, /^what do you see\n(\[state @[\d:]+ #\d+\]\n)?\(The camera is on\.\)$/);
   assert.equal(s.history[0].user, 'what do you see', 'the note is not kept in the history');
   await sleep(80);
   const frameCount = () => sock.sent.filter((m) => m.realtimeInput?.video).length;
@@ -283,7 +283,7 @@ assert.match(LIVE_NOTE, /camera/);
   assert.match(side, /m\.type === 'voice_pcm'\) return liveMic\.chunk/);
   assert.match(side, /send\(\{ type: 'voice_pcm_mode', on \}\)/);
   assert.match(side, /const liveMicOn = \(\) => MAC && /, 'mic mode is macOS only');
-  assert.match(side, /runTool: \(call, signal\) => runLiveTool\(tools, call, \{ signal \}\)/, 'live tools run the chat tool objects');
+  assert.match(side, /runTool: \(call, signal\) => runLiveTool\(tools, call, \{ signal[,} ]/, 'live tools run the chat tool objects');
 }
 // An attached area (circled/selected) goes in as a video frame before the words, with the state note on the turn only.
 {
@@ -292,7 +292,7 @@ assert.match(LIVE_NOTE, /camera/);
   await collect(liveEvents(s, 'what is this', { images: [{ mimeType: 'image/png', data: 'QUJD' }], note: '<live-state>\nFront: Safari\n</live-state>' }));
   const sent = WS.made[0].sent.slice(1);
   assert.deepEqual(sent[0], { realtimeInput: { video: { mimeType: 'image/png', data: 'QUJD' } } });
-  assert.match(sent[1].clientContent.turns[0].parts[0].text, /^what is this\n<live-state>/);
+  assert.match(sent[1].clientContent.turns[0].parts[0].text, /^what is this\n(\[state @[\d:]+ #\d+\]\n)?<live-state>/);
   s.close();
 }
 assert.match(LIVE_NOTE, /same tools as the other models/); assert.doesNotMatch(LIVE_NOTE, /you only have those|suggest another model/);

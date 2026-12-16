@@ -1886,8 +1886,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (liveOut && camera.on) camera.set(true, 'live'); // talking to it counts as using the camera
     const events = liveOut ? liveEvents(liveSession(audioIn ? '' : text), audioIn ? text : image ? content[0].text : sent, {
       player: liveOut, signal: ctl.signal, audio: audioIn, images: !audioIn && image ? [{ mimeType: image.mediaType, data: image.data }] : [],
-      note: audioIn ? '' : [liveStateNote(), camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)'].filter(Boolean).join('\n'),
-      runTool: (call, signal) => runLiveTool(tools, call, { signal }),
+      note: [liveStateNote(), camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)'].filter(Boolean).join('\n'),
+      runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.current?.nextTake() ?? { n: 1, time: new Date().toTimeString().slice(0, 8) } } }),
     }) : agentEvents(agent.prompt(content));
     for await (const e of events) {
       watch.event(e);
