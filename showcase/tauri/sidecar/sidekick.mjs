@@ -40,6 +40,7 @@ import {
 import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
 import { createConvSearch } from './convsearch.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
+import { createProactive, levelOf, parseProactiveCommand, readTodayEvents, briefingFacts, stepLevel } from './proactive.mjs';
 import { briefDay, briefNote, briefTimeText, findCalendar, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
 import { parseLocation, todaysWeather } from './weather.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, nudgeNow, parseDistractions, startBlock } from './focus.mjs';
@@ -915,6 +916,18 @@ function missionStopByVoice(text) {
   try { if (isMissionStop(text) && missions.stop('voice')) { speakLine('Stopping the mission.', 'concerned'); return true; } } catch { /* fall through to the normal flow */ }
   return false;
 }
+// Voice: "be less / more proactive", "stop suggestions" change the daily number; "dismiss that" drops the last suggestion for good.
+function proactiveByVoice(text) {
+  try {
+    const k = parseProactiveCommand(text);
+    if (!k) return false;
+    if (k === 'dismiss') { speakLine(proactive.dismiss() ? 'Understood, I will not bring that up again.' : 'There is nothing to dismiss just now.', 'happy'); return true; }
+    const before = levelOf(config.proactiveLevel), n = stepLevel(before, k);
+    config.proactiveLevel = n; saveConfig(); panel();
+    speakLine(n === 0 ? 'Understood, no more suggestions until you ask.' : n === before ? `I am already at ${n} a day.` : `Very good, up to ${n} suggestion${n === 1 ? '' : 's'} a day.`, 'happy');
+    return true;
+  } catch { return false; }
+}
 // Gemini Live: what the user said this turn, read after the turn (UNVERIFIED on a real Live session). A stop phrase stops;
 // while a mission is waiting for a yes, a plain yes/no answers it.
 function liveHeardHook(heard) {
@@ -922,6 +935,7 @@ function liveHeardHook(heard) {
     const h = String(heard ?? '').trim();
     if (!h) return;
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
+    if (proactiveByVoice(h)) return;
     if (missions.awaitingApproval()) voiceAsks.answer(h);
   } catch { /* never breaks the turn */ }
 }
@@ -1794,7 +1808,24 @@ const missionDesk = newsDesk({
   gates: deskGates, news: () => { try { return missions.news(); } catch { return []; } }, markTold: (ids) => missions.markTold(ids),
   enqueue: () => {}, say: (text, mood) => speakLine(text, mood), signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
 });
-const stir = () => { desk.stir(); missionDesk.stir(); };
+// Proactive suggestions (proactive.mjs): rules pick at most proactiveLevel a day (default 3), and this desk, with the same quiet gates as the
+// two above, says one at a time. Held during a Live conversation. The calendar is read at most every 5 minutes, read-only.
+let calCache = { at: 0, v: { state: 'none', events: null } };
+async function proactiveContext() {
+  if (Date.now() - calCache.at > 5 * 60_000) calCache = { at: Date.now(), v: await readTodayEvents(mcp).catch(() => ({ state: 'error', events: null })) };
+  const [tasks, items] = await Promise.all([listTasks({ limit: 40 }).catch(() => []), Promise.resolve().then(() => listItems()).catch(() => ({ today: [], later: [] }))]);
+  let ms = []; try { ms = missions.undelivered(); } catch { /* none */ }
+  return { tasks, events: calCache.v.events, calendar: calCache.v.state, reminders: [...items.today, ...items.later].filter((r) => r.kind !== 'fact'), jobs: listJobs(), missions: ms };
+}
+const proactive = createProactive({
+  level: () => levelOf(config.proactiveLevel), gather: proactiveContext,
+  state: { load: () => config.proactiveState ?? {}, save: (x) => { config.proactiveState = x; saveConfig(); } },
+});
+const proactiveDesk = newsDesk({
+  gates: deskGates, news: () => (live.on || !config.onboarded ? [] : proactive.news()), markTold: (ids) => proactive.markTold(ids),
+  enqueue: () => {}, say: (text, mood) => speakLine(text, mood), signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
+});
+const stir = () => { desk.stir(); missionDesk.stir(); proactiveDesk.stir(); };
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
 // textOnly: typed in the panel's Chat tab: the reply is text only, never spoken (a Live model's audio is dropped too).
@@ -2781,7 +2812,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, approvalsOff: (Array.isArray(config.approvalsOff) ? config.approvalsOff : []).filter((c) => ACTION_CLASSES.includes(c)), missionScreen: config.missionScreen !== false, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, approvalsOff: (Array.isArray(config.approvalsOff) ? config.approvalsOff : []).filter((c) => ACTION_CLASSES.includes(c)), missionScreen: config.missionScreen !== false, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, proactive: { level: levelOf(config.proactiveLevel) }, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     jarvisUpdate: jarvisUpdate.view(),
@@ -2877,6 +2908,7 @@ function onVoice(m) {
     // A plain yes or no to a pending "always ask" prompt answers it, and is not sent on as a new request.
     // "Stop the mission" (the whole utterance) stops a running mission. Esc and the menu's Stop never do.
     if (!m.area && missionStopByVoice(m.text)) return;
+    if (!m.area && proactiveByVoice(m.text)) return;
     if (!m.area && voiceAsks.answer(m.text)) return;
     onSpoken(m.text.trim(), m.area);
   }
@@ -3132,6 +3164,7 @@ async function onMenu(id, via) {
   else if (id === 'askconnect') await typeToAsk({ value: 'Connect my ' });
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
+  else if (id.startsWith('proactive:') && /^\d{1,2}$/.test(id.slice(10))) { config.proactiveLevel = levelOf(id.slice(10)); saveConfig(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }
   else if (id.startsWith('brieftime:') && parseBriefTime(id.slice(10)) != null) { config.briefTime = briefTimeText(id.slice(10)); saveConfig(); menu(); briefTick().catch(() => {}); }
   else if (id === 'homeloc:clear') { delete config.homeLocation; saveConfig(); menu(); }
@@ -3607,8 +3640,10 @@ async function briefTick() {
     config.briefDay = briefDay(); saveConfig(); // first, so a slow fetch can't make it run twice
     if (mcp.status().some((s) => s.enabled)) await Promise.race([mcp.ready(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
     const [weather, calendar] = await Promise.all([todaysWeather(config.homeLocation).catch(() => null), findCalendar(mcp).catch(() => null)]);
+    // Read-only facts from the task log and the mission store: what did not finish yesterday, what waits for a yes.
+    const facts = briefingFacts(await proactiveContext().catch(() => ({})), { dismissed: config.proactiveState?.dismissed ?? [] });
     logLine('brief', { timed: true, weather: !!weather, calendar: !!calendar, todoist: !!config.briefTodoist && HANDS_OK });
-    enqueue(`(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK })})`);
+    enqueue(`(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK, open: facts.open, held: facts.held })})`);
   } finally { briefing = false; }
 }
 setInterval(() => briefTick().catch((e) => console.error('brief', e)), 60_000).unref?.();
@@ -3672,7 +3707,7 @@ if (mcp.status().some((s) => s.enabled)) setTimeout(() => mcp.ready().then(() =>
 // News from background agents (done, couldn't finish, waiting for a yes): one system turn for all of it, only when
 // the chat is free and it has been quiet a moment. Ended before this launch: kept for their next message instead.
 setInterval(() => desk.tick(), 1000).unref?.();
-setInterval(() => { try { missions.overdue(); missionDesk.tick(); } catch { /* never breaks the app */ } }, 1000).unref?.();
+setInterval(() => { try { missions.overdue(); missionDesk.tick(); proactiveDesk.tick(); } catch { /* never breaks the app */ } }, 1000).unref?.();
 
 // Tasks left 'running' by a crash or a retry that never ran are closed as failed: once at launch (anything that began
 // before this launch), then hourly, sparing the task a queued retry is still waiting to run.

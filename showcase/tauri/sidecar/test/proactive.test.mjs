@@ -121,4 +121,12 @@ clock = NOW; st = {}; lv = 2;
 p = createProactive({ level: () => lv, state: { load: () => st, save: (x) => { st = x; } }, now: () => clock, gather: async () => ({ tasks: [yTask], calendar: 'ok', events: [ev('a', 'Standup', 9, 15, 30)] }) });
 await p.refresh(); assert.equal(speak().id, 'soon:a');
 clock += 3 * 60_000; await p.refresh(); assert.equal(p.news().length, 0, 'a routine one waits for the gap');
+// --- wiring in the source (the sidecar cannot start in a test)
+import { readFileSync } from 'node:fs';
+const src = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), panelSrc = readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');
+assert.match(src, /gates: deskGates, news: \(\) => \(live\.on \|\| !config\.onboarded \? \[\] : proactive\.news\(\)\)/, 'the same quiet gates as the news desk, held during Live');
+assert.match(src, /proactiveDesk\.tick\(\)/); assert.match(src, /id\.startsWith\('proactive:'\)/);
+assert.match(src, /!m\.area && proactiveByVoice\(m\.text\)/); assert.match(src, /if \(proactiveByVoice\(h\)\) return;/);
+assert.match(src, /open: facts\.open, held: facts\.held/, 'the timed briefing carries the unfinished work and held approvals');
+assert.match(panelSrc, /act\(`proactive:\$\{x\}`\)/, 'the settings control');
 console.log('proactive tests: passed');
