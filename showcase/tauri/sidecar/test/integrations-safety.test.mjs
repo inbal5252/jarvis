@@ -21,6 +21,16 @@ for (const args of [{ attendees: [{ email: 'a@b.c' }] }, { attendees: ['a@b.c'] 
   assert.equal(v.cls, 'message', JSON.stringify(args)); assert.equal(v.always, true);
   assert.equal(call('google-calendar', 'update_event', args).cls, 'message');
 }
+// Real schema names: update_event has notificationLevel (ALL by default for ordinary updates), attendee lists can sit at any depth.
+assert.equal(level('google-calendar', 'update_event', { eventId: 'e', startTime: '2026-12-17T16:00:00' }), 'safe', 'move my 3pm, no guests: free');
+assert.equal(level('google-calendar', 'update_event', { eventId: 'e', startTime: 'x', notificationLevel: 'NONE' }), 'safe');
+for (const nl of ['ALL', 'EXTERNAL_ONLY', 'all']) assert.equal(call('google-calendar', 'update_event', { eventId: 'e', startTime: 'x', notificationLevel: nl }).cls, 'message', `notificationLevel ${nl}`);
+assert.equal(call('google-calendar', 'update_event', { eventId: 'e', startTime: 'x', attendees: ['dana@x.c'] }).cls, 'message', 'move my 3pm with guests asks');
+assert.equal(call('google-calendar', 'update_event', { eventId: 'e', changes: { event: { addedAttendees: ['a@b.c'] } } }).cls, 'message', 'nested');
+assert.equal(call('google-calendar', 'create_event', { event: { summary: 'x', attendeeEmails: ['a@b.c'] } }).cls, 'message', 'nested create');
+assert.equal(call('google-calendar', 'create_event', { event: { summary: 'x', attendees: [] }, notificationLevel: 'NONE' }).level, 'safe', 'empty list, no notifications');
+assert.equal(call('google-calendar', 'move_event', { eventId: 'e', attendees: ['a@b.c'] }).cls, 'message');
+assert.equal(call('google-calendar', 'move_event', { eventId: 'e', destination: 'work' }).level, 'safe');
 assert.equal(call('google-calendar', 'delete_event', { eventId: 'e' }).cls, 'delete');
 assert.equal(call('google-calendar', 'respond_to_event', { eventId: 'e', response: 'accepted' }).cls, 'message', 'an answer to an invitation tells other people');
 

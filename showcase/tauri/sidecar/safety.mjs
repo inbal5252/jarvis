@@ -744,6 +744,14 @@ const hasInvitees = (v, depth = 0) => {
   if (typeof v === 'object') return Object.keys(v).length > 0;
   return v === true;
 };
+const INVITEE_KEY = /attendee|guest|invitee|participant/i;
+const NOTIFY_KEY = /^(notification_?level|send_?(updates|notifications?))$/i;
+/** Does a calendar call's argument tree name other people or ask for them to be notified? Any depth (up to 8), any case of key. */
+function notifiesOthers(v, depth = 0) {
+  if (v == null || typeof v !== 'object' || depth > 8) return false;
+  if (Array.isArray(v)) return v.some((x) => notifiesOthers(x, depth + 1));
+  return Object.entries(v).some(([k, x]) => ((INVITEE_KEY.test(snake(k)) || INVITEE_KEY.test(k)) && hasInvitees(x)) || (NOTIFY_KEY.test(k) && hasInvitees(x)) || notifiesOthers(x, depth + 1));
+}
 /** A call on Gmail, Calendar or Spotify: null when the server is none of those, else a verdict ({ level, reason, always?, cls?, marker? }). */
 function checkAppCall(app, name, args) {
   const n = snake(name).replace(/^_+|_+$/g, '');
@@ -753,9 +761,7 @@ function checkAppCall(app, name, args) {
   // Deleting and the like first (Spotify's transfer_playback is not a payment, Gmail's untrash is not a trash: whole words only).
   if (risky('delete')) return asks('delete', 'It deletes things.');
   if (app === 'calendar' && /^(create|update|patch|move|quick_add)(_|$)/.test(n) && /event/.test(n)) {
-    const a = args && typeof args === 'object' ? args : {};
-    const invites = Object.entries(a).some(([k, v]) => /attendee|guest|invitee|participant/i.test(k) && hasInvitees(v))
-      || Object.entries(a).some(([k, v]) => /send_?(updates|notifications)/i.test(k) && hasInvitees(v));
+    const invites = notifiesOthers(args && typeof args === 'object' ? args : {});
     return invites ? asks('message', 'It invites or notifies other people.') : { ...verdict(SAFE), cls: null };
   }
   if (app === 'calendar' && /^respond(_|$)/.test(n)) return asks('message', 'It answers an invitation, which tells the organiser.');
