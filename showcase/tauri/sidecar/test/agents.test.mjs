@@ -732,7 +732,7 @@ console.log('agents tests: passed');
 // A mission agent may also use the screen tools; any other agent still may not.
 {
   const { MISSION_SCREEN_TOOLS } = await import('../agents.mjs');
-  const withScreen = ['take_screenshot', 'act_in_app', 'read_window', 'list_windows', 'open', 'run_command', 'remember_fact'].map((name) => ({ name }));
+  const withScreen = ['take_screenshot', 'act_in_app', 'read_window', 'list_windows', 'open', 'type_in_window', 'run_command', 'remember_fact'].map((name) => ({ name }));
   const got = (o) => toolsFor('maker', withScreen, o).map((t) => t.name);
   assert.ok(!got().includes('act_in_app') && !got().includes('take_screenshot'), 'no screen tools by default');
   assert.deepEqual(got({ screen: true }).sort(), [...MISSION_SCREEN_TOOLS, 'run_command'].sort(), 'mission screen tools, never the chat\'s lists and facts');

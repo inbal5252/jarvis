@@ -49,7 +49,7 @@ const REWRITE_SYSTEM = 'You rewrite the brief for one step of a plan that a back
 
 /** The orchestrator. agents: the agents.mjs manager; crewFor(id) -> specialist or null; plan({system,text,signal}) -> text;
  *  log(type, data) goes to Task History; recovery: { classifyFailure, nextAction } (injected so tests can fake it). */
-export function createOrchestrator({ agents, crewFor = () => null, plan, log = () => {}, now = Date.now, recovery = defaultRecovery, userName = 'the user' } = {}) {
+export function createOrchestrator({ agents, crewFor = () => null, plan, log = () => {}, now = Date.now, recovery = defaultRecovery, userName = 'the user', screen = () => false } = {}) {
   /** run(objective, { missionId, taskId, signal, onProgress, budget: { plannerCalls = 3, launches, stepMs }, facts, workspace }) -> Outcome */
   async function run(objective, { missionId = 'm-0', taskId = null, signal: outer, onProgress, budget = {}, facts = [], workspace = '' } = {}) {
     const maxPlanner = budget.plannerCalls ?? 3;
@@ -95,7 +95,8 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
         return String((await plan({ system, text, signal })) ?? '');
       };
       const crewIds = SUBAGENTS.filter((s) => s.id !== 'reviewer' && crewFor(s.id)).map((s) => s.id);
-      const system = planPrompt(userName, crewIds), text = planInput({ objective, facts, workspace });
+      let screenOn = false; try { screenOn = !!screen(); } catch { /* off */ }
+      const system = planPrompt(userName, crewIds, { screen: screenOn }), text = planInput({ objective, facts, workspace });
       let plan1 = null, planErr = null;
       try {
         const first = await callPlan(system, text);

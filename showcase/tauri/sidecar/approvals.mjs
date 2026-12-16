@@ -137,6 +137,9 @@ export function classify(text, extra = {}) {
   }
   if (/^Connect\s+\S+\?/.test(t) || /^Install (the skills? "|\d+ skills? )/i.test(t)) return { cls: 'install', clipped: false };
   if (/^Remove the .+ connection and its keys\?/.test(t)) return { cls: 'delete', clipped: false };
+  // type_in_window (a screen agent filling ONE field): never a class. It asks for a fresh yes on every fill, and the app's name
+  // ("Mail", "Messages") must not turn it into a reusable message grant.
+  if (/^Type "[\s\S]*" into the "[^"]*" field in /.test(t)) return { cls: null, clipped: false };
   if ((m = /^Click "([^"]*)"/.exec(t))) return { cls: classOfName(m[1]), clipped: false };
   // "<server>: <tool> {json}": only the tool name counts.
   if ((m = /^[^\s:{}]+:\s+([A-Za-z0-9_.\-]+)(?:\s|$)/.exec(t))) return { cls: classOfName(m[1]), clipped: false };

@@ -864,7 +864,7 @@ function plannerRoute() {
   });
 }
 const orchestrator = createOrchestrator({
-  agents, userName,
+  agents, userName, screen: () => !!config.allowActions && config.missionScreen !== false,
   crewFor: (id) => crewNow().find((s) => s.id === id) ?? null,
   plan: async ({ system, text, signal }) => {
     const r = plannerRoute();
