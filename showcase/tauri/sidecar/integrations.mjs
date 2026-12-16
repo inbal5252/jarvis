@@ -85,7 +85,7 @@ function parseNow(out) {
  *  Every answer comes from asking the app afterwards, so "playing X" is what Spotify reported, not what was hoped. */
 export function createMusic({ exec = runInput, platform = process.platform, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), settleMs = 700 } = {}) {
   // osascript takes the script as -e lines and the run-handler's arguments after them.
-  const run = (script, args = []) => exec('osascript', [...script.split('\n').flatMap((l) => ['-e', l]), ...args], '', 15_000);
+  const run = (script, args = []) => exec('osascript', [...script.split('\n').flatMap((l) => ['-e', l]), ...(args.length ? ['--', ...args] : [])], '', 15_000); // `--`: nothing after it can be read as an osascript option
   const fail = (r) => (NOT_INSTALLED.test(r.stderr) ? "Spotify doesn't seem to be installed on this Mac." : `Spotify didn't answer (${clean(r.stderr, 120).trim() || `exit ${r.code}`}).`);
   const now = async () => { const r = await run(NOW_SCRIPT); return r.code === 0 ? parseNow(r.stdout) : { error: fail(r) }; };
   const describe = (n) => (n.error ? n.error : n.state === 'stopped' ? 'Spotify is stopped.' : `Spotify reports: ${n.state}, "${n.track}" by ${n.artist}, volume ${n.volume}.`);
@@ -122,9 +122,10 @@ export function createNotify({ exec = runInput, platform = process.platform } = 
   const SCRIPT = ['on run argv', 'display notification (item 2 of argv) with title (item 1 of argv)', 'end run'].flatMap((l) => ['-e', l]);
   return async function notify({ title, text } = {}) {
     if (!mac(platform)) return 'Notifications need a Mac; this computer is not one, so nothing was shown.';
-    const t = clean(title, 80).trim() || 'Jarvis', body = clean(text, 240).trim();
+    const dash = (x) => x.replace(/^-+/, (m) => '\u2013'.repeat(m.length)); // a leading dash is never sent as a dash (a second defence next to `--`)
+    const t = dash(clean(title, 80).trim()) || 'Jarvis', body = dash(clean(text, 240).trim());
     if (!body) throw new Error('There is no text to show.');
-    const r = await exec('osascript', [...SCRIPT, t, body], '', 10_000);
+    const r = await exec('osascript', [...SCRIPT, '--', t, body], '', 10_000); // after `--` neither value can be read as an option
     return r.code === 0 ? 'Handed to macOS Notification Center. (If Focus mode is on, it may not show.)' : `The notification didn't show: ${clean(r.stderr, 120).trim() || `exit ${r.code}`}.`;
   };
 }

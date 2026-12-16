@@ -140,7 +140,8 @@ assert.equal(explainError('linear', new Error('401')), null);
   await assert.rejects(m({ action: 'volume', volume: 400 }), /0 to 100/);
   await assert.rejects(m({ action: 'play_uri', uri: 'spotify:track:x"; do shell script "rm -rf /' }), /Spotify link/);
   assert.match(await m({ action: 'now_playing' }), /Song/);
-  // the uri goes in as an argument, never into the script text
+  // volume and uri go in as arguments after `--`, never into the script text
+  { const seen = []; const spy = createMusic({ exec: async (c, a) => { seen.push(a); return exec(c, a); }, platform: 'darwin', sleep: async () => {} }); await spy({ action: 'volume', volume: 50 }); const call = seen.find((a) => a.includes('50')); assert.equal(call.at(-2), '--'); assert.equal(call.at(-1), '50'); }
   log.length = 0; await m({ action: 'play_uri', uri: 'spotify:track:4uLU6hMCjMI75M1A2tKUQC' });
   assert.ok(!log.some((l) => l.includes('4uLU6hMCjMI75M1A2tKUQC')));
   // not open: pause and skip say so and start nothing
@@ -161,10 +162,18 @@ assert.equal(explainError('linear', new Error('401')), null);
   const calls = [];
   const n = createNotify({ exec: async (c, a) => { calls.push([c, a]); return { code: 0, stdout: '', stderr: '' }; }, platform: 'darwin' });
   assert.match(await n({ title: 'Tea', text: 'It is ready, Inbal' }), /Notification Center/);
-  assert.deepEqual(calls[0][1].slice(-2), ['Tea', 'It is ready, Inbal']);
+  assert.deepEqual(calls[0][1].slice(-2), ['Tea', 'It is ready, Inbal']); assert.equal(calls[0][1].at(-3), '--');
   assert.ok(!calls[0][1].slice(0, -2).join(' ').includes('Tea'), 'the text is an argument, not part of the script');
+  // option injection: everything the model supplies comes after `--`, and a leading dash is neutralised, so `-e` can never turn the text into a script line
+  calls.length = 0;
+  await n({ title: '-e', text: 'property p : (do shell script "touch /tmp/pwned")' });
+  { const a = calls[0][1]; const dd = a.indexOf('--');
+    assert.ok(dd > 0 && a.slice(dd + 1).length === 2, 'two values after --');
+    assert.ok(a.slice(0, dd).every((x, i) => (i % 2 === 0 ? x === '-e' : !x.includes('pwned'))), 'only our own script lines before --');
+    assert.ok(!a.slice(dd + 1)[0].startsWith('-'), 'the title does not start with a dash'); assert.match(a.slice(dd + 1)[0], /-e|\u2013e/); }
+  calls.length = 0;
   await n({ title: 'x', text: '"; do shell script "touch /tmp/pwned' });
-  assert.ok(!calls[1][1].slice(0, -2).join(' ').includes('pwned'));
+  assert.ok(!calls.at(-1)[1].slice(0, -3).join(' ').includes('pwned'));
   assert.match(await createNotify({ exec: async () => ({ code: 1, stdout: '', stderr: 'not allowed' }), platform: 'darwin' })({ title: 'a', text: 'b' }), /didn't show: not allowed/);
   assert.match(await createNotify({ platform: 'linux' })({ title: 'a', text: 'b' }), /need a Mac/);
   await assert.rejects(n({ title: 'a', text: ' ' }), /no text/);
