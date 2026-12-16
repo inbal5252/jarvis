@@ -37,6 +37,19 @@ assert.equal(call('google-calendar', 'respond_to_event', { eventId: 'e', respons
 for (const n of ['search', 'get_currently_playing', 'start_playback', 'pause_playback', 'skip_to_next', 'add_to_queue', 'set_volume', 'transfer_playback', 'create_playlist', 'add_playlist_items', 'add_to_library', 'fetch_tracks']) assert.equal(level('spotify', n), 'safe', `spotify ${n}`);
 for (const n of ['delete_playlist', 'remove_playlist_items', 'Remove_from_library', 'unfollow_playlist']) assert.equal(call('spotify', n).cls, 'delete', `spotify ${n}`);
 
+// Gmail: the TRASH system label is a delete by another route.
+for (const [n, a] of [['update_message_labels', { messageId: 'm', addLabelIds: ['TRASH'] }], ['label_thread', { threadId: 't', labelId: 'trash' }], ['label_message', { labels: [{ id: 'TRASH' }] }]]) assert.equal(call('gmail', n, a).cls, 'delete', `${n} with TRASH`);
+assert.equal(level('gmail', 'update_message_labels', { messageId: 'm', addLabelIds: ['STARRED'], removeLabelIds: ['UNREAD'] }), 'safe');
+assert.equal(level('gmail', 'search_threads', { query: 'label:trash' }), 'safe', 'a search that mentions trash is still a read');
+// The free rules belong to the presets only: a user's own server that merely has the word in its name keeps asking for writes.
+assert.equal(call('my-calendar', 'create_event', { summary: 'x' }).level, 'ask');
+assert.equal(call('my-calendar', 'create_event', { summary: 'x' }).always, false);
+assert.equal(call('work-gmail', 'create_draft', {}).level, 'ask');
+assert.equal(call('spotify-lite', 'start_playback', {}).level, 'ask');
+assert.equal(call('my-calendar', 'list_events', {}, { readOnlyHint: true }).level, 'safe', 'its own read-only hint still counts');
+assert.equal(call('my-calendar', 'delete_event', {}).cls, 'delete', 'but the risk classes still apply to any server named like one');
+assert.equal(call('my-calendar', 'create_event', { attendees: ['a@b.c'] }).cls, 'message');
+
 // Unknown tools on these servers: the class their name says.
 assert.equal(call('gmail', 'post_to_blog').cls, 'public');
 assert.equal(call('gmail', 'pay_invoice').cls, 'payment');
@@ -116,6 +129,7 @@ assert.equal(actionClass(asked[0]), 'delete');
   next = [false];
   assert.equal(await ap.decide('M1', { question: 'google-calendar: delete_event [deletes] {}' }), false, 'a no stays a no');
   assert.equal(await ap.decide('M2', { question: inv }), false, 'another mission asks again (the fake now says no)');
+  assert.equal(q.length, 3, 'and it really asked: first yes, the delete, then the other mission');
 }
 
 // Untrusted content: a mail body that tells Jarvis to send something is just text in a result. It starts nothing and says so.

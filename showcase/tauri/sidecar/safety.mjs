@@ -752,8 +752,10 @@ function notifiesOthers(v, depth = 0) {
   if (Array.isArray(v)) return v.some((x) => notifiesOthers(x, depth + 1));
   return Object.entries(v).some(([k, x]) => ((INVITEE_KEY.test(snake(k)) || INVITEE_KEY.test(k)) && hasInvitees(x)) || (NOTIFY_KEY.test(k) && hasInvitees(x)) || notifiesOthers(x, depth + 1));
 }
+const mentionsTrash = (v, depth = 0) => (typeof v === 'string' ? /^trash$/i.test(v.trim()) : v && typeof v === 'object' && depth < 8 ? Object.values(v).some((x) => mentionsTrash(x, depth + 1)) : false);
+export const APP_PRESET_NAMES = ['gmail', 'google-calendar', 'spotify'];
 /** A call on Gmail, Calendar or Spotify: null when the server is none of those, else a verdict ({ level, reason, always?, cls?, marker? }). */
-function checkAppCall(app, name, args) {
+function checkAppCall(app, name, args, preset = false) {
   const n = snake(name).replace(/^_+|_+$/g, '');
   const words = n.split('_');
   const risky = (c) => words.some((w) => APP_VERBS[c].includes(w));
@@ -762,11 +764,15 @@ function checkAppCall(app, name, args) {
   if (risky('delete')) return asks('delete', 'It deletes things.');
   if (app === 'calendar' && /^(create|update|patch|move|quick_add)(_|$)/.test(n) && /event/.test(n)) {
     const invites = notifiesOthers(args && typeof args === 'object' ? args : {});
-    return invites ? asks('message', 'It invites or notifies other people.') : { ...verdict(SAFE), cls: null };
+    if (invites) return asks('message', 'It invites or notifies other people.');
+    return preset ? { ...verdict(SAFE), cls: null } : null;
   }
   if (app === 'calendar' && /^respond(_|$)/.test(n)) return asks('message', 'It answers an invitation, which tells the organiser.');
   for (const c of ['message', 'payment', 'public']) if (risky(c)) return asks(c, c === 'message' ? 'It sends something to other people.' : c === 'payment' ? 'It spends money.' : 'It posts publicly.');
-  if (APP_SAFE[app].test(n)) return verdict(SAFE);
+  // Gmail's TRASH system label moves mail to the bin by another route: adding it is a delete.
+  if (app === 'gmail' && !/^(get|list|search|read|find|fetch)(_|$)/.test(n) && mentionsTrash(args)) return asks('delete', 'It moves mail to the bin.');
+  // The free rules are for the presets (whose tools are known); another server that only has the word in its name keeps the usual ask.
+  if (preset && APP_SAFE[app].test(n)) return verdict(SAFE);
   return null; // unknown, and its name says no class: the usual rule (asks unless Always allow, or read-only)
 }
 
@@ -776,7 +782,7 @@ function checkAppCall(app, name, args) {
  *  carry `cls` and `marker` (the approval class). */
 export function checkMcpCall({ name, annotations, server, args } = {}) {
   const app = appOf(server);
-  if (app) { const v = checkAppCall(app, name, args); if (v) return v; }
+  if (app) { const v = checkAppCall(app, name, args, APP_PRESET_NAMES.includes(String(server))); if (v) return v; }
   const a = annotations ?? {};
   if (a.destructiveHint === true || MCP_RISKY.test(snake(name)) || (MCP_RISKY_MORE.test(snake(name)) && !MCP_READING.test(snake(name)))) return { ...verdict(ASK, 'It can change, send or delete things.'), always: true };
   if (a.readOnlyHint === true) return verdict(SAFE);
