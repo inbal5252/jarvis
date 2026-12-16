@@ -58,14 +58,23 @@ const quiet = (sock, m) => { if (m.setup) sock.server({ setupComplete: {} }); };
   assert.ok(out.some((e) => e.type === 'audio') && out.some((e) => e.type === 'heard'));
   s.close();
 }
-// 4. Any server message restarts the clock: a model "thought" (text that is not a transcript) at 90 ms, the answer at 190 ms (100 ms later).
+// 4. Any sign of life restarts the clock: the model is thinking (a thought part: a native-audio model with no transcript yet) at 90 ms,
+// the answer comes at 200 ms (110 ms later: past the 120 ms window counted from the start of the turn, inside it counted from the thought).
 {
   const WS = mockWS(quiet), s = mk(WS);
   await take(s);
-  setTimeout(() => WS.made[0].server({ serverContent: { modelTurn: { parts: [{ text: 'hmm', thought: false }] } } }), 90);
+  setTimeout(() => WS.made[0].server({ serverContent: { modelTurn: { parts: [{ text: 'let me think', thought: true }] } } }), 90);
   setTimeout(() => { const w = WS.made[0]; w.server(audioMsg(4)); w.server({ serverContent: { outputTranscription: { text: 'Hi.' }, turnComplete: true } }); }, 200);
   const { err } = await time(collect(s.turn(null, { audio: true })));
-  assert.equal(err, null, 'a message from the server is a sign of life');
+  assert.equal(err, null, 'a thought from the model is a sign of life');
+  s.close();
+}
+// 4b. Without any sign of life the same 200 ms is too long (so the test above really tests the restart).
+{
+  const WS = mockWS(quiet), s = mk(WS);
+  await take(s);
+  setTimeout(() => { const w = WS.made[0]; w.server(audioMsg(4)); w.server({ serverContent: { outputTranscription: { text: 'Hi.' }, turnComplete: true } }); }, 200);
+  assert.equal((await time(collect(s.turn(null, { audio: true })))).err?.kind, 'unclear');
   s.close();
 }
 // 5. A typed turn is not an audio turn: only the long silence limit applies to it.

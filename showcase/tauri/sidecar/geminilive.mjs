@@ -298,6 +298,7 @@ export class GeminiLive {
         const rate = Number(/rate=(\d+)/.exec(d.mimeType ?? '')?.[1]) || LIVE_RATE;
         inbox.push({ t: 'audio', pcm: Buffer.from(d.data, 'base64'), rate });
       } else if (typeof p.text === 'string' && p.text && !p.thought) inbox.push({ t: 'modelText', text: p.text });
+      else if (p.thought) inbox.push({ t: 'alive' }); // the model is thinking: a sign of life that restarts the first-response clock
     }
     if (sc.inputTranscription?.text) inbox.push({ t: 'heard', text: sc.inputTranscription.text });
     if (sc.outputTranscription?.text) inbox.push({ t: 'text', text: sc.outputTranscription.text });
@@ -342,6 +343,7 @@ export class GeminiLive {
     finally { clearTimeout(timer); }
   }
   async connectOnce(signal, retried) {
+    if (signal?.aborted) throw Object.assign(new Error('stopped'), { aborted: true }); // a given-up attempt never touches the newer socket
     this.closeSocket(); this.goAway = false; this.act = false;
     this.key = await this.getKey();
     if (!this.key) throw liveError('Add a Gemini API key on the Model page to use Gemini Live.', { kind: 'key' });
