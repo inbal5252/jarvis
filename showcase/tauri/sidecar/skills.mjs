@@ -35,8 +35,14 @@ export function parseSkillFile(text, fallback = '') {
 export const skillText = ({ name, description, steps }) => `---\nname: ${JSON.stringify(oneLine(name, 60))}\ndescription: ${JSON.stringify(oneLine(description, MAX_DESC))}\n---\n\n${String(steps).trim()}\n`;
 
 const fileOf = (slug) => path.join(SKILLS_DIR, slug, 'SKILL.md');
-/** Every skill, newest change first: { slug, name, description, path, updatedAt }. */
-export function listSkills() {
+// Who may see a skill: capabilities.mjs sets this gate (slug, agent) -> boolean. agent is null for the main assistant, else
+// a crew id (scout, builder, ...). A disabled skill is hidden from everyone: the index, use_skill and every agent.
+let gate = () => true;
+export const setSkillGate = (fn) => { gate = typeof fn === 'function' ? fn : () => true; };
+
+/** Every skill the given agent may see, newest change first: { slug, name, description, path, updatedAt }.
+ *  { all: true } ignores the gate (for the Abilities page, counting caps, and capabilities.mjs itself). */
+export function listSkills({ agent = null, all = false } = {}) {
   let names = [];
   try { names = readdirSync(SKILLS_DIR); } catch { return []; }
   const out = [];
@@ -46,6 +52,7 @@ export function listSkills() {
     try {
       const st = statSync(file);
       const s = parseSkillFile(readFileSync(file, 'utf8'), slug);
+      if (!all && !gate(slug, agent)) continue;
       out.push({ slug, name: s.name, description: s.description, path: file, updatedAt: st.mtimeMs });
     } catch {}
   }
@@ -53,9 +60,10 @@ export function listSkills() {
 }
 
 /** One skill by name or slug, with its steps; null when there's none. */
-export function readSkill(name) {
+export function readSkill(name, { agent = null, all = false } = {}) {
   const slug = slugOf(name);
   if (!slug || !existsSync(fileOf(slug))) return null;
+  if (!all && !gate(slug, agent)) return null;
   try { return { slug, path: fileOf(slug), ...parseSkillFile(readFileSync(fileOf(slug), 'utf8'), slug) }; } catch { return null; }
 }
 
@@ -71,7 +79,7 @@ export async function saveSkill({ name, description, steps }) {
   const v = checkSkill(`${name}\n${desc}\n${body}`);
   if (v.level === BLOCK) throw new Error(v.reason);
   const had = existsSync(fileOf(slug));
-  if (!had && listSkills().length >= MAX_SKILLS) throw new Error(`There are already ${MAX_SKILLS} skills, the most there can be. Remove one first.`);
+  if (!had && listSkills({ all: true }).length >= MAX_SKILLS) throw new Error(`There are already ${MAX_SKILLS} skills, the most there can be. Remove one first.`);
   const file = fileOf(slug);
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
@@ -82,7 +90,7 @@ export async function saveSkill({ name, description, steps }) {
 
 /** Deletes a skill's folder; the skill it was, or null. */
 export async function deleteSkill(name) {
-  const s = readSkill(name);
+  const s = readSkill(name, { all: true });
   if (!s) return null;
   await fs.rm(path.dirname(s.path), { recursive: true, force: true });
   return s;
@@ -90,6 +98,9 @@ export async function deleteSkill(name) {
 
 /** One line per skill, for the live state's memory section. */
 export const skillIndex = (list = listSkills()) => list.map((s) => `- ${s.slug}: ${s.description}`).join('\n');
+
+/** The index as one agent sees it (disabled and not-granted skills left out). */
+export const skillIndexFor = (agent) => skillIndex(listSkills({ agent }));
 
 // ---------- Installing a skill from a link ----------
 
@@ -229,7 +240,7 @@ export async function installSkill(sk) {
   const slug = slugOf(sk.slug);
   if (!slug) throw new Error('That skill has no name.');
   const had = existsSync(fileOf(slug));
-  if (!had && listSkills().length >= MAX_SKILLS) throw new Error(`There are already ${MAX_SKILLS} skills, the most there can be. Remove one first.`);
+  if (!had && listSkills({ all: true }).length >= MAX_SKILLS) throw new Error(`There are already ${MAX_SKILLS} skills, the most there can be. Remove one first.`);
   const dest = path.join(SKILLS_DIR, slug), tmp = path.join(SKILLS_DIR, `.${slug}.${process.pid}.${randomBytes(3).toString('hex')}`);
   await fs.mkdir(tmp, { recursive: true, mode: 0o700 });
   try {

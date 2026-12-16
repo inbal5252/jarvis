@@ -1586,7 +1586,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const list = got.skills;
         const bad = list.map(screenSkill).filter(Boolean);
         if (bad.length) throw new Error(bad.join(' '));
-        const replacing = list.filter((k) => readSkill(k.slug)).map((k) => k.slug);
+        const replacing = list.filter((k) => readSkill(k.slug, { all: true })).map((k) => k.slug);
         const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
         const question = list.length === 1
           ? `Install the skill "${list[0].name}" from ${list[0].from}? ${cut(list[0].description, 140)}${replacing.length ? ' It replaces the one you have.' : ''}`
