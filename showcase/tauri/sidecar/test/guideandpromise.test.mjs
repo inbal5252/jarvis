@@ -40,6 +40,9 @@ const phrasings = ['I will inspect your screen', 'Let me look', "I'll check your
 for (const t of phrasings) assert.equal(announcesLook(t), true, t);
 for (const t of ["Let me see what I can find.", "I'll look into that for you.", 'Let me know']) assert.equal(announcesLook(t), false, t);
 for (const t of phrasings) assert.equal(announcesAction(t), false, t);
+// Ordinary speech with no first-person subject is not a promise to look at the screen.
+for (const t of ["Let's see what's going on with Tesla", "let's see what's going on with that stock", "You can see what's happening in the news", "Now we can see what is showing in the market", "Do you want to see what's there?", "It is hard to see what's happening here"]) assert.equal(announcesLook(t), false, t);
+for (const t of ["I'll see what's going on", "I will see what is happening", "I'm going to see what's showing", "Let me see what's going on"]) assert.equal(announcesLook(t), true, t);
 
 function mockWS(script) {
   const made = [];

@@ -116,7 +116,7 @@ export function screenIntent(words, { camera = false } = {}) {
 const WHO = "(let me|i'?ll|i will|i'm going to|i am going to|gonna|allow me to)";
 const LOOK_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(look(?! (up|into|for|forward|after|out|around|through))|take a look|have a look|glance|peek|inspect)\\b`);
 const CHECK_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(check|see) (your |the |his )?(screen|display|monitor|window|that|this|it|again)\\b`);
-const NOW_LOOKING = /\b(inspecting|examining|looking at (your|the) screen|checking (your|the) screen) now\b|\bsee what'?s (there|on (your|the) screen|showing|happening|going on)\b|\bsee what (is|was) (there|on (your|the) screen|showing|happening|going on)\b/;
+const NOW_LOOKING = new RegExp(`\\b(inspecting|examining|looking at (your|the) screen|checking (your|the) screen) now\\b|\\b${WHO} (just |quickly |first )?see what(?:'?s| is| was) (there|on (your|the) screen|showing|happening|going on)\\b`);
 const IM_LOOKING = /\bi'?m (inspecting|looking(?! (forward|into|up|for|after|around))|taking a look|having a look|examining)\b|\bi'?m checking (your |the )?(screen|display|monitor|window|that|this|it)\b/;
 const WAIT_WORDS = /\b(one moment|hold on|give me a (second|moment|sec)|just a (second|moment|sec))\b/;
 /** True when the model's own words say it is about to look at (or is looking at) the screen. */
