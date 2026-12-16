@@ -2,7 +2,7 @@
 // QDF text by qpdf (already the tool the Mac uses for PDFs; no npm dependency): new annotation objects are added to
 // the pages, qpdf writes the result. Images are not supported here (no image library is a declared dependency).
 import { execFile } from 'node:child_process';
-import { constants } from 'node:fs';
+import fs, { constants } from 'node:fs';
 import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -88,14 +88,23 @@ export function noteObjects(note, W, H, first, font, lost) {
   return { objs: [ap, annot] };
 }
 
-/** Where qpdf is: PATH first, then the usual Homebrew places. null when it isn't installed. */
-export async function findQpdf(runner = exec) {
-  for (const c of ['qpdf', '/opt/homebrew/bin/qpdf', '/usr/local/bin/qpdf']) {
-    const r = await runner(c, ['--version']);
-    if (!r.err) return c;
+export const QPDF_MISSING = 'qpdf is not installed. Install it with: brew install qpdf';
+
+/** Where qpdf is. Checked with fs.accessSync(X_OK), in order: $QPDF_BIN (if executable), /opt/homebrew/bin/qpdf (Apple Silicon),
+ *  /usr/local/bin/qpdf (Intel), then 'qpdf' in the PATH folders. A Finder / menu-bar launch often has no Homebrew in PATH.
+ *  Returns the path, or null when it isn't installed. Runs nothing. `env` and `fs` are injectable for tests. */
+export function qpdfBinary({ env = process.env, fs: fsx = fs } = {}) {
+  const ok = (p) => { try { fsx.accessSync(p, constants.X_OK); return true; } catch { return false; } };
+  if (env.QPDF_BIN && ok(env.QPDF_BIN)) return env.QPDF_BIN;
+  for (const c of ['/opt/homebrew/bin/qpdf', '/usr/local/bin/qpdf']) if (ok(c)) return c;
+  for (const d of String(env.PATH ?? '').split(path.delimiter)) {
+    if (!d) continue;
+    const c = path.join(d, 'qpdf');
+    if (ok(c)) return c;
   }
   return null;
 }
+export async function findQpdf() { return qpdfBinary(); }
 
 const objRe = (n) => new RegExp(`(^|\\n)${n} 0 obj\\n`);
 function objSpan(q, n) {
@@ -118,9 +127,9 @@ function mediaBox(q, pageStart, pageEnd) {
 
 /** Writes `out` (a new file) as a copy of the PDF `source` with the notes on it. Never touches `source`.
  *  Returns { pages, notes, lost } or throws an Error with honest text. */
-export async function annotatePdf({ source, out, notes, runner = exec, qpdf = null }) {
-  qpdf ??= await findQpdf(runner);
-  if (!qpdf) throw new Error('Writing on a PDF needs qpdf, which is not installed here. Install it once (brew install qpdf), then ask again.');
+export async function annotatePdf({ source, out, notes, runner = exec, qpdf = null, locate = qpdfBinary }) {
+  qpdf ??= locate();
+  if (!qpdf) throw new Error(QPDF_MISSING);
   const dir = await mkdtemp(path.join(os.tmpdir(), 'annotate-'));
   try {
     const np = await runner(qpdf, ['--show-npages', source]);
