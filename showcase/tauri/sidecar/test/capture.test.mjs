@@ -192,7 +192,7 @@ const body = (a, b) => { const i = side.indexOf(a), j = side.indexOf(b, i + 1); 
 assert.match(side, /import \{[^}]*createCapture[^}]*\} from '.\/capture.mjs'/);
 assert.match(body('function enqueue(', '// The welcome tour'), /captureRoute\(text[^\n]*return running/, 'enqueue routes the phrase before the model');
 assert.match(body('function liveHeardHook(', 'tools.push(...agents.tools)'), /captureRoute\(h/, "Live's transcript is routed too");
-const route = body('function captureRoute(', '\n// Voice: "stop the mission"');
+const route = body('function captureRoute(', '// Focus blocks (focusblock.mjs)');
 assert.doesNotMatch(route, /enqueue\(/, 'a note never becomes a model turn');
 assert.doesNotMatch(route, /logLine\([^)]*(text|\.say)\b/, 'user text is never logged');
 console.log('capture ok');

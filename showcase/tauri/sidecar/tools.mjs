@@ -31,6 +31,7 @@ import { packagedFileProblem, verifyWritten } from './effects.mjs';
 import { explainHandsError } from './toolerrors.mjs';
 import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, isBlankShot, isRunning, pasteInto, probeOf, macOpenArgs, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
 import { BRIEFING_NOW, isBriefingOnly } from './brief.mjs';
+import { WRAP_NOW, isWrapUpOnly } from './wrapup.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -1624,6 +1625,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional(), important: z.boolean().optional() }),
       execute: async ({ text, due, kind, repeat, important }) => {
         if (isBriefingOnly(text)) throw new Error(BRIEFING_NOW);
+        if (isWrapUpOnly(text)) throw new Error(WRAP_NOW);
         const ms = parseDue(due);
         if (ms === undefined) throw new Error(`Couldn't read the time "${due}". Use YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
         const r = repeat === undefined ? null : parseRepeat(repeat);
@@ -1786,6 +1788,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       }),
       execute: async (args) => {
         if (isBriefingOnly(args.title)) throw new Error(BRIEFING_NOW);
+        if (isWrapUpOnly(args.title)) throw new Error(WRAP_NOW);
         const j = await addJob(args);
         jobs.changed(j);
         return `Scheduled ${j.id} "${j.title}": first run ${fmtWhen(j.due)}${j.repeat ? `, then ${repeatLabel(j.repeat)}` : ''}. It shows on the Abilities page's Routines tab.${allowActions() ? '' : ' Agents need "Allow File Edits & Commands", which is off: tell them it won\'t run until they turn it on.'}`;

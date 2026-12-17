@@ -39,10 +39,11 @@ import {
 } from './store.mjs';
 import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
 import { createCapture, parseNoteCommand } from './capture.mjs';
+import { buildWrapUp, dayKey, isWrapUpRequest, parseWrapTime, wrapTimeText, wrapUpDue } from './wrapup.mjs';
 import { createFocusQuiet, focusEventNow, parseFocusCommand, summaryLine } from './focusblock.mjs';
 import { createConvSearch } from './convsearch.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
-import { createProactive, levelOf, parseProactiveCommand, readTodayEvents, briefingFacts, stepLevel } from './proactive.mjs';
+import { createProactive, levelOf, parseProactiveCommand, readEventsBetween, readTodayEvents, briefingFacts, stepLevel } from './proactive.mjs';
 import { briefDay, briefNote, briefTimeText, findCalendar, isBriefingRequest, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
 import { parseLocation, todaysWeather } from './weather.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, nudgeNow, parseDistractions, startBlock } from './focus.mjs';
@@ -1001,6 +1002,45 @@ function focusRoute(text, opts = {}) {
     return true;
   } catch { return false; }
 }
+// The evening wrap-up (wrapup.mjs): "wrap up my day" is answered now from read-only facts (no model call) and is never kept as a reminder or a job.
+// The timed one (default 21:00, Routines) goes out through the suggestion path: a chip and a notification, read aloud only when he is there and it is quiet.
+const wrapDeadlines = () => [];
+async function wrapContext() {
+  const now = Date.now(), d = new Date(now);
+  const tomorrow = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+  const [tasks, cal, ctx, notes] = await Promise.all([
+    listTasks({ limit: 60 }).catch(() => []),
+    readEventsBetween(mcp, tomorrow, tomorrow + 24 * 36e5).catch(() => ({ state: 'error', events: null })),
+    proactiveContext().catch(() => ({})),
+    knowledge.list({ source: 'note', limit: 200 }).catch(() => []),
+  ]);
+  const facts = briefingFacts(ctx, { dismissed: config.proactiveState?.dismissed ?? [] });
+  return { now, name: userName, tasks, calendar: { state: cal.state, events: cal.events }, open: facts.open, held: facts.held, deadlines: wrapDeadlines(), notes };
+}
+function wrapRoute(text, opts = {}) {
+  try {
+    if (!isWrapUpRequest(text)) return false;
+    const t = String(text ?? '');
+    void wrapContext().then((c) => { const w = buildWrapUp(c); logLine('wrapup', { chars: w.text.length, timed: false }); deliverLocal(t, w.text, opts); })
+      .catch(() => { deliverLocal(t, 'I could not put your wrap-up together just now.', opts); });
+    return true;
+  } catch { return false; }
+}
+let wrapping = false;
+async function wrapTick() {
+  if (wrapping || busy || queued || loggingIn || onboarding || intro || !config.onboarded) return;
+  if (focusQuiet.active()) return; // held until the block ends, within the same evening's window
+  if (!wrapUpDue({ on: config.wrapUp, time: config.wrapTime, lastDay: config.wrapDay })) return;
+  wrapping = true;
+  try {
+    config.wrapDay = dayKey(Date.now()); saveConfig(); // first, so a slow read can't make it run twice
+    const full = buildWrapUp(await wrapContext()).text;
+    const cut = full.length > 300 ? `${full.slice(0, 300).replace(/\s+\S*$/, '')}… Say "wrap up my day" for the rest.` : full;
+    logLine('wrapup', { chars: full.length, timed: true });
+    suggestions.deliver({ id: `wrapup:${config.wrapDay}`, text: cut, task: null }, { live: live.on, quiet: !voiceBusy && !saidPending && !autoTurn });
+  } catch { /* the next minute tries again only if it did not get as far as marking the day */ } finally { wrapping = false; }
+}
+setInterval(() => wrapTick().catch(() => {}), 60_000).unref?.();
 // Voice: "stop the mission" (the whole utterance) stops it; anything else carries on as normal.
 function missionStopByVoice(text) {
   try { if (isMissionStop(text) && missions.stop('voice')) { speakLine('Stopping the mission.', 'concerned'); return true; } } catch { /* fall through to the normal flow */ }
@@ -1026,6 +1066,7 @@ function liveHeardHook(heard) {
     if (!h) return;
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
     if (proactiveByVoice(h)) return;
+    if (wrapRoute(h, { live: true })) return; // "wrap up my day" said to a Live model
     if (focusRoute(h, { live: true })) return; // "focus for 45 minutes" said to a Live model
     if (captureRoute(h, { live: true })) return; // "note this: ..." said to a Live model: saved here (the Live model hears it too)
     if (isBriefingRequest(h)) { void briefNow({ byVoice: true }); return; } // "give me my briefing" said to a Live model: its transcript is the only place the words are seen
@@ -1437,7 +1478,7 @@ let credsBaseUrl;
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false } = {}) {
-  if (!news && !note && !listenAfter && (captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
+  if (!news && !note && !listenAfter && (captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
   if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
@@ -2990,7 +3031,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, approvalsOff: (Array.isArray(config.approvalsOff) ? config.approvalsOff : []).filter((c) => ACTION_CLASSES.includes(c)), missionScreen: config.missionScreen !== false, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, proactive: { level: levelOf(config.proactiveLevel) }, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, approvalsOff: (Array.isArray(config.approvalsOff) ? config.approvalsOff : []).filter((c) => ACTION_CLASSES.includes(c)), missionScreen: config.missionScreen !== false, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, proactive: { level: levelOf(config.proactiveLevel) }, brief: { wrap: { on: config.wrapUp !== false, time: wrapTimeText(config.wrapTime) }, on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     jarvisUpdate: jarvisUpdate.view(),
@@ -3355,6 +3396,8 @@ async function onMenu(id, via) {
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id.startsWith('proactive:') && /^\d{1,2}$/.test(id.slice(10))) { config.proactiveLevel = levelOf(id.slice(10)); saveConfig(); menu(); }
+  else if (id === 'wrapup') { config.wrapUp = config.wrapUp === false; saveConfig(); menu(); }
+  else if (id.startsWith('wraptime:') && parseWrapTime(id.slice(9)) != null) { config.wrapTime = wrapTimeText(id.slice(9)); saveConfig(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }
   else if (id.startsWith('brieftime:') && parseBriefTime(id.slice(10)) != null) { config.briefTime = briefTimeText(id.slice(10)); saveConfig(); menu(); briefTick().catch(() => {}); }
   else if (id === 'homeloc:clear') { delete config.homeLocation; saveConfig(); menu(); }

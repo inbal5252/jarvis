@@ -1175,6 +1175,12 @@
       el('span', { id: 'lbl-brieftime' }, 'Briefing time', el('small', { textContent: 'I speak it by myself at this time, once a day.' })),
       el('span', { className: 'px field' }, el('input', { type: 'time', value: state.brief.time || '08:00', min: '04:00', 'aria-labelledby': 'lbl-brieftime', 'data-k': 'brieftime', on: { change: (e) => { if (/^\d\d:\d\d$/.test(e.target.value)) act(`brieftime:${e.target.value}`); } } })));
   }
+  // When the evening wrap-up comes by itself (default 21:00), also by voice: "wrap up my day".
+  function wrapTimeRow() {
+    return el('div', { className: 'setting' },
+      el('span', { id: 'lbl-wraptime' }, 'Wrap-up time', el('small', { textContent: 'A summary of the day at this time, once a day.' })),
+      el('span', { className: 'px field' }, el('input', { type: 'time', value: state.brief.wrap.time || '21:00', 'aria-labelledby': 'lbl-wraptime', 'data-k': 'wraptime', on: { change: (e) => { if (/^\d\d:\d\d$/.test(e.target.value)) act(`wraptime:${e.target.value}`); } } })));
+  }
   function homeLocRow() {
     const input = el('input', { type: 'text', value: state.brief.loc || '', placeholder: 'Latitude, longitude (32.08, 34.78)', 'aria-labelledby': 'lbl-homeloc', 'data-k': 'homeloc', autocomplete: 'off', spellcheck: false, maxLength: 40 });
     const save = () => { const v = input.value.trim(); if (!v) return act('homeloc:clear'); if (/^-?\d{1,3}(\.\d+)?\s*[,;/\s]\s*-?\d{1,3}(\.\d+)?$/.test(v)) act(`homeloc:${v}`); else input.focus(); };
@@ -1199,6 +1205,8 @@
         state.proactive ? proactiveRow() : null,
         state.brief ? toggle('Morning briefing', 'Start each day with what’s due.', state.brief.on, () => act('morningbrief'), 'morningbrief') : null,
         state.brief?.on ? briefTimeRow() : null,
+        state.brief?.wrap ? toggle('Evening wrap-up', 'What got done, tomorrow, and what is due, once in the evening.', state.brief.wrap.on, () => act('wrapup'), 'wrapup') : null,
+        state.brief?.wrap?.on ? wrapTimeRow() : null,
         state.brief?.on ? homeLocRow() : null,
         state.brief?.on && state.brief.canTodoist ? toggle('Include Todoist', 'I open Todoist to read tasks. Stay signed in.', state.brief.todoist, () => act('brieftodoist'), 'brieftodoist') : null,
         f ? el('div', { className: 'setting' },
