@@ -12,11 +12,9 @@ assert.match(enq, /phoneRoute\(text, \{ textOnly \}\)/, 'the Mac-side phone phra
 assert.match(enq, /phoneRun\(text, phone\)/);
 // ask: a phone turn's asks are never shown on the Mac
 const askFn = sk.slice(sk.indexOf('function ask(opts, signal)'), sk.indexOf('function showAsk('));
-assert.match(askFn, /phoneTurn\.getStore\(\) \?\? activePhone/, 'ALS first, then the serial-turn flag');
-assert.match(askFn, /phone\.approve\(/, 'a choice question becomes a code challenge');
-assert.match(askFn, /return Promise\.resolve\(null\)|: null\)/, 'a typed-answer question gets nothing');
-assert.doesNotMatch(askFn.slice(0, askFn.indexOf('askQueued')), /isYes/, 'no yes is ever read from the phone');
-assert.match(sk, /unattended: turnByApp \|\| !!activePhone/, 'ask_instinct is held for a phone turn');
+assert.match(sk, /const gatedAsk = phoneGate\.ask\(/, 'every ask goes through the phone gate');
+assert.match(askFn, /gatedAsk\(opts, signal\)/);
+assert.match(sk, /unattended: turnByApp \|\| !!phoneGate\.ctx\(\)/, 'ask_instinct is held for a phone turn');
 assert.match(sk, /process\.platform === 'darwin'[^\n]*phone\.poll\(\)|phone\.poll\(\)[^\n]*process\.platform/, 'polling only on a Mac');
 assert.match(sk, /createInboxReader\(\)/); assert.match(sk, /createMessageSender\(\)/);
 assert.match(sk, /focusQuiet\.hold\(item\)/, 'the focus block holds phone texts, the urgent one passes');

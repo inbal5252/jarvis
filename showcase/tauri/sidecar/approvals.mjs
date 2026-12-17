@@ -206,7 +206,8 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
    *  - no class: with skipAllow and not `always` -> yes, as agents already behave; otherwise the same ask, nothing granted.
    *  skipAllow never turns a classed ask or an `always` ask into an automatic yes. (Two asks for the same new class at the
    *  same moment each ask; that is rare and errs towards asking.) */
-  async function decide(missionId, { question = '', always = false, once = false, skipAllow = false, command, reason } = {}, signal) {
+  async function decide(missionId, { question = '', always = false, once = false, skipAllow = false, phone = false, command, reason } = {}, signal) {
+    if (phone) skipAllow = false; // a mission a phone text started: no automatic yes, and the user's switched-off classes below still ask
     const st = live.get(missionId);
     if (!st || signal?.aborted) return false;
     // once: the tool itself says this is one fill (type_in_window): classless, asked every time, never a grant, whatever the text says.
@@ -217,7 +218,7 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
       return askOnce({ placeholder: question, choices: ['Allow', "Don't allow"], always: true, mission: { cls: null } }, signal, missionId);
     }
     // A class the user switched off in settings never asks (BLOCKed steps are refused before they get here).
-    if (new Set(off() ?? []).has(cls)) return true;
+    if (!phone && new Set(off() ?? []).has(cls)) return true;
     if (st.unattended) return hold(st, cls, question); // checked before any grant: an unattended run has none
     if (st.classes.has(cls) && st.classes.get(cls) < perClassCap) { st.classes.set(cls, st.classes.get(cls) + 1); return true; }
     const yes = await askOnce({ placeholder: `${question}${clipped ? ' This is a long command that may change or remove files.' : ''} Allow ${cls} actions for the rest of this mission?`, choices: ['Allow', "Don't allow"], always: true, mission: { cls } }, signal, missionId);

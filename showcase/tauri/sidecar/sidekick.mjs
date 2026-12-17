@@ -90,8 +90,8 @@ import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { createMessageSender, createMessageTools } from './messages.mjs';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { createInboxReader, createPhone, parsePhoneCommand } from './phone.mjs';
+import { createPhoneGate } from './phonegate.mjs';
 import { createSuggestions, handleSuggestionMessage, proactiveGates } from './suggest.mjs';
 import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
@@ -290,8 +290,8 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 // and `defaultPick` holds the user's default. Only the default is ever saved.
 let routed = null, defaultPick = null;
 let turnHeard = ''; // what Gemini Live heard so far this turn (a Live turn has no typed words); start_mission accepts it as the user's own words
-const phoneTurn = new AsyncLocalStorage();
-let activePhone = null; // the phone turn running now (turns run one at a time), the fallback if the async context was lost (phone.mjs, below)
+// The phone gate (phonegate.mjs): no automatic yes inside a phone turn or for what it started; its yes/no questions become texted codes.
+const phoneGate = createPhoneGate({ approve: (q, c) => phone.approve(q, c) });
 let turnByApp = false; // this turn was started by the app itself, not by Inbal
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
@@ -779,10 +779,10 @@ const instinct = createInstinct({
   approve: async (_id, question) => { const v = await ask({ placeholder: `${question} Allow?`, choices: ['Allow', "Don't allow"], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
 });
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn } = createTools({
-  knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp || !!activePhone }),
+  knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp || !!phoneGate.ctx() }),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null, // the voice phrase route works without it (focusRoute)
   firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext(), poll: (o) => ctxAware.poll(o) },
-  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
+  allowActions: () => config.allowActions, skipAllow: phoneGate.skip(() => !!config.allowActions && !!config.skipAllow), ui, ask, openUrl, userName,
   speak: (line) => { if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
   commitmentsText: () => [commitmentsText(), doneTodayText() && `Done today:\n${doneTodayText()}`].filter(Boolean).join('\n'),
@@ -834,9 +834,9 @@ const agents = createAgents({
   fork, ui: (m) => { ui(m); try { const a = m?.kind === 'agents' && m.e?.agent; if (a) { if (a.state === 'working') agentsWorking.set(a.id, a.title || 'An agent'); else agentsWorking.delete(a.id); istate('agentWorking', agentsWorking.size ? [...agentsWorking.values()].at(-1) : null); if (a.mission && a.step_id && a.doing && a.state === 'working') missions.detail(a.mission, a.step_id, a.doing); } } catch { /* never break the agents */ } }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
-    model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, missionScreen: () => !!config.allowActions && config.missionScreen !== false, image: () => turnImage,
+    originOf: () => phoneGate.origin(), model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: phoneGate.skip(() => !!config.allowActions && !!config.skipAllow), missionScreen: () => !!config.allowActions && config.missionScreen !== false, image: () => turnImage,
     // A mission agent's ask goes to the mission's approvals (one yes per action class); skipAllow never answers it for the user.
-    missionAsk: (a, q, s) => approvals.decide(a.mission.id, { ...q, skipAllow: !!config.allowActions && !!config.skipAllow }, s),
+    missionAsk: (a, q, s) => approvals.decide(a.mission.id, { ...q, skipAllow: !!config.allowActions && !!config.skipAllow, phone: a.origin === 'phone' || phoneGate.suspicious() }, s),
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', MAC ? openArgsFor(p) : [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
@@ -845,7 +845,7 @@ const agents = createAgents({
       names: (agent) => mcp.status().filter((s) => s.enabled && capabilities.connectionAllowed(s.name, agent)).map((s) => s.name),
       allowed: (server, agent) => capabilities.connectionAllowed(server, agent),
       tools: (server, query) => mcp.tools(server, query), tool: (server, name) => mcp.tool(server, name),
-      trusted: (server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always',
+      trusted: phoneGate.trust((server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always'),
     },
   },
 });
@@ -1105,9 +1105,9 @@ function readRoute(text, opts = {}) {
 // The phone text channel (phone.mjs): texts from his paired iPhone, answered by iMessage. Pairing is by a one-time code shown here; only that sender is heard; a phone turn is text-only and
 // every yes/no question inside it becomes a 4-digit code texted back (ask() above). Settings: phoneHandle, phoneOn, phoneCursor, phoneLastPoll, phoneUrgent. Never logs a text or a number.
 async function phoneRun(text, ctx) {
-  activePhone = ctx; lastReply = ''; lastFailed = false;
+  lastReply = ''; lastFailed = false;
   let failed = false;
-  try { await phoneTurn.run(ctx, () => prompt(text, null, '', false, null, false, true)); failed = lastFailed; } catch { failed = true; } finally { activePhone = null; }
+  try { await phoneGate.run(ctx, () => prompt(text, null, '', false, null, false, true)); failed = lastFailed; } catch { failed = true; }
   try { ctx.finish?.({ reply: lastReply, failed }); } catch { /* the caller is gone */ }
 }
 const phone = createPhone({
@@ -1272,8 +1272,8 @@ const capabilities = createCapabilities({ mcp, tools: () => tools, userName, log
 tools.push(...createCapabilityTools({ caps: capabilities, z }));
 tools.push(...createMcpTools({
   mcp, ask, isYes, userName, checkCall: checkMcpCall, onMissing: (server) => capabilities.recommend(server).say, onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]), onRemoved: (n) => capabilities.recordRemoved(`connection:${n}`), openUrl: (u) => openUrl(u),
-  allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow,
-  trusted: (server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always',
+  allowActions: () => !!config.allowActions, skipAllow: phoneGate.skip(() => !!config.allowActions && !!config.skipAllow),
+  trusted: phoneGate.trust((server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always'),
   keyStore: MAC ? 'Roamies settings folder' : LINUX ? 'keyring' : 'Windows key store',
   explainError: (server, e) => explainIntegrationError(server, e, { userName }),
 }));
@@ -2267,7 +2267,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
     const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
-    const along = desk.along(text, { intro: !!intro, news: !!news, agentish }) + readerAlong(news || intro || activePhone);
+    const along = desk.along(text, { intro: !!intro, news: !!news, agentish }) + readerAlong(news || intro || phoneGate.suspicious());
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
     const nudge = !agentish && !intro && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
@@ -2470,14 +2470,10 @@ let askSeq = 0;
 const pending = new Map();
 const voiceAsks = createVoiceAsks(); // which pending prompts the user's own voice may answer (voiceallow.mjs)
 let askQueued = null;
-function ask(opts, signal) {
-  // Inside a phone turn nothing is ever asked on the Mac and no yes is read from the phone: a yes/no question becomes a code texted to the paired phone (phone.mjs approve),
-  // answered only by that exact question being granted once; a question that wants typed text (a key, a name) gets nothing.
-  const pc = phoneTurn.getStore() ?? activePhone;
-  if (pc) return Promise.resolve(opts?.choices ? (phone.approve(String(opts.placeholder ?? opts.prompt ?? ''), pc) ? 'yes' : false) : null);
-  askQueued ??= oneYesNoAtATime(showAsk);
-  return askQueued(opts, signal);
-}
+// Inside a phone turn nothing is ever asked on the Mac and no yes is read from the phone: a yes/no question becomes a code texted to the paired phone (phone.mjs approve),
+// answered only by that exact question being granted once; a question that wants typed text (a key, a name) gets nothing (phonegate.mjs).
+const gatedAsk = phoneGate.ask((opts, signal) => { askQueued ??= oneYesNoAtATime(showAsk); return askQueued(opts, signal); });
+function ask(opts, signal) { return gatedAsk(opts, signal); }
 function showAsk(opts, signal) {
   let missionInfo = null;
   if (opts && ('command' in opts || 'reason' in opts || 'mission' in opts)) { const { command: _c, reason: _r, mission, ...plain } = opts; missionInfo = mission ?? null; opts = plain; } // only a mission's approvals use these

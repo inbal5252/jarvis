@@ -97,7 +97,7 @@ assert.match(src, /liveTokens: \(id\) => \{[^]*createTokenCarry\(\)[^]*agents\.l
   assert.equal(asked, 3);
 }
 // the config line that feeds it
-assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id, \{ \.\.\.q, skipAllow: !!config\.allowActions && !!config\.skipAllow \}, s\)/);
+assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id, \{ \.\.\.q, skipAllow: !!config\.allowActions && !!config\.skipAllow, phone: a\.origin === 'phone' \|\| phoneGate\.suspicious\(\) \}, s\)/);
 
 // ---- voice stop: order in onVoice, and the helper itself
 {

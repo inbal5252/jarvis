@@ -365,7 +365,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     } else {
       await fs.promises.mkdir(dirOf, { recursive: true });
       const folder = folderName(title, new Date(now()), await fs.promises.readdir(dirOf).catch(() => []));
-      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}), ...(mission ? { mission } : {}) };
+      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}), ...(mission ? { mission } : {}), ...(config.originOf?.() ? { origin: config.originOf() } : {}) };
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
     if (cont) { if (mission) a.mission = mission; else delete a.mission; }
@@ -449,7 +449,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       saveState(a); tell('update', a);
       Promise.resolve().then(() => config.missionAsk(a, { question: String(m.question ?? ''), always: !!m.always, ...(m.once ? { once: true } : {}), ...(typeof m.command === 'string' ? { command: m.command.slice(0, 4000) } : {}), ...(typeof m.reason === 'string' ? { reason: m.reason.slice(0, 300) } : {}) }, ctl.signal)).then((v) => !!v, () => false)
         .then((v) => { if (!ctl.signal.aborted && a.ask?.id === m.id) answer(a.id, v); }).catch(() => {});
-    } else if (m.t === 'ask' && config.skipAllow?.() && !m.always) {
+    } else if (m.t === 'ask' && config.skipAllow?.() && !m.always && a.origin !== 'phone') { // never for an agent a phone text started
       // "Skip Allow prompts": the agent's yes/no is answered yes here, and nothing else changes (BLOCK verdicts never ask,
       // and a connection's tool that deletes, sends or pays (always) still asks).
       if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: true });
@@ -481,7 +481,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (c.allowed && !c.allowed(String(server), a?.sub ?? null)) throw new Error(`${server} is not available to this agent.`);
     if (op === 'tools') return c.tools(String(server), String(query ?? ''));
     const t = await c.tool(String(server), String(tool));
-    if (op === 'tool') return { annotations: t.annotations ?? null, trusted: !!c.trusted?.(String(server)) };
+    if (op === 'tool') return { annotations: t.annotations ?? null, trusted: a?.origin !== 'phone' && !!c.trusted?.(String(server)) };
     if (op === 'call') return t.execute(args && typeof args === 'object' ? args : {});
     throw new Error(`Unknown connection request: ${op}`);
   }

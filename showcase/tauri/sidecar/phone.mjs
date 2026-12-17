@@ -191,6 +191,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
   function approve(question, ctx) {
     if (!ctx) return false;
     purge();
+    if (question && typeof question === 'object') question = [question.question, question.command && `Command: ${question.command}`, question.reason && `Why: ${question.reason}`].filter(Boolean).join('\n');
     const q = clip(question, 600);
     if (ctx.grants.has(q)) { ctx.grants.delete(q); note('granted'); return true; }
     let code = [...pending].find(([, v]) => v.question === q && v.origin === ctx.origin)?.[0];
