@@ -548,4 +548,12 @@ for (const t of ["don't stop the mission yet", 'do not stop the mission', 'shoul
   m.setAwaiting(true); assert.equal(m.awaitingApproval(), false, 'a stray awaiting flag means nothing without a mission');
 }
 
+{ // a quota pause (the orchestrator's outcome.paused) ends as stopped with its own line, never as failed
+  const r = rig(); const s = r.m.start(OBJ); const run = r.runs[0]; run.onProgress(planned(2));
+  run.finish(outcome('partial', { summary: "Gemini's free allowance is used up, resets about 3:00 am. I stopped here.", paused: { until: T0 + 3600_000, model: 'gemini-3.6-flash', free: true } }));
+  await until(() => r.delivered.length === 1, 'the pause is told');
+  assert.equal(r.delivered[0].status, 'stopped'); assert.match(r.delivered[0].stopReason, /allowance is used up, resets about/);
+  assert.match(deliveryText(r.delivered[0]), /resets about 3:00 am/);
+}
+
 console.log('mission tests: passed');
