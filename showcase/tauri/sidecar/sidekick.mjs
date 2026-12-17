@@ -40,6 +40,7 @@ import {
 import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
 import { createCapture, parseNoteCommand } from './capture.mjs';
 import { createDeadlineCommands, createDeadlines, extractFromMail, parseDeadlineCommand, readBillMail, scanDue } from './deadlines.mjs';
+import { MAX_CHARS as READ_MAX, createPlaybackTracker, createReader, createSelectionCopier, createSources, parseReadCommand, parseReadControl } from './readtome.mjs';
 import { buildWrapUp, dayKey, isWrapUpRequest, parseWrapTime, wrapTimeText, wrapUpDue } from './wrapup.mjs';
 import { createFocusQuiet, focusEventNow, parseFocusCommand, summaryLine } from './focusblock.mjs';
 import { createConvSearch } from './convsearch.mjs';
@@ -124,6 +125,7 @@ const guideVoices = new Set();
 const volumeNow = () => (Number.isFinite(Number(config.volume)) ? Math.max(0, Math.min(100, Math.round(Number(config.volume)))) : 100);
 const ui = (msg) => {
   if (msg.kind === 'speech') {
+    try { playback.onSpeech(msg); } catch { /* the reader's timing never breaks the voice */ }
     if (msg.stop || msg.end) istate('speaking', false); else if (msg.pcm) istate('speaking', true);
     if (msg.stop) { send({ type: 'onboard', msg }); return send({ type: 'ui', msg }); }
     if (guideVoices.has(msg.id)) { if (msg.end) guideVoices.delete(msg.id); return send({ type: 'onboard', msg }); }
@@ -1032,6 +1034,68 @@ function deadlineRoute(text, opts = {}) {
     return true;
   } catch { return false; }
 }
+// Read to me (readtome.mjs): "read this to me", "read the selection", "read ~/file.pdf to me". A phrase route, no model call and no model tool: the text is fetched
+// here, cleaned, and spoken a chunk at a time through the app's own voice; pause / continue / skip / back / stop work by voice, talking over it pauses it, and a question
+// asked mid-reading is given the text read so far as data (reader.note()). The pill says "Reading 3 of 12". Chunks are text-only bubbles for the lines around them.
+const playback = createPlaybackTracker();
+const readerSpeak = async (text) => {
+  const v = speech.start();
+  if (!v) throw new Error('no voice');
+  playback.begin(v.id);
+  v.say(text); v.end();
+  await playback.done(v.id, 15_000 + text.length * 120);
+};
+const reader = createReader({
+  speak: readerSpeak,
+  stopSpeech: () => { speech.stop(); playback.cancel(); },
+  tell: (t) => say(t, 'happy'),
+  label: (t) => istate('reading', t),
+  log: (k, v) => logLine(k, v),
+});
+const readSources = createSources({
+  readWindow: (target) => tools.find((x) => x.name === 'read_window')?.execute({ target }),
+  readFile: (p) => tools.find((x) => x.name === 'read_file')?.execute({ path: p }),
+  fetchUrl: async (url) => {
+    const r = await tools.find((x) => x.name === 'web_fetch')?.execute({ url }, {});
+    const t = typeof r === 'string' ? r : Array.isArray(r) ? r.map((p) => p?.text ?? '').join('\n') : String(r?.text ?? r ?? '');
+    if (/^(Blocked for safety|Error)/i.test(t)) throw new Error(t);
+    return t;
+  },
+  // PDFKit through osascript's JavaScript (nothing to install); the path goes in as an argument, never into the script. UNVERIFIED on a real Mac.
+  pdfText: async (p) => {
+    const r = await runInput('osascript', ['-l', 'JavaScript', '-e', "ObjC.import('PDFKit'); function run(a) { const d = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(a[0])); return d.isNil() ? '' : ObjC.unwrap(d.string); }", '--', p], '', 30_000);
+    if (r.code !== 0) throw new Error('pdf');
+    return r.stdout;
+  },
+  copySelection: HANDS_OK ? createSelectionCopier({ exec: runInput, press: (key) => tools.find((x) => x.name === 'act_in_app')?.execute({ target: 'front', steps: [{ do: 'key', key }] }) }) : async () => ({ ok: false, reason: 'I cannot press keys on this computer' }),
+  readClipboard: async () => {
+    const r = await runInput('pbpaste', [], '', 5000);
+    return r.code === 0 && r.stdout.trim() ? { ok: true, text: r.stdout } : { ok: false, reason: 'The clipboard has no text.' };
+  },
+  checkRead: (p, home) => checkRead(p, home), home: HOME,
+});
+async function startReading(cmd, said, opts) {
+  try {
+    if (!VOICE_ON()) return deliverLocal(said, "I can only read aloud when my voice is on. Turn on voice and text, then ask again.", { ...opts, textOnly: true });
+    istate('reading', 'Getting the text…');
+    const got = await readSources.get(cmd);
+    istate('reading', '');
+    if (!got.ok) return deliverLocal(said, got.say, opts);
+    speech.stop();
+    reader.start(got.text, { from: got.from });
+    localTurn(said, `Reading ${got.from} aloud.`);
+  } catch { istate('reading', ''); deliverLocal(said, "I couldn't get the text to read just now.", opts); }
+}
+function readRoute(text, opts = {}) {
+  try {
+    const cmd = parseReadCommand(text);
+    if (cmd) { void startReading(cmd, String(text ?? ''), opts); return true; }
+    if (!reader.active() && reader.state() !== 'done') return false;
+    if (pending.size > 0 || missions.awaitingApproval()) return false; // a bare yes or go ahead belongs to the waiting question first
+    const k = parseReadControl(text);
+    return !!k && reader.control(k);
+  } catch { return false; }
+}
 // Reminders (a week before, two days before, the day): one a minute at most, through the suggestion path (chip, notification, read aloud when quiet); not in a focus block.
 async function deadlineTick() {
   if (busy || queued || loggingIn || onboarding || intro || !config.onboarded || focusQuiet.active()) return;
@@ -1118,6 +1182,7 @@ function liveHeardHook(heard) {
     if (!h) return;
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
     if (proactiveByVoice(h)) return;
+    if (readRoute(h, { live: true })) return; // "read this to me" / "pause" said to a Live model
     if (deadlineRoute(h, { live: true })) return; // "my rent is due on the 1st" said to a Live model
     if (wrapRoute(h, { live: true })) return; // "wrap up my day" said to a Live model
     if (focusRoute(h, { live: true })) return; // "focus for 45 minutes" said to a Live model
@@ -1531,7 +1596,8 @@ let credsBaseUrl;
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false } = {}) {
-  if (!news && !note && !listenAfter && (captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
+  if (!news && !note && !listenAfter && (readRoute(text, { textOnly }) || captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
+  if (!news && !note && !intro && !String(text).startsWith('(') && reader.active()) reader.pause('question'); // a question mid-reading: paused, and the model is shown what was read
   if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
@@ -2141,7 +2207,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = intro ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
-    const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
+    const onScreen = [takeQuizNote(), ink.listNote(), news || intro ? '' : reader.note()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
     const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
@@ -3179,7 +3245,7 @@ function onVoice(m) {
   if (m.type === 'voice_state' && m.state === 'idle' && m.cancelled) liveMic.cancel();
   if (m.type === 'voice_pcm') return liveMic.chunk(m.data);
   if (m.type === 'voice_pcm_end') { liveMic.end({ spoke: m.spoke !== false }).catch(() => {}); return; }
-  if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
+  if (m.type === 'voice_state' && m.state === 'listening') { reader.pause('talking'); interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
@@ -3287,7 +3353,7 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') { reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
