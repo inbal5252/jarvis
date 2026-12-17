@@ -938,7 +938,7 @@ const orchestrator = createOrchestrator({
 //    closed would be lost, and nothing would have been heard.
 function deliverMission(state) {
   try {
-    if ([...signedIn.values()].some(Boolean) && !onLiveModel()) enqueue(deliveryText(state, userName), { news: [`mission-end:${state.id}`] });
+    if ([...signedIn.values()].some(Boolean) && !onLiveModel()) enqueue(deliveryText(state, userName), { news: [`mission-end:${state.id}`], suspect: state.origin === 'phone' });
     else missions.overdue(0);
   } catch (e) { logLine('mission_deliver', { error: String(e?.message ?? e) }); try { missions.overdue(0); } catch { /* the 1 s timer retries */ } }
   logLine('mission_end', { id: state.id, status: state.status, reason: String(state.stopReason ?? state.outcome?.summary ?? '').slice(0, 200) });
@@ -2133,7 +2133,7 @@ const heldNews = (kind, read) => () => { const items = read(); return focusQuiet
 const desk = newsDesk({
   gates: deskGates,
   news: heldNews('agent', () => agents.news()), markTold: (ids) => agents.markTold(ids), userName,
-  enqueue: (text, ids) => enqueue(text, { news: ids }), say: (text, mood) => say(text, mood),
+  enqueue: (text, ids) => enqueue(text, { news: ids, suspect: (ids ?? []).some((id) => agents.get(String(id))?.origin === 'phone') }), say: (text, mood) => say(text, mood),
   signedIn: () => signedIn.size > 0 && [...signedIn.values()].some(Boolean),
 });
 // Mission milestones: fixed lines (no model call) said through a second desk, so they wait for the same quiet moment.

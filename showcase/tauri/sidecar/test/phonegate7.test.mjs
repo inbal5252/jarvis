@@ -82,6 +82,8 @@ assert.equal(jobs.getJob(jm.id).origin, 'phone');
   assert.match(sk, /setOriginOf\(\(\) => phoneGate\.origin\(\)\)/, 'jobs and reminders ask the gate who is writing them');
   assert.match(sk, /agents\.start\(\{[^\n]*scheduled: true[^\n]*origin: j\.origin === 'phone'/, 'a phone-written job runs its agent as phone-origin');
   assert.match(sk, /suspect: due\.some\(\(c\) => c\.origin === 'phone'\)/, 'a reminder a phone text wrote is fed to the Mac turn as suspect');
+  assert.match(sk, /news: \[`mission-end:\$\{state\.id\}`\], suspect: state\.origin === 'phone'/, 'the result of a phone-started mission is told to the model under the hold');
+  assert.match(sk, /suspect: \(ids \?\? \[\]\)\.some\(\(id\) => agents\.get\(String\(id\)\)\?\.origin === 'phone'\)/, 'and so is a phone-origin agent\'s result');
   assert.match(sk, /phoneGate\.hold\(\(\) => prompt\(/, 'a suspect turn runs under the gate hold');
 }
 console.log('phonegate7 tests: passed'); process.exit(0);

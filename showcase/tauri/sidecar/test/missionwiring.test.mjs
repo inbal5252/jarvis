@@ -179,7 +179,7 @@ assert.match(section('async function healthReport()', 'tools.push(...createMissi
 console.log('missionwiring tests: passed');
 
 // ---- M2: the end of a mission is told by the chat when it can, by a plain line otherwise, and is never dropped
-assert.match(src, /enqueue\(deliveryText\(state, userName\), \{ news: \[`mission-end:\$\{state\.id\}`\] \}\)/);
+assert.match(src, /enqueue\(deliveryText\(state, userName\), \{ news: \[`mission-end:\$\{state\.id\}`\], suspect: state\.origin === .phone. \}\)/);
 assert.match(src, /!onLiveModel\(\)\) enqueue\(deliveryText/, 'a Live model gets the plain line, not a system turn into a socket that may be closed');
 assert.doesNotMatch(src, /missions\.markEndTold\(String\(id\)\.slice\(12\)\)/, 'a turn STARTING does not mark the end told (I-1)');
 {
