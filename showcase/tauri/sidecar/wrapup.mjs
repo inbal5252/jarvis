@@ -37,7 +37,7 @@ export function wrapUpDue({ on, time = DEFAULT_WRAP_TIME, lastDay, now = Date.no
   if (lastDay === dayKey(now)) return false;
   const t = parseWrapTime(time) ?? parseWrapTime(DEFAULT_WRAP_TIME), d = new Date(now);
   const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, t).getTime();
-  return now >= at && now < at + CATCH_UP_MS;
+  return now >= at; // from the set time to the end of that evening: a focus block that ends later the same night still gets it
 }
 
 const clip = (s, n = 50) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };

@@ -27,7 +27,8 @@ assert.equal(wrapTimeText('7:05'), '07:05');
 assert.equal(wrapUpDue({ now: at(17, 20, 59) }), false);
 assert.equal(wrapUpDue({ now: at(17, 21, 0) }), true, 'on by default at 21:00');
 assert.equal(wrapUpDue({ now: at(17, 23, 30) }), true, 'a late start catches up');
-assert.equal(wrapUpDue({ now: at(18, 0, 30), time: '21:00' }), false, 'but not after three hours');
+assert.equal(wrapUpDue({ now: at(17, 23, 59), time: '21:00' }), true, 'still due late in the same evening, so a focus block that ends then does not lose it');
+assert.equal(wrapUpDue({ now: at(18, 0, 30), time: '21:00' }), false, 'but not the next day');
 assert.equal(wrapUpDue({ now: at(17, 21, 5), lastDay: '2026-12-17' }), false, 'once a day');
 assert.equal(wrapUpDue({ now: at(17, 21, 5), lastDay: '2026-12-16' }), true);
 assert.equal(wrapUpDue({ now: at(17, 21, 5), on: false }), false, 'off');
@@ -79,6 +80,7 @@ assert.match(tick, /suggestions\.deliver\(/, 'through the proactive notification
 assert.match(tick, /focusQuiet\.active\(\)/, 'not during a focus block');
 assert.match(tick, /config\.wrapDay = /);
 assert.doesNotMatch(tick, /enqueue\(|addCommitment|schedule\(/, 'never a model turn or a reminder');
+assert.ok(tick.indexOf('focusQuiet.active()') < tick.indexOf('config.wrapDay = '), 'a focus block returns before the day is marked, so it is tried again after the block');
 assert.match(side, /id === 'wrapup'/); assert.match(side, /id\.startsWith\('wraptime:'\)/);
 const panel = fs.readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');
 assert.match(panel, /'wrapup'/); assert.match(panel, /wraptime:/);
