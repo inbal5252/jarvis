@@ -445,6 +445,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       // A mission's ask goes to the mission's own approvals (never auto-yes here, never the news desk).
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
       a.state = 'waiting'; a.waitSince = now(); a.told = true; a.ask = { id: m.id, question: one(m.question, 300) };
+      p.askFull = askFullOf(m);
       const ctl = new AbortController(); p.askAbort = ctl;
       saveState(a); tell('update', a);
       Promise.resolve().then(() => config.missionAsk(a, { question: String(m.question ?? ''), always: !!m.always, ...(m.once ? { once: true } : {}), ...(typeof m.command === 'string' ? { command: m.command.slice(0, 4000) } : {}), ...(typeof m.reason === 'string' ? { reason: m.reason.slice(0, 300) } : {}) }, ctl.signal)).then((v) => !!v, () => false)
@@ -455,7 +456,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: true });
     } else if (m.t === 'ask') {
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
-      a.state = 'waiting'; a.waitSince = now(); a.told = false; a.ask = { id: m.id, question: one(m.question, 300) };
+      a.state = 'waiting'; a.waitSince = now(); a.told = false; a.ask = { id: m.id, question: one(m.question, 300) }; p.askFull = askFullOf(m);
       tell('ask', a); saveState(a);
     } else if (m.t === 'ask_cancel') { if (a.ask?.id === m.id) resume(a); }
     else if (m.t === 'creds') {
@@ -552,6 +553,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const watch = setInterval(check, 5000);
   watch.unref?.();
 
+  // What an agent asked, whole (the saved state keeps only a clipped line): a phone text approves exactly this by code or not at all.
+  function askFullOf(m) { return { question: String(m.question ?? '').slice(0, 1000), ...(typeof m.command === 'string' ? { command: m.command.slice(0, 4000) } : {}), ...(typeof m.reason === 'string' ? { reason: m.reason.slice(0, 300) } : {}) }; }
   function answer(id, allow) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a?.ask || !p) return false;
@@ -648,7 +651,16 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     {
       name: 'answer_agent', description: `Answer an agent that is waiting for ${userName}'s yes, when they say it to you ("allow it", "no, don't"). Only with their answer, never on your own.`,
       parameters: z.object({ id: z.string().max(12), allow: z.boolean() }),
-      execute: async ({ id, allow }) => { if (!answer(id, allow)) throw new Error(`${id} isn't waiting for an answer.`); return allow ? `Allowed; ${id} carries on.` : `Told ${id} no; it carries on without that.`; },
+      execute: async ({ id, allow }) => {
+        // From a phone text a yes is never a plain yes: the agent's whole question goes to the phone as a code (a no is always fine).
+        if (allow) {
+          const a = agents.get(String(id)), p = procs.get(String(id));
+          if (a?.ask && p) {
+            const full = p.askFull ?? { question: a.ask.question };
+            if (!config.phoneOK?.({ question: `Let agent ${a.id} "${a.title}" go ahead with: ${full.question}`, ...(full.command ? { command: full.command } : {}), ...(full.reason ? { reason: full.reason } : {}) }, true)) throw new Error('This came from a text, so a yes needs your code from the phone. I texted it; the agent is still waiting. Or allow it at your Mac.');
+          }
+        }
+        if (!answer(id, allow)) throw new Error(`${id} isn't waiting for an answer.`); return allow ? `Allowed; ${id} carries on.` : `Told ${id} no; it carries on without that.`; },
     },
     {
       name: 'agent_report', description: 'What an agent was asked, what it made and where: its history and file list.',
