@@ -84,7 +84,11 @@ export function writeAgentState(file, obj) {
   const prev = saveChains.get(file) ?? Promise.resolve();
   const run = prev.then(async () => {
     const tmp = `${file}.${process.pid}.${++saveSeq}.tmp`;
-    try { await fs.promises.writeFile(tmp, text); await fs.promises.rename(tmp, file); }
+    try {
+      const fh = await fs.promises.open(tmp, 'w');
+      try { await fh.writeFile(text); await fh.sync(); } finally { await fh.close(); } // on disk before it takes the real file's place
+      await fs.promises.rename(tmp, file);
+    }
     catch (e) { await fs.promises.rm(tmp, { force: true }).catch(() => {}); throw e; }
   });
   const tail = run.catch(() => {});

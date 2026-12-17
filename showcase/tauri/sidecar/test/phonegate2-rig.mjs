@@ -13,11 +13,11 @@ export const mkPhone = () => createPhone({ getConfig: () => ({ phoneHandle: '+15
 export const newCtx = (origin = 'text') => ({ grants: new Set(), challenges: [], notes: [], origin, via: 'phone' });
 export const SKIP = () => true;
 export const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
-export function rig(extra = {}) {
+export function rig(extra = {}, homeDir = null) {
   const phone = mkPhone();
   const asked = [];
   const gate = createPhoneGate({ approve: (q, c) => { asked.push(q); return phone.approve(q, c); } });
-  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(TMP, 'agents-')));
+  const home = homeDir ?? fs.realpathSync.native(fs.mkdtempSync(path.join(TMP, 'agents-')));
   const children = [];
   const fork = () => { const c = new EventEmitter(); Object.assign(c, { sent: [], connected: true, send(m) { c.sent.push(m); }, kill(sig) { if (sig === 'SIGTERM') setImmediate(() => c.emit('close', null, sig)); } }); children.push(c); return c; };
   const config = {
@@ -28,6 +28,6 @@ export function rig(extra = {}) {
   };
   const mgr = createAgents({ fork, ui: () => {}, config, root: path.join(home, 'Roamies'), userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen, checkLink }, home, now: () => 1 });
   const tool = (n) => mgr.tools.find((t) => t.name === n);
-  return { phone, gate, mgr, children, tool, asked };
+  return { phone, gate, mgr, children, tool, asked, home };
 }
 
