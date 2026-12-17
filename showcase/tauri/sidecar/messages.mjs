@@ -9,7 +9,7 @@ import { createContacts, frameMatches } from './contacts.mjs';
 import { normalizeAddress } from './instinct.mjs';
 import { runInput } from './secrets.mjs';
 
-export const MAX_TEXT = 2000;
+export const MAX_TEXT = 500; // what the approval can show in full: a longer message is refused, never cut
 const MAX_PER_HOUR = 10;
 const ME = /^(me|myself|my ?self|i|self|my own number)$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -172,6 +172,7 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
       execute: async ({ to, text, channel = 'imessage' }, ctx) => {
         text = String(text).trim();
         if (!text) return 'There was no text to send.';
+        if (text.length > MAX_TEXT) return `That message is longer than ${MAX_TEXT} characters, more than I can show you in full to approve. Shorten it or send it in parts. Nothing was sent.`;
         if (unattended()) return "Nobody is here to say yes, so I did not send anything. I will tell you when you're back.";
         if (!rateOk()) return `I have already sent ${MAX_PER_HOUR} messages in the last hour, so I stopped. Ask me again later.`;
         const rec = await resolve(to, channel);
@@ -179,7 +180,7 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
         if (channel === 'whatsapp') return viaWhatsApp(rec, text, ctx);
         const label = rec.me ? 'yourself' : rec.name;
         const via = channel === 'sms' ? 'SMS' : 'iMessage';
-        if (!(await approve(`Text ${label}${rec.me ? '' : ` (${rec.address})`} by ${via}: "${text.slice(0, 200)}${text.length > 200 ? '…' : ''}"?`, ctx))) return `${userName} did not say yes, so I did not send it.`;
+        if (!(await approve(`Text ${label}${rec.me ? '' : ` (${rec.address})`} by ${via}: "${text}"?`, ctx))) return `${userName} did not say yes, so I did not send it.`;
         const r = await send({ address: rec.address, text, service: via });
         if (!r.sent) return `Not sent to ${label}: ${r.reason}${channel === 'imessage' && r.reason === NOT_REACHABLE ? '. I did not fall back to SMS; say so if you want that.' : ''}`;
         sentAt.push(now());

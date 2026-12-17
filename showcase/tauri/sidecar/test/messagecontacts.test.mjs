@@ -167,3 +167,21 @@ assert.equal(statusFor('find_contact', { name: 'Dana' }), 'Looking in your Conta
 const tl = fs.readFileSync(new URL('../tools.mjs', import.meta.url), 'utf8');
 assert.match(tl, /name: 'ask_instinct',\s*description: 'ONLY for Instinct/);
 console.log('contacts and message_contact: passed');
+
+// ---- I4: the approval shows the whole text that is sent; a long one is refused, never cut
+{
+  const T2 = mk(); asked.length = 0; sentMsgs.length = 0; answer = 'Allow';
+  const long = `Hi Dana, ${'x'.repeat(380)} end-marker`;
+  await T2.message_contact.execute({ to: 'Dana', text: long });
+  assert.ok(asked[0].placeholder.includes(long), 'the approval holds the full text');
+  assert.ok(!asked[0].placeholder.includes('…'), 'nothing cut');
+  assert.equal(sentMsgs.at(-1).text, long, 'approved text is the sent text');
+  const tooLong = 'y'.repeat(501); asked.length = 0; const n = sentMsgs.length;
+  assert.match(await T2.message_contact.execute({ to: 'Dana', text: tooLong }), /longer than 500 characters/);
+  assert.equal(asked.length, 0); assert.equal(sentMsgs.length, n);
+  assert.match(await T2.message_contact.execute({ to: 'Dana', text: tooLong, channel: 'whatsapp' }), /longer than 500 characters/);
+  // surrounding spaces are not part of what is approved or sent
+  asked.length = 0; await T2.message_contact.execute({ to: 'Dana', text: '  hello  ' });
+  assert.match(asked[0].placeholder, /: "hello"\?$/); assert.equal(sentMsgs.at(-1).text, 'hello');
+}
+console.log('approval shows the full text: passed');
