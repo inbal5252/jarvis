@@ -1114,7 +1114,7 @@ const phone = createPhone({
   getConfig: () => config, setConfig: (p) => { Object.assign(config, p); saveConfig(); },
   inbox: createInboxReader(), send: createMessageSender(),
   runTurn: (text, ctx) => new Promise((resolve) => {
-    const timer = setTimeout(() => resolve({ reply: 'That is taking a long time; I will keep going on the Mac.', failed: false }), 15 * 60_000);
+    const timer = setTimeout(() => { ctx.closed = true; resolve({ reply: 'That is taking a long time; I will keep going on the Mac.', failed: false }); }, 15 * 60_000); // the gate closes with it: nothing from that turn is auto-approved later
     ctx.finish = (r) => { clearTimeout(timer); resolve(r); };
     enqueue(text, { phone: ctx, textOnly: true });
   }),
@@ -1134,7 +1134,7 @@ function phoneRoute(text, opts = {}) {
         case 'pair': {
           const r = await phone.startPairing();
           if (!r.ok) return deliverLocal(t, r.canRead === false ? r.reason : `I couldn't start pairing: ${r.reason}`, opts);
-          say(`Pairing code: ${r.code.split('').join(' ')}`, 'happy'); // a bubble on this screen only: never spoken (a cloud voice would hear it), logged, saved or sent to the model
+          try { say(`Pairing code: ${r.code.split('').join(' ')}`, 'happy'); } catch { phone.cancelPairing(); return deliverLocal(t, "I couldn't show the pairing code on screen, so I cancelled the pairing. Say pair my phone to try again.", opts); } // a bubble on this screen only: never spoken (a cloud voice would hear it), logged, saved or sent to the model
           return deliverLocal(t, `Your pairing code is on your screen. From your iPhone, text "pair" and those six digits to this Mac's Messages address within five minutes. I only work while this Mac is awake and I am running.`, opts, 'Phone pairing code shown.');
         }
         case 'cancelPair': return deliverLocal(t, phone.cancelPairing() ? 'Pairing cancelled.' : 'No pairing was waiting.', opts);

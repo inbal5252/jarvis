@@ -118,7 +118,7 @@ export function wrapPhoneText(text, name = 'Inbal') {
 export const isUrgentText = (t) => /^\s*(?:urgent\b|!!)/i.test(String(t ?? ''));
 
 // ---- the chat.db reader (macOS only; tests give a fake exec). Read-only; only 1:1 iMessage chats; the cursor is a checked integer.
-const SELECT = (after, limit, reactions, handle) => `SELECT m.ROWID AS id, h.id AS handle, m.text AS text, hex(m.attributedBody) AS ab, m.date AS d FROM message m JOIN handle h ON h.ROWID = m.handle_id JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id WHERE m.ROWID > ${after} AND m.is_from_me = 0 AND h.service = 'iMessage' AND c.chat_identifier = h.id AND c.style = 45 ${handle ? `AND h.id = '${handle.replace(/'/g, "''")}' ` : ''}${reactions ? 'AND (m.associated_message_type IS NULL OR m.associated_message_type = 0) ' : ''}AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL) ORDER BY m.ROWID ASC LIMIT ${limit};\n`;
+const SELECT = (after, limit, reactions, handle) => `SELECT m.ROWID AS id, h.id AS handle, m.text AS text, hex(m.attributedBody) AS ab, m.date AS d FROM message m JOIN handle h ON h.ROWID = m.handle_id JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id WHERE m.ROWID > ${after} AND m.is_from_me = 0 AND h.service = 'iMessage' AND c.chat_identifier = h.id AND c.style = 45 ${handle ? `AND lower(h.id) = '${handle.toLowerCase().replace(/'/g, "''")}' ` : ''}${reactions ? 'AND (m.associated_message_type IS NULL OR m.associated_message_type = 0) ' : ''}AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL) ORDER BY m.ROWID ASC LIMIT ${limit};\n`;
 const DENIED = /authorization denied|not authorized|not permitted|permission denied|unable to open/i;
 const toMs = (d) => Math.round((d > 1e12 ? d / 1e9 : d) + 978307200) * 1000;
 export function createInboxReader({ exec = runInput, platform = process.platform, home = process.env.HOME, stat = statSync } = {}) {
@@ -222,7 +222,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
   /** The tool's yes/no question inside a phone turn: false unless this exact action (same class, same whole text) was granted by a code (once). Otherwise the whole question is
    *  texted with a code and false is returned. A question that cannot be shown in full (too long, or altered by redaction) gets no code at all. */
   function approve(question, ctx) {
-    if (!ctx) return false;
+    if (!ctx || ctx.closed) return false; // a turn that is over (or timed out) can never raise or use a code
     purge();
     const text = askText(question), hash = askHash(question);
     if (ctx.grants.has(hash)) { ctx.grants.delete(hash); note('granted'); return true; }
@@ -234,7 +234,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
     }
     let code = [...pending].find(([, v]) => v.hash === hash && v.origin === ctx.origin)?.[0];
     if (!code) {
-      if (pending.size >= MAX_PENDING) { note('approvals_full'); return false; }
+      if (pending.size >= MAX_PENDING) { note('approvals_full'); if (!ctx.fullNoted) { ctx.fullNoted = true; ctx.notes.push('Three approvals are already waiting for their codes, so I asked for nothing new. Send one of those codes, or wait ten minutes, then ask again.'); } return false; }
       do { code = String(rand(1000, 10000)); } while (pending.has(code));
       pending.set(code, { hash, question: text, origin: ctx.origin, expires: now() + APPROVE_TTL_MS });
       tell(`Your phone asked for your OK to: ${clip(text, 160)}. I texted it the whole question and a code; nothing happens without it.`);

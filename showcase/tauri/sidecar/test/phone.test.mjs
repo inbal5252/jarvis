@@ -406,14 +406,16 @@ const toOnly = (r, who) => r.sent.every((s) => s.address === who);
   const sql = [];
   const rd = P.createInboxReader({ exec: async (c, a, input) => { sql.push(input); return { code: 0, stdout: '[]', stderr: '' }; }, platform: 'darwin', home: '/h', stat: () => ({}) });
   await rd.readNew({ after: 5, handle: PAIRED });
-  assert.match(sql.at(-1), /AND h\.id = '\+15550100199' /);
+  assert.match(sql.at(-1), /AND lower\(h\.id\) = '\+15550100199' /);
   await rd.readNew({ after: 5, handle: "o'brien@example.com" });
-  assert.match(sql.at(-1), /AND h\.id = 'o''brien@example\.com' /, 'a quote is doubled');
+  assert.match(sql.at(-1), /AND lower\(h\.id\) = 'o''brien@example\.com' /, 'a quote is doubled');
+  await rd.readNew({ after: 1, limit: 5, handle: 'Bob@Example.COM' });
+  assert.match(sql.at(-1), /lower\(h\.id\) = 'bob@example\.com' /, 'an email handle matches whatever its case');
   const n = sql.length;
   const bad = await rd.readNew({ after: 5, handle: "x' OR '1'='1" });
   assert.equal(bad.ok, false); assert.equal(sql.length, n, 'a handle that is not a phone number or an email never reaches sqlite');
   await rd.readNew({ after: 5 });
-  assert.ok(!/AND h\.id = /.test(sql.at(-1)), 'no handle asked for: the pairing-time query');
+  assert.ok(!/lower\(h\.id\) = /.test(sql.at(-1)), 'no handle asked for: the pairing-time query');
 }
 { // throttled: back-to-back polls read once; trouble backs off 10 s, 20 s, 40 s ... up to two minutes, and clears on success
   let reads = 0, fail = true;
