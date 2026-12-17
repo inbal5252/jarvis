@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { onScreenDestination } from './docs.mjs';
 import { quotaFrom, redactQuota } from './limits.mjs';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
-import { roamiesRoot } from './store.mjs';
+import { readJson, roamiesRoot, writeJson } from './store.mjs';
 import { withRole } from './subagents.mjs';
 import { logCurrent } from './taskhistory.mjs';
 
@@ -282,6 +282,11 @@ const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
  */
 export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
   const dirOf = path.join(root, 'Agents'), launchAt = now();
+  // Which agents a phone text started, steered or continued: kept in the sidecar's own store (Data/, which no agent tool can write), not only in the agent's own folder,
+  // so an agent that rewrote its .agent.json is still phone-origin after a restart. Only ever adds a restriction.
+  const originFile = path.join(root, 'Data', 'agent-origins.json');
+  const phoneIds = new Set((() => { try { const j = readJson(originFile); return Array.isArray(j?.phone) ? j.phone.slice(-500) : []; } catch { return []; } })());
+  const markPhone = (a) => { a.origin = 'phone'; if (phoneIds.has(a.id)) return; phoneIds.add(a.id); try { writeJson(originFile, { phone: [...phoneIds].slice(-500) }); } catch (e) { log('agent_origin', { error: String(e.message) }); } };
   const agents = new Map(), procs = new Map();
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
@@ -318,6 +323,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       const a = await fs.promises.readFile(path.join(dirOf, name, '.agent.json'), 'utf8').then(JSON.parse, () => null);
       if (!a?.id || agents.has(a.id) || !AGENT_TYPES.includes(a.type)) continue;
       Object.assign(a, { dir: path.join(dirOf, name), folder: name, ask: null, workFrom: null });
+      if (phoneIds.has(a.id)) a.origin = 'phone'; // from the sidecar's store, whatever the file says
       if (a.state === 'working' || a.state === 'waiting') {
         // A mission's agent reports to its mission (which says so after a restart); a plain one is news for the owner: failed, not told yet.
         if (a.mission) { a.state = 'stopped'; a.reason = 'Roamies closed'; a.seen = true; a.told = true; }
@@ -373,7 +379,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
     if (cont) { if (mission) a.mission = mission; else delete a.mission; }
-    if (config.originOf?.() === 'phone' || givenOrigin === 'phone') a.origin = 'phone'; // a phone text (or a phone-started mission or job) started or continued it: its asks are never auto-approved (it stays marked)
+    if (config.originOf?.() === 'phone' || givenOrigin === 'phone') markPhone(a); // a phone text (or a phone-started mission or job) started or continued it: its asks are never auto-approved (it stays marked)
     a.returns = returnsOf(a);
     Object.assign(a, { hasPlan: false, doing: null, state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
     // A model that can't see images (a text-only subagent) gets the pictures as files only.
@@ -608,7 +614,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   async function steer(id, message) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a) throw new Error(`No agent ${id}. The ids are in the Agents part of the live state.`);
-    if (config.originOf?.() === 'phone') { a.origin = 'phone'; saveState(a); } // whoever steers from a phone text, its later asks are never auto-approved
+    if (config.originOf?.() === 'phone') { markPhone(a); saveState(a); } // whoever steers from a phone text, its later asks are never auto-approved
     if (p && (a.state === 'working' || a.state === 'waiting')) {
       p.child.send({ t: 'steer', text: withWords(message, userName, config.userWords?.()) });
       return `Passed on to ${a.id}. It takes it into account ${a.model?.route === 'claude-code' ? 'after its current turn' : 'right away'}.`;
