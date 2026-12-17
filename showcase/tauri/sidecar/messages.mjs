@@ -61,6 +61,33 @@ const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ');
 const flat = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((p) => (p?.type === 'text' ? p.text : '')).join('\n') : String(v?.text ?? v ?? ''));
 const last4 = (n) => String(n).replace(/\D/g, '').slice(-4);
 
+/** What read_window gives: a first line "App — window title", then controls as `id role "label" = "value"`, then free text. → { lines, title, headers, compose, others }. */
+export function readout(text) {
+  const lines = String(text ?? '').split('\n').filter((l) => l.trim());
+  const out = { lines: lines.length, title: '', headers: [], compose: null, others: [] };
+  if (!lines.length) return out;
+  const t = /^[^—]*—\s*(.+)$/.exec(lines[0]);
+  out.title = t ? t[1].trim() : '';
+  for (const l of lines.slice(1)) {
+    const m = /^\s*\S+\s+([A-Za-z]+)(?: "((?:[^"\\]|\\.)*)")?(?: = "((?:[^"\\]|\\.)*)")?/.exec(l);
+    if (!m) { out.others.push(l); continue; }
+    const [, role, label = '', value = ''] = m;
+    if (/^(heading|title|header)/i.test(role)) out.headers.push(label || value);
+    else if (/^(text ?field|text ?area|text ?box|combobox|textentry)$/i.test(role) && /message|type/i.test(label)) out.compose ??= { label, value };
+    else out.others.push(`${label} ${value}`.trim());
+  }
+  return out;
+}
+const digits = (s) => String(s ?? '').replace(/\D/g, '');
+/** Is the chat the window shows (its header, or the window title) the resolved contact? The full name as a whole phrase, or the whole number: never a first name, never other text on the screen. */
+function chatIs(r, rec) {
+  const heads = [...r.headers, r.title].filter(Boolean);
+  if (rec.literal || rec.me) return heads.some((h) => digits(h).length >= 7 && digits(h) === digits(rec.address));
+  const full = norm(rec.name).trim();
+  return !!full && heads.some((h) => new RegExp(`(^|[^\\p{L}\\p{N}])${full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(norm(h)))
+    || heads.some((h) => digits(h).length >= 7 && digits(h) === digits(rec.address));
+}
+
 /** Which number or address to use for one contact: a phone that is a full +international number, else an email (iMessage takes both). */
 export function pickAddress(p, channel = 'imessage') {
   for (const ph of p.phones ?? []) { const n = normalizeAddress(ph.value); if (n) return { address: n, kind: 'phone' }; }
@@ -111,20 +138,20 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
     const opened = await whatsapp(rec.address, text);
     if (!opened.ok) return `${opened.reason} Nothing was sent.`;
     await sleep(settleMs);
-    const seen = norm(flat(await screen.read('WhatsApp').catch(() => '')));
-    if (!seen) return "WhatsApp is open but I couldn't read its window (it may need the Accessibility permission), so I did not send anything.";
-    const first = norm(rec.name).split(' ')[0];
-    const who = rec.literal || rec.me ? seen.includes(last4(rec.address)) || seen.replace(/\D/g, '').includes(String(rec.address).replace(/\D/g, '').slice(-7)) : seen.includes(first);
-    if (!who) return 'WhatsApp opened, but I could not see that the chat is with that person, so I did not send anything. The message is typed in WhatsApp for you to check.';
-    if (!seen.includes(norm(text).slice(0, 30))) return 'WhatsApp opened the chat, but the message did not appear in the box, so I did not send anything.';
-    if (!(await approve(`Text ${rec.name}${rec.me ? '' : ` (${rec.address})`} on WhatsApp: "${text.slice(0, 200)}${text.length > 200 ? '…' : ''}"? It is typed in the chat now.`, ctx))) return `${userName} did not say yes, so I did not send it. It is still typed in WhatsApp; clear it if you don't want it.`;
+    const before = readout(flat(await screen.read('WhatsApp').catch(() => '')));
+    if (!before.lines) return "WhatsApp is open but I couldn't read its window (it may need the Accessibility permission), so I did not send anything.";
+    if (!chatIs(before, rec)) return "WhatsApp opened, but I could not see in the chat header that the chat is with that person, so I did not send anything. If the message is typed in the wrong chat, clear it.";
+    if (!before.compose) return "I couldn't find WhatsApp's message box in the window, so I did not send anything.";
+    if (!norm(before.compose.value).startsWith(norm(text).slice(0, 40))) return 'The message is not in the message box of that chat (the link may not have filled it in), so I did not send anything.';
+    if (!(await approve(`Text ${rec.name}${rec.me ? '' : ` (${rec.address})`} on WhatsApp: "${text}"? It is typed in the chat now.`, ctx))) return `${userName} did not say yes, so I did not send it. It is still typed in WhatsApp; clear it if you don't want it.`;
     await screen.press('WhatsApp', 'return');
     await sleep(settleMs);
     sentAt.push(now());
-    const after = norm(flat(await screen.read('WhatsApp').catch(() => '')));
-    return after.includes(norm(text).slice(0, 30))
-      ? `I pressed send in WhatsApp and the message is in the chat with ${rec.name}. I can't see delivery ticks, so I can't promise it arrived.`
-      : `I pressed Return in WhatsApp but could not see the message in the chat afterwards, so I can't confirm it was sent.`;
+    const after = readout(flat(await screen.read('WhatsApp').catch(() => '')));
+    const emptied = !!after.compose && !norm(after.compose.value), bubble = after.others.some((x) => norm(x).includes(norm(text).slice(0, 40)));
+    return emptied && bubble && chatIs(after, rec)
+      ? `I pressed send in WhatsApp: the message shows as a bubble in the chat with ${rec.name} and the box is empty. I can't see delivery ticks, so I can't promise it arrived.`
+      : `I typed it and pressed Return in WhatsApp, but I could not confirm it was sent (typed, not confirmed sent).`;
   }
 
   return [

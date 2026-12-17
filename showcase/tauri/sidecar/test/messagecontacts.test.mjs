@@ -52,7 +52,7 @@ sendCode = 0;
 // ---- the tools
 const dana = person('Dana Levi', '+1 (555) 010-0101');
 let book = { dana: [dana], none: [], two: [person('Dan Cohen', '+15550100301'), person('Dan Cohen', '+15550100302')], nonum: [person('Ghost', null, null)], mail: [person('Mia', null, 'mia@example.com')] };
-const fake = { find: async (q) => { const k = /dana/i.test(q) ? 'dana' : /dan\b/i.test(q) ? 'two' : /ghost/i.test(q) ? 'nonum' : /mia/i.test(q) ? 'mail' : 'none'; return { ok: true, matches: book[k], more: false }; }, me: async () => ({ ok: true, me: person('Inbal Me', '+1 555 010 0000') }) };
+const fake = { find: async (q) => { const k = /^al\b/i.test(q) ? 'al' : /dana/i.test(q) ? 'dana' : /dan\b/i.test(q) ? 'two' : /ghost/i.test(q) ? 'nonum' : /mia/i.test(q) ? 'mail' : 'none'; return { ok: true, matches: book[k], more: false }; }, me: async () => ({ ok: true, me: person('Inbal Me', '+1 555 010 0000') }) };
 const asked = [], sentMsgs = [];
 let answer = 'Allow', un = false;
 const mk = (extra = {}) => Object.fromEntries(createMessageTools({ z, ask: async (q) => { asked.push(q); return answer; }, isYes, userName: 'Inbal', contacts: fake, send: async (m) => { sentMsgs.push(m); return { sent: true }; }, unattended: () => un, now: () => 1_000_000, ...extra }).map((t) => [t.name, t]));
@@ -109,28 +109,46 @@ const waTools = (view, after, extra = {}) => {
   wa.opened.length = 0; wa.keys.length = 0; let pressed = false; asked.length = 0;
   return mk({ settleMs: 0, whatsapp: async (p, t) => { wa.opened.push([p, t]); return { ok: true }; }, screen: { read: async () => (pressed ? after : view), press: async (app, key) => { wa.keys.push([app, key]); pressed = true; } }, ...extra });
 };
-T = waTools('Dana Levi  online  Running late  Type a message', 'Dana Levi  Running late  14:02 ✓✓  Type a message');
+// What read_window really returns: a first line "App — title", then one control per line (id role "label" = "value").
+const view = ({ title = 'WhatsApp — Dana Levi', header = 'Dana Levi', compose = 'Running late', bubbles = [], side = [], noBox = false } = {}) => [title,
+  ...side.map((x, i) => `${20 + i} cell "${x}"`), header != null ? `12 heading "${header}"` : null,
+  noBox ? null : `13 textfield "Type a message"${compose ? ` = "${compose}"` : ''}`, ...bubbles.map((x, i) => `${30 + i} text "${x}"`)].filter(Boolean).join('\n');
+T = waTools(view(), view({ compose: '', bubbles: ['Running late'] }));
 let w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
 assert.deepEqual(wa.opened[0], ['+15550100101', 'Running late']);
 assert.deepEqual(wa.keys, [['WhatsApp', 'return']]);
-assert.match(w, /pressed send in WhatsApp[\s\S]*can't see delivery ticks/);
+assert.match(w, /message shows as a bubble[\s\S]*box is empty[\s\S]*can't see delivery ticks/);
 assert.match(asked[0].placeholder, /^Text Dana Levi .* on WhatsApp/); assert.equal(classify(asked[0].placeholder).cls, 'message');
-// wrong chat: nothing pressed
-T = waTools('Someone Else  Running late', '');
+// the window title alone (no heading) can name the chat
+T = waTools(view({ header: null }), view({ header: null, compose: '', bubbles: ['Running late'] }));
+await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' }); assert.equal(wa.keys.length, 1);
+// wrong chat open, the contact's name only in the sidebar: nothing pressed, no approval
+T = waTools(view({ title: 'WhatsApp', header: 'Someone Else', side: ['Dana Levi'] }), '');
 w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
-assert.equal(wa.keys.length, 0); assert.match(w, /could not see that the chat is with that person/); assert.equal(asked.length, 0, 'no approval for a chat that is not verified');
-// text did not arrive
-T = waTools('Dana Levi  Type a message', '');
+assert.equal(wa.keys.length, 0); assert.match(w, /chat header/); assert.equal(asked.length, 0, 'no approval for a chat that is not verified');
+// a short first name inside another name is not a match (the full name is needed)
+book.al = [person('Al Smith', '+15550100401')];
+T = waTools(view({ title: 'WhatsApp — Alan Brown', header: 'Alan Brown', side: ['Al Smith'] }), '');
+w = await T.message_contact.execute({ to: 'Al Smith', text: 'Running late', channel: 'whatsapp' });
+assert.equal(wa.keys.length, 0); assert.match(w, /chat header/);
+// the deep link failed but the same words sit in an old bubble: the compose box is empty, so nothing is sent
+T = waTools(view({ compose: '', bubbles: ['Running late'] }), '');
 w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
-assert.equal(wa.keys.length, 0); assert.match(w, /did not appear in the box/);
+assert.equal(wa.keys.length, 0); assert.match(w, /not in the message box/);
+// no message box in the readout at all
+T = waTools(view({ noBox: true, bubbles: ['Running late'] }), '');
+assert.match(await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' }), /message box/); assert.equal(wa.keys.length, 0);
 // said no: not pressed
-answer = 'no'; T = waTools('Dana Levi  Running late', '');
+answer = 'no'; T = waTools(view(), '');
 w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
 assert.equal(wa.keys.length, 0); assert.match(w, /did not say yes/); answer = 'Allow';
-// cannot confirm afterwards
-T = waTools('Dana Levi  Running late', 'Dana Levi  Type a message');
+// Return did nothing (the words are still in the box): typed, not confirmed sent
+T = waTools(view(), view());
 w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
-assert.equal(wa.keys.length, 1); assert.match(w, /can't confirm it was sent/);
+assert.equal(wa.keys.length, 1); assert.match(w, /typed, not confirmed sent/i); assert.doesNotMatch(w, /message shows as a bubble/);
+// the box is empty but no bubble with the words is visible: still not confirmed
+T = waTools(view(), view({ compose: '' }));
+assert.match(await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' }), /typed, not confirmed sent/i);
 // no screen reading at all: never sends
 T = mk({ screen: null, whatsapp: async () => { wa.opened.push(1); return { ok: true }; } }); wa.opened.length = 0;
 assert.match(await T.message_contact.execute({ to: 'Dana', text: 'x', channel: 'whatsapp' }), /did not send anything/); assert.equal(wa.opened.length, 0);
