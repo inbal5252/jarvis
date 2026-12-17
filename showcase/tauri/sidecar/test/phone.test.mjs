@@ -204,6 +204,24 @@ const toOnly = (r, who) => r.sent.every((s) => s.address === who);
   r.text(PAIRED, echoed); await r.phone.poll(); await r.settle();
   assert.equal(r.turns.length, 1, 'the echo is ignored');
 }
+{ // M3: the echo filter is exact text, one use, and short-lived: a genuine repeat is heard
+  const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 } });
+  r.text(PAIRED, 'hi'); await r.phone.poll(); await r.settle();
+  const echoed = r.sent[0].text;
+  r.text(PAIRED, echoed); await r.phone.poll(); await r.settle();
+  assert.equal(r.turns.length, 1, 'the echo is ignored');
+  r.text(PAIRED, echoed); await r.phone.poll(); await r.settle();
+  assert.equal(r.turns.length, 2, 'the echo was used up: the same words sent again are a real text');
+  r.text(PAIRED, echoed.toUpperCase()); await r.phone.poll(); await r.settle();
+  assert.equal(r.turns.length, 3, 'only the exact text counts as an echo, not a case or spacing variant');
+  // a reply sent, then the same words genuinely texted back 10 minutes later
+  r.sent.length = 0;
+  r.text(PAIRED, 'ok'); await r.phone.poll(); await r.settle();
+  const again = r.sent[0].text; const n = r.turns.length;
+  r.advance(10 * 60_000);
+  r.text(PAIRED, again); await r.phone.poll(); await r.settle();
+  assert.equal(r.turns.length, n + 1, 'ten minutes later it is a genuine message, not an echo');
+}
 
 // ---- rate limit: 30 an hour, one notice, then silence, then it resumes
 {

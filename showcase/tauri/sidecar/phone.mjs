@@ -18,7 +18,7 @@ import { redactSensitive } from './sensitive.mjs';
 
 export const CHUNK_CHARS = 300, MAX_CHUNKS = 4;
 export const PAIR_TTL_MS = 5 * 60_000, APPROVE_TTL_MS = 10 * 60_000, RATE_IN = 30, RATE_OUT = 60, RATE_URGENT = 5, MAX_PENDING = 3;
-const HOUR = 3_600_000, STALE_MS = 10 * 60_000, GAP_MS = 30 * 60_000, MAX_QUEUED = 8, BAD_PAIR_MAX = 5, BAD_PAIR_TOTAL = 100, BAD_CODE_MAX = 5, IN_CHARS = 1000, HOLD_MAX_MS = 4 * HOUR;
+const HOUR = 3_600_000, STALE_MS = 10 * 60_000, GAP_MS = 30 * 60_000, MAX_QUEUED = 8, BAD_PAIR_MAX = 5, BAD_PAIR_TOTAL = 100, BAD_CODE_MAX = 5, IN_CHARS = 1000, ECHO_MS = 5 * 60_000, HOLD_MAX_MS = 4 * HOUR;
 export const FDA_REASON = 'I need Full Disk Access to read your texts. Open System Settings, then Privacy & Security, then Full Disk Access, switch on Jarvis (and Terminal, if you start Jarvis from it), then quit and reopen Jarvis.';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const MAX_SHOWN = 1000, SHOW_CHARS = 280; // an approval is shown whole: at most this long, in pieces of this size
@@ -158,6 +158,7 @@ export function createInboxReader({ exec = runInput, platform = process.platform
   };
 }
 
+const exactHash = (s) => crypto.createHash("sha256").update(String(s).trim()).digest('hex').slice(0, 16);
 const hashOf = (s) => crypto.createHash('sha256').update(String(s).toLowerCase().replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
 const sameCode = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -181,13 +182,13 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
   const inboundAt = [], outboundAt = [], urgentAt = [], recent = new Map();
   const clearWaiting = () => { pending.clear(); badCodes = []; }; // every approval code still waiting, and the wrong-code count
   const trim = (arr, ms = HOUR) => { const t = now(); while (arr.length && t - arr[0] > ms) arr.shift(); };
-  const purge = () => { const t = now(); for (const [k, v] of pending) if (v.expires <= t) pending.delete(k); for (const [k, v] of recent) if (t - v > HOUR) recent.delete(k); };
+  const purge = () => { const t = now(); for (const [k, v] of pending) if (v.expires <= t) pending.delete(k); for (const [k, v] of recent) { const keep = v.filter((x) => t - x <= ECHO_MS); if (keep.length) recent.set(k, keep); else recent.delete(k); } };
 
   async function out(address, text) {
     trim(outboundAt);
     if (!address || !String(text ?? '').trim()) return false;
     if (outboundAt.length >= RATE_OUT) { note('out_limited'); return false; }
-    outboundAt.push(now()); recent.set(hashOf(text), now());
+    outboundAt.push(now()); { const k = exactHash(text); recent.set(k, [...(recent.get(k) ?? []), now()]); }
     try { const r = await send({ address, text, service: 'iMessage' }); if (!r?.sent) note('send_failed'); return !!r?.sent; } catch { note('send_failed'); return false; }
   }
   async function reply(address, text) { for (const c of chunkReply(cleanReply(text))) await out(address, c); }
@@ -294,7 +295,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
     if (hnd !== handle()) return; // anyone else: read past, never answered
     if (!isOn()) return;
     purge();
-    if (recent.has(hashOf(text))) return; // our own reply coming back through the database
+    { const k = exactHash(text), e = recent.get(k); if (e?.length) { e.shift(); if (!e.length) recent.delete(k); return; } } // our own reply coming back: the exact text, once, soon after we sent it
     if (/^\s*(?:stop|disable|turn off) phone (?:texting|texts|messages)\s*$/i.test(text)) {
       setConfig({ phoneOn: false }); clearWaiting();
       note('kill', { who: 'phone' });
