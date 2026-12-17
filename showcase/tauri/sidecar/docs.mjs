@@ -3,16 +3,26 @@
 
 export const DOCS_CREATE = 'https://docs.google.com/document/create';
 const DOCS_URL = /^https:\/\/docs\.google\.com\/document\/[A-Za-z0-9/_\-.?=&#%]*$/;
-const SIGN_IN = /sign in|sign-in|choose an account|google accounts|accounts\.google\.com/i;
+// A document that merely has "sign in" in its name ("Sign in sheet - Google Docs") is not the sign-in page.
+const SIGN_IN_RE = /sign in|sign-in|choose an account|google accounts|accounts\.google\.com/i;
+const SIGN_IN = { test: (t) => SIGN_IN_RE.test(t) && !/google docs/i.test(t) };
 const LOADED = /google docs|untitled document/i;
 
 /** The Docs address to open: a new document (no argument), or the given link when it really is a Google Docs document; else null. */
 export const docsTarget = (link) => (link == null || String(link).trim() === '' ? DOCS_CREATE : DOCS_URL.test(String(link).trim()) ? String(link).trim() : null);
 
 // A request whose destination is an app or site on the screen: a background agent can only save a file, which is not what was asked.
+// Only clear "write/put/type/draft ... in/into Google Docs, Word, Pages, Notes" phrasings count (and a link to a doc), never the product as a topic
+// ("research Docs add-ons") or a file format ("a cover letter as a Word document", "save it to the Notes folder").
+const VERB = '(?:[Ww]rite|[Ww]riting|[Pp]ut|[Tt]ype|[Tt]yping|[Dd]raft|[Dd]rafting|[Pp]aste|[Cc]ompose|[Ee]nter)';
+const GAP = '[^.!?\\n]{0,80}?';
+const NOT_LATER = '(?![^.!?\\n]{0,12}\\blater\\b)';
 const ON_SCREEN = [
-  /docs\.google\.com\/document/i, /\bgoogle\s+docs?\b/i, /\bgoogle\s+documents?\b/i, /\bmicrosoft\s+word\b/i, /\bms\s+word\b/i, /\bTextEdit\b/i, /\bnotes app\b/i,
-  /\b(?:in|into|on|to)\s+Word\b/, /\b(?:in|into|on|to)\s+(?:apple\s+)?Pages\b/, /\b(?:in|into|on|to)\s+(?:the\s+|my\s+)?Notes\b/,
+  /docs\.google\.com\/document/i,
+  new RegExp(`\\b${VERB}\\b${GAP}\\b(?:in|into|on|to|inside)\\s+(?:a\\s+|an\\s+|my\\s+|the\\s+|new\\s+)*(?:google\\s+docs?|google\\s+documents?|(?:microsoft|ms)\\s+word(?!\\s+(?:docs?|documents?|files?))|textedit|notes\\s+app)\\b${NOT_LATER}`, 'i'),
+  new RegExp(`\\b${VERB}\\b${GAP}\\b(?:in|into|on|to)\\s+(?:the\\s+|my\\s+|apple\\s+)?(?:Word|Pages|Notes)\\b(?!\\s+(?:docs?|documents?|files?|folders?|app\\b))${NOT_LATER}`),
+  // "open Google Docs and write me an essay"
+  /\bopen\s+(?:up\s+)?(?:a\s+|new\s+|google\s+)*google\s+docs?\b[^.!?\n]{0,60}\b(?:write|type|draft|put|compose)\b/i,
 ];
 export const onScreenDestination = (text) => { const t = String(text ?? ''); return !!t && ON_SCREEN.some((re) => re.test(t)); };
 
@@ -24,16 +34,21 @@ const nap = (ms) => new Promise((r) => setTimeout(r, ms));
  * was refused (private window, said no, too long...).
  */
 export async function writeInDocs({ text, url = DOCS_CREATE, open, look, clickBody, paste, sleep = nap, loadMs = 20_000, every = 500, afterClickMs = 400, userName = 'the user' }) {
+  // The front window may already be a Google Doc (his thesis): the new page counts only once the title CHANGES, and for a new document
+  // shows "Untitled document". Otherwise nothing is pasted.
+  const before = String((await look().catch(() => null))?.title ?? '');
+  const fresh = url === DOCS_CREATE;
   await open(url);
   let title = '', loaded = false, signIn = false;
   for (const t0 = Date.now(); ;) {
     title = String((await look().catch(() => null))?.title ?? '');
     if (SIGN_IN.test(title)) { signIn = true; break; }
-    if (LOADED.test(title)) { loaded = true; break; }
+    if (LOADED.test(title) && title !== before && (!fresh || /untitled document/i.test(title))) { loaded = true; break; }
     if (Date.now() - t0 >= loadMs) break;
     await sleep(every);
   }
   if (signIn) return { verdict: 'not_signed_in', text: `Google Docs is not signed in (the window shows "${title.slice(0, 60)}"), so I wrote nothing and made no file. Tell ${userName} to sign in to Google in that browser window, then ask again.` };
+  if (!loaded && LOADED.test(title)) return { verdict: 'not_loaded', text: `I could not confirm a new document: the window still shows "${title.slice(0, 60)}", which may be a different document, so I wrote nothing and made no file. Say so; offer to try again.` };
   if (!loaded) return { verdict: 'not_loaded', text: `The Google Docs page did not finish loading in ${Math.round(loadMs / 1000)} seconds (the window shows "${title.slice(0, 60)}"), so I wrote nothing and made no file. Say so; offer to try again.` };
   await clickBody();
   if (afterClickMs) await sleep(afterClickMs);

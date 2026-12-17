@@ -8,9 +8,9 @@ import path from 'node:path';
 import { DOCS_CREATE, docsTarget, onScreenDestination } from '../docs.mjs';
 
 // ---- the words that mean "on the screen" ----
-for (const t of ['Write an essay about Titanic in Google Docs', 'open google docs and write me an essay', 'put it in a Google Doc', 'write it into Pages', 'type this in Microsoft Word', 'write that in Word', 'save it in the Notes app', 'write it in TextEdit', 'https://docs.google.com/document/d/abc/edit add a summary'])
+for (const t of ['Write an essay about Titanic in Google Docs', 'open google docs and write me an essay', 'put it in a Google Doc', 'write it into Pages', 'type this in Microsoft Word', 'write that in Word', 'write it in the Notes app', 'Put the summary into Google Docs please', 'write it in TextEdit', 'https://docs.google.com/document/d/abc/edit add a summary'])
   assert.ok(onScreenDestination(t), `on screen: ${t}`);
-for (const t of ['Write an essay about Titanic', 'research the Docs API changelog and summarise', 'in a word, yes', 'write 500 words about dogs', 'make a landing page', 'organise my downloads', 'Take notes on the research', ''])
+for (const t of ['Research which Google Docs add-ons are best and write a report', 'Make me a cover letter as a Microsoft Word document', 'Draft my resume, I will paste it into Word later', 'save the summary to Notes folder', 'open Google Docs, and send an agent to research Titanic facts', 'Write an essay about Titanic', 'research the Docs API changelog and summarise', 'in a word, yes', 'write 500 words about dogs', 'make a landing page', 'organise my downloads', 'Take notes on the research', ''])
   assert.ok(!onScreenDestination(t), `not on screen: ${t}`);
 assert.equal(docsTarget(), DOCS_CREATE);
 assert.equal(docsTarget('https://docs.google.com/document/d/1AbC_d-e/edit'), 'https://docs.google.com/document/d/1AbC_d-e/edit');
@@ -81,12 +81,27 @@ const DOC = 'Untitled document - Google Docs - Google Chrome';
   state({ title: 'Mail' }); const r = await make({ afterOpen: { title: 'Mail' } }).tool('write_in_docs').execute({ text: ESSAY }, {});
   assert.match(r, /did not (?:finish )?load/i); assert.match(r, /wrote nothing/i); assert.equal(fs.existsSync(CLIP), false);
 }
+{ // I2: a different Google Doc is already in front and the title never changes: never pasted into it
+  const THESIS = 'My thesis - Google Docs - Google Chrome';
+  state({ title: THESIS }); const r = await make({ afterOpen: {} }).tool('write_in_docs').execute({ text: ESSAY }, {});
+  assert.match(r, /could not confirm a new document/i); assert.match(r, /wrote nothing/i); assert.equal(fs.existsSync(CLIP), false); assert.ok(!acts().flatMap((p) => p.steps).some((s) => s.do === 'key' || s.do === 'click_at'));
+  // the title changed, but not to a NEW document: still not pasted
+  state({ title: THESIS }); const r2 = await make({ afterOpen: { title: 'Other doc - Google Docs - Google Chrome' } }).tool('write_in_docs').execute({ text: ESSAY }, {});
+  assert.match(r2, /could not confirm a new document/i); assert.equal(fs.existsSync(CLIP), false);
+  // a new document appears after the old one: pasted
+  state({ title: THESIS }); const r3 = await make({ afterOpen: { title: DOC, readable: true } }).tool('write_in_docs').execute({ text: ESSAY }, {});
+  assert.match(r3, /typed and verified/i);
+}
+{ // M5: a document called "Sign in sheet" is not the sign-in page
+  state({ title: 'Mail' }); const r = await make({ afterOpen: { title: 'Untitled document - Sign in sheet - Google Docs - Google Chrome', readable: true } }).tool('write_in_docs').execute({ text: ESSAY }, {});
+  assert.doesNotMatch(r, /not signed in/i);
+}
 { // a link that is not a Google Doc is refused, nothing opened
   state({}); const m = make(); const r = await m.tool('write_in_docs').execute({ text: ESSAY, doc_url: 'https://evil.example/document/d/1' }, {});
   assert.match(r, /docs\.google\.com/); assert.deepEqual(m.opened, []);
 }
 { // a named doc opens that doc
-  state({}); const m = make({ afterOpen: { title: 'Essay - Google Docs - Google Chrome', readable: true } });
+  state({ title: 'Mail' }); const m = make({ afterOpen: { title: 'Essay - Google Docs - Google Chrome', readable: true } });
   await m.tool('write_in_docs').execute({ text: ESSAY, doc_url: 'https://docs.google.com/document/d/1AbC/edit' }, {});
   assert.deepEqual(m.opened, ['https://docs.google.com/document/d/1AbC/edit']);
 }
