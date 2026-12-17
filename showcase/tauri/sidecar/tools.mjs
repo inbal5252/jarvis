@@ -29,6 +29,7 @@ import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkil
 import { packagedFileProblem, verifyWritten } from './effects.mjs';
 import { explainHandsError } from './toolerrors.mjs';
 import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, isBlankShot, isRunning, pasteInto, probeOf, macOpenArgs, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
+import { BRIEFING_NOW, isBriefingOnly } from './brief.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -1621,6 +1622,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 5m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day.`,
       parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional() }),
       execute: async ({ text, due, kind, repeat }) => {
+        if (isBriefingOnly(text)) throw new Error(BRIEFING_NOW);
         const ms = parseDue(due);
         if (ms === undefined) throw new Error(`Couldn't read the time "${due}". Use YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
         const r = repeat === undefined ? null : parseRepeat(repeat);
@@ -1781,6 +1783,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         type: z.enum(['maker', 'researcher', 'organizer']).optional(), returns: z.enum(['files', 'answer']).optional(), subagent: z.string().max(40).optional(),
       }),
       execute: async (args) => {
+        if (isBriefingOnly(args.title)) throw new Error(BRIEFING_NOW);
         const j = await addJob(args);
         jobs.changed(j);
         return `Scheduled ${j.id} "${j.title}": first run ${fmtWhen(j.due)}${j.repeat ? `, then ${repeatLabel(j.repeat)}` : ''}. It shows on the Abilities page's Routines tab.${allowActions() ? '' : ' Agents need "Allow File Edits & Commands", which is off: tell them it won\'t run until they turn it on.'}`;

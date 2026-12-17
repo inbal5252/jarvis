@@ -81,3 +81,22 @@ export function timedBriefNote({ name = 'the user', now = Date.now(), weather = 
   parts.push('Do not ask questions beyond that last offer, do not start any other task, and do not change anything.');
   return parts.join(' ');
 }
+
+// ---------- asking for the briefing now ----------
+const plain = (t) => String(t ?? '').toLowerCase().replace(/[\u2018\u2019`]/g, "'").replace(/'/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const KIND = '(?:(?:daily|morning|news|day|todays?|today s) )*';
+const ASK = new RegExp(`^(?:(?:give|get|show|tell|run|do|start|read)(?: me)? )?(?:(?:my|the|a|an|todays?|today s) )?${KIND}(?:briefing|brief)$`);
+const OTHERS = [/^brief me$/, /^what s my day(?: like)?$/, /^what is my day(?: like)?$/, /^what does my day look like$/];
+const LEAD = /^(?:(?:hey|ok|okay) )?(?:jarvis )?(?:(?:can|could|would|will) you )?(?:please )?(?:i (?:want|need|would like|d like) )?/;
+/** Is the WHOLE utterance a request for the briefing right now ("give me my briefing", "brief me")? A longer sentence (a schedule, a document about one) is not. */
+export function isBriefingRequest(text) {
+  let t = plain(text).replace(LEAD, '').replace(/ (?:please|now|today)$/, '').trim();
+  if (!t || t.length > 60) return false;
+  return ASK.test(t) || OTHERS.some((r) => r.test(t));
+}
+/** Text that is only "briefing" (a reminder or job titled that): a briefing is answered now, never kept as a reminder. */
+export function isBriefingOnly(text) {
+  const t = plain(text);
+  return new RegExp(`^(?:(?:my|the|a|an) )?${KIND}(?:briefing|brief)(?: me)?$`).test(t);
+}
+export const BRIEFING_NOW = 'A briefing is answered now, not scheduled or kept as a reminder: it comes when he says "brief me". Only a daily time he names is set up, in Settings.';

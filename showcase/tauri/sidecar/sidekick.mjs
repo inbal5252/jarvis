@@ -41,7 +41,7 @@ import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
 import { createConvSearch } from './convsearch.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { createProactive, levelOf, parseProactiveCommand, readTodayEvents, briefingFacts, stepLevel } from './proactive.mjs';
-import { briefDay, briefNote, briefTimeText, findCalendar, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
+import { briefDay, briefNote, briefTimeText, findCalendar, isBriefingRequest, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
 import { parseLocation, todaysWeather } from './weather.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, nudgeNow, parseDistractions, startBlock } from './focus.mjs';
 import { saveCardImage } from './cardimage.mjs';
@@ -1376,6 +1376,7 @@ let credsBaseUrl;
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false } = {}) {
+  if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
   running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, textOnly)).catch((e) => console.error('prompt', e))
@@ -3707,13 +3708,26 @@ async function briefTick() {
   briefing = true;
   try {
     config.briefDay = briefDay(); saveConfig(); // first, so a slow fetch can't make it run twice
-    if (mcp.status().some((s) => s.enabled)) await Promise.race([mcp.ready(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
-    const [weather, calendar] = await Promise.all([todaysWeather(config.homeLocation).catch(() => null), findCalendar(mcp).catch(() => null)]);
-    // Read-only facts from the task log and the mission store: what did not finish yesterday, what waits for a yes.
-    const facts = briefingFacts(await proactiveContext().catch(() => ({})), { dismissed: config.proactiveState?.dismissed ?? [] });
-    logLine('brief', { timed: true, weather: !!weather, calendar: !!calendar, todoist: !!config.briefTodoist && HANDS_OK });
-    enqueue(`(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK, open: facts.open, held: facts.held })})`);
+    enqueue(await gatherBrief({ timed: true }));
   } finally { briefing = false; }
+}
+// The inputs of a briefing (weather, calendar, what did not finish, what waits for a yes) as the note that makes it: shared by the timed one and the one asked for.
+async function gatherBrief({ timed }) {
+  if (mcp.status().some((s) => s.enabled)) await Promise.race([mcp.ready(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
+  const [weather, calendar] = await Promise.all([todaysWeather(config.homeLocation).catch(() => null), findCalendar(mcp).catch(() => null)]);
+  // Read-only facts from the task log and the mission store: what did not finish yesterday, what waits for a yes.
+  const facts = briefingFacts(await proactiveContext().catch(() => ({})), { dismissed: config.proactiveState?.dismissed ?? [] });
+  logLine('brief', { timed, weather: !!weather, calendar: !!calendar, todoist: !!config.briefTodoist && HANDS_OK });
+  return `(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK, open: facts.open, held: facts.held })})`;
+}
+// "Give me my briefing": answered now, from the same inputs, and never kept as a reminder. It does not touch briefDay, so the morning one still comes.
+let briefingNow = false;
+async function briefNow(opts = {}) {
+  if (briefingNow) return;
+  briefingNow = true;
+  try { enqueue(await gatherBrief({ timed: false }), { interrupt: !!opts.interrupt, byVoice: !!opts.byVoice }); }
+  catch (e) { console.error('briefing', e); say("I couldn't put your briefing together just now.", 'concerned'); }
+  finally { briefingNow = false; }
 }
 setInterval(() => briefTick().catch((e) => console.error('brief', e)), 60_000).unref?.();
 setTimeout(() => briefTick().catch((e) => console.error('brief', e)), 15_000).unref?.();
