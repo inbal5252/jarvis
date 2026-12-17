@@ -13,6 +13,7 @@ import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, 
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
+import { recentDuplicate } from './capture.mjs';
 import { FACT_CAP, addCommitment, addFact, factsFor, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import * as workspaces from './workspaces.mjs';
@@ -1657,6 +1658,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       execute: async ({ text }) => {
         const v = checkFact(text);
         if (v.level !== SAFE) throw new Error(v.reason);
+        if (knowledge && await recentDuplicate(knowledge, text)) return `Already noted: ${text}.`; // the note route just wrote these words
         const before = listFacts(), full = before.length >= FACT_CAP;
         const f = await addFact(text, { ws: (() => { try { return workspaces.activeId(); } catch { return 'everyday'; } })() });
         onFacts(f);

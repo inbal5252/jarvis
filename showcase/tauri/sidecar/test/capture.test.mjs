@@ -14,10 +14,16 @@ const p = parseNoteCommand;
 assert.deepEqual(p('note this: buy oat milk'), { kind: 'save', text: 'buy oat milk' });
 assert.deepEqual(p('Note: Call the plumber on Monday.'), { kind: 'save', text: 'Call the plumber on Monday.' });
 assert.deepEqual(p('Hey Jarvis, note this down: the API is flaky'), { kind: 'save', text: 'the API is flaky' });
-assert.deepEqual(p('remember that the gate code is in the blue folder'), { kind: 'save', text: 'the gate code is in the blue folder' });
-assert.deepEqual(p('make a note that Dana prefers mornings'), { kind: 'save', text: 'Dana prefers mornings' });
-assert.deepEqual(p('note that the build broke on Friday'), { kind: 'save', text: 'the build broke on Friday' });
-for (const no of ['note', 'note this', 'remember that', 'remember to call mom', 'do you remember that song?', 'notebook sales are up', 'note taking apps are good', 'take a note', 'I want to note that this is long', '', null, undefined, 'remember that?'])
+assert.deepEqual(p('quick note: the gate code is in the blue folder'), { kind: 'save', text: 'the gate code is in the blue folder' });
+assert.deepEqual(p('Quick note, Dana prefers mornings'), { kind: 'save', text: 'Dana prefers mornings' });
+assert.deepEqual(p('jot down: the build broke on Friday'), { kind: 'save', text: 'the build broke on Friday' });
+assert.deepEqual(p('make a note: call the plumber'), { kind: 'save', text: 'call the plumber' });
+assert.deepEqual(p('note that: the build broke'), { kind: 'save', text: 'the build broke' });
+// must NOT be captured: they are requests (or facts and reminders for the memory tools), not a note command
+for (const no of ['remember that the gate code is in the blue folder', 'remember that I need to call Dana tomorrow at 5', 'remember that my wife is called Dana', 'make a note that Dana prefers mornings', 'note that the build broke on Friday',
+  'note this file is broken can you fix it', "Note that I'm using Gmail so draft a reply to Dana", 'note this down for me please', 'jot down the numbers and send them to Sam', 'quick note about the budget would be nice', 'note: ', 'jot down:'])
+  assert.equal(p(no), null, `not captured: ${no}`);
+for (const no of ['note', 'note this', 'remember that', 'remember to call mom', 'do you remember that song?', 'notebook sales are up', 'note taking apps are good', 'take a note', 'I want to note that this is long', '', null, undefined, 'remember that?', 'remember that'])
   assert.equal(p(no), null, `not a capture: ${no}`);
 assert.deepEqual(p('what did I note about the plumber?'), { kind: 'find', query: 'the plumber' });
 assert.deepEqual(p('What did I note down about kayaks'), { kind: 'find', query: 'kayaks' });
@@ -53,7 +59,7 @@ assert.ok(!JSON.stringify(notes[0]).includes('title'), 'no window titles, no scr
 assert.ok(logs.every(([, v]) => !JSON.stringify(v).includes('oat')), 'user text is never logged');
 
 t += 60_000; front = '';
-r = await cap.handle('remember that Dana prefers mornings');
+r = await cap.handle('quick note: Dana prefers mornings');
 assert.match(r.say, /^Noted/);
 notes = await knowledge.list({ source: 'note' });
 assert.equal(notes.length, 2);
@@ -127,7 +133,7 @@ assert.match(r.say, /deleted 1 note\b/i);
 assert.equal(cap.matches('yes'), false);
 
 // ---- secrets: never stored
-for (const secret of ['note this: my password is hunter2hunter2', 'note: card 4111 1111 1111 1111', 'remember that my api key is AIzaSyA1234567890abcdefghijklmnop']) {
+for (const secret of ['note this: my password is hunter2hunter2', 'note: card 4111 1111 1111 1111', 'quick note: my api key is AIzaSyA1234567890abcdefghijklmnop']) {
   r = await cap.handle(secret);
   assert.equal(r.handled, true);
   assert.match(r.say, /did not|didn't|not save/i, secret);
@@ -141,6 +147,30 @@ const kept = (await knowledge.list({ source: 'note' }))[0];
 if (kept) { assert.ok(!kept.text.includes('ghp_abc'), 'redacted'); assert.match(r.say, /left .* out|redact/i); }
 else assert.match(r.say, /did not|didn't|not save/i);
 
+// ---- the same words within a minute are one note (a Live model's own save, or the route twice)
+{
+  const k2 = createKnowledge({ dir: path.join(TMP, 'k2'), embed: null, home: TMP, now: () => t });
+  const c2 = createCapture({ knowledge: k2, userName: 'Inbal', now: () => t });
+  await c2.handle('note: Buy  Oat milk!');
+  r = await c2.handle('note: buy oat milk');
+  assert.match(r.say, /^Noted/);
+  assert.equal((await k2.list({ source: 'note' })).length, 1, 'normalised text within 60 s is one note');
+  await k2.remember({ text: 'Call the bank', source: 'fact' }); // a model's own save of the same words (a fact)
+  await c2.handle('note: call the bank');
+  assert.equal((await k2.list({ source: 'note' })).length, 1, 'a fact saved by the model a moment ago counts');
+  t += 61_000;
+  await c2.handle('note: buy oat milk');
+  assert.equal((await k2.list({ source: 'note' })).length, 2, 'a minute later it is a new note');
+}
+// remember_fact does not write what the route just saved
+{
+  const { recentDuplicate } = await import('../capture.mjs');
+  const k3 = createKnowledge({ dir: path.join(TMP, 'k3'), embed: null, home: TMP, now: () => t });
+  await k3.remember({ text: 'Dana prefers mornings', source: 'note' });
+  assert.equal(await recentDuplicate(k3, 'dana PREFERS mornings.', t + 1000), true);
+  assert.equal(await recentDuplicate(k3, 'something else', t + 1000), false);
+  assert.equal(await recentDuplicate(k3, 'Dana prefers mornings', t + 90_000), false);
+}
 // ---- failures are said, not hidden
 const full = createCapture({ knowledge: { remember: async () => ({ ok: false, reason: 'My memory is full (5000 items).' }), list: async () => [], search: async () => [], forget: async () => false }, userName: 'Inbal', front: async () => null });
 r = await full.handle('note: anything');

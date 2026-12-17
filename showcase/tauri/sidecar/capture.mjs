@@ -6,6 +6,17 @@
 import { SAFE, checkFact } from './safety.mjs';
 import { redactSensitive } from './sensitive.mjs';
 
+/** Lower-cased words only, so "Buy  oat milk!" and "buy oat milk" are the same text. */
+export const normNote = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** A saved item (a note, or a fact a Live model just wrote) with the same normalised words within the last 60 s, or null. */
+export async function recentMatch(knowledge, text, now = Date.now(), withinMs = 60_000) {
+  try {
+    const n = normNote(text);
+    if (!n) return null;
+    return (await knowledge.list({ limit: 20 })).find((r) => normNote(r.text) === n && now - r.at >= 0 && now - r.at < withinMs) ?? null;
+  } catch { return null; }
+}
+export const recentDuplicate = async (knowledge, text, now, withinMs) => !!(await recentMatch(knowledge, text, now, withinMs));
 export const MAX_NOTE = 1500, PENDING_MS = 60_000, FRONT_MS = 900, SPOKEN = 3;
 const SOURCE = 'note';
 
@@ -13,11 +24,11 @@ const LEAD = /^(?:(?:hey|ok|okay) )?(?:jarvis\s*[,.:!]?\s*)?(?:please\s*[,.:!]?\
 const tidy = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().replace(/^[\s,.:!]+/, '').replace(LEAD, '').replace(LEAD, '').replace(/[,\s]+please[.!]?$/i, '').trim();
 const plain = (text) => tidy(text).toLowerCase().replace(/['’]/g, '').replace(/[.!]+$/, '').trim();
 
+// Only an explicit command at the START of the utterance, with a colon (or "quick note,"): a sentence that merely begins with "note that ..." or
+// "remember that ..." is a request or a fact for the model's own memory tools, not a note.
 const SAVE = [
-  /^note(?: this| that)?(?: down)?\s*[:,]\s*(.+)$/is,        // "note: x", "note this: x", "note this down, x"
-  /^note (?:this|that)(?: down)?\s+(.+)$/is,                  // "note that the build broke"
-  /^(?:make|take|add) a note(?: that| of| to self)?\s*[:,]?\s+(.+)$/is,
-  /^remember that\s+(.+)$/is,                                 // "remember that Dana prefers mornings"
+  /^(?:quick note|jot(?: this| that)? down|(?:make|take|add) a note|note(?: this| that)?(?: down)?)\s*:\s*(.+)$/is, // "note this: x", "note: x", "quick note: x", "jot down: x"
+  /^quick note\s*,\s*(.+)$/is,
 ];
 const FIND = [
   /^what (?:did|have) i (?:note|noted|write down|wrote down|jot down|jotted down)(?: down)?(?: about| on| regarding)\s+(.+?)\??$/i,
@@ -78,6 +89,8 @@ export function createCapture({ knowledge, userName = 'Inbal', front = async () 
     const body = redactSensitive(text), cut = body !== text;
     const app = await where(), proj = (() => { try { const p = String(project() ?? ''); return p && p !== 'everyday' ? appName(p) : ''; } catch { return ''; } })();
     const tags = [SOURCE, app && `app:${app}`, proj && `project:${proj}`].filter(Boolean);
+    const dup = await recentMatch(knowledge, body, now());
+    if (dup) { last = dup.id; return { handled: true, say: 'Noted.' }; } // already written a moment ago (the route twice, or a Live model's own save)
     let id;
     try { id = await knowledge.remember({ text: body, source: SOURCE, tags }); } catch { log('capture', { failed: true }); return fail('save that note'); }
     if (id && typeof id === 'object' && id.ok === false) return { handled: true, say: String(id.reason || 'I could not save that note.') };
