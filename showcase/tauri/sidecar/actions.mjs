@@ -140,7 +140,7 @@ import { execFile } from 'node:child_process';
 const runCmd = (cmd, args, { timeout = 8000 } = {}) => new Promise((res) => execFile(cmd, args, { timeout, maxBuffer: 4 << 20 }, (err, stdout, stderr) => res({ err, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })));
 export const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 /** How long things wait (a test sets these to 0). */
-export const timing = { settle: 700, quitMs: 4000, focusMs: 1500, launchMs: 4000, every: 150, confirmMs: 1000, shotSettle: 150, blankRetry: 300 };
+export const timing = { settle: 700, quitMs: 4000, focusMs: 1500, launchMs: 4000, every: 150, confirmMs: 1000, docsLoadMs: 20_000, docsEvery: 500, docsAfterClick: 400, shotSettle: 150, blankRetry: 300 };
 /** The clipboard. read/info are for putting back what was there; write sets it. */
 export const clipboard = {
   info: async () => (await runCmd('osascript', ['-e', 'clipboard info'])).stdout,
