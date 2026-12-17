@@ -1876,10 +1876,11 @@ function closeSuggestionChip(id) { if (chipFor.delete(id)) ui({ kind: 'suggest_c
 const suggestions = createSuggestions({
   showChip: showSuggestionChip, notify: (m) => send(m), speak: (t) => speakLine(t, 'happy'), run: (task) => enqueue(task),
   onDismiss: (id) => { try { proactive.dismissId(id); } catch { /* never breaks */ } },
+  spend: (id) => proactive.markTold([id]), expire: (id) => { try { proactive.dismissId(id); } catch { /* never breaks */ } }, // spent only once the chip was shown (the overlay's ack) or read aloud
 });
 let lastSuggestion = null;
 const proactiveDesk = newsDesk({
-  gates: () => proactiveGates(deskGates(), { live: live.on, processing: voiceProcessing }), news: () => { if (!config.onboarded) return []; const n = proactive.news(); if (n[0]) lastSuggestion = n[0]; return n; }, markTold: (ids) => proactive.markTold(ids),
+  gates: () => proactiveGates(deskGates(), { live: live.on, processing: voiceProcessing }), news: () => { if (!config.onboarded) return []; const n = proactive.news().filter((x) => !suggestions.hold(x.id)); if (n[0]) lastSuggestion = n[0]; return n; }, markTold: () => {} /* spent on the overlay's ack, not here */,
   enqueue: () => {}, say: (text) => { if (lastSuggestion) suggestions.deliver({ ...lastSuggestion, text }, { live: live.on }); }, signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
 });
 // Looking again: shortly after start, then every minute, one at a time (the desk above only says what this finds).
@@ -3652,7 +3653,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'agent_folder') agents.openFolder(String(m.id), { files: m.files === true }).catch((e) => console.error('agent folder', e));
   else if (m.type === 'agent_dismiss') agents.dismiss(String(m.id));
   else if (m.type === 'home_pos') { const dx = Math.round(Number(m.dx)), dy = Math.round(Number(m.dy)); if (Number.isFinite(dx) && Number.isFinite(dy) && Math.abs(dx) < 20000 && Math.abs(dy) < 20000) { config.homePos = dx || dy ? { dx, dy } : null; saveConfig(); } }
-  else if (m.type === 'suggestion_answer' || m.type === 'proactive_accept' || m.type === 'proactive_dismiss') handleSuggestionMessage(m, suggestions, closeSuggestionChip); // a chip's click, or a click on the app's notification
+  else if (m.type === 'suggestion_answer' || m.type === 'suggestion_shown' || m.type === 'suggestion_declined' || m.type === 'proactive_accept' || m.type === 'proactive_dismiss') handleSuggestionMessage(m, suggestions, closeSuggestionChip); // a chip's click, or a click on the app's notification
   else if (m.type === 'notch_copy') { const t = typeof m.text === 'string' ? m.text.slice(0, 50_000) : ''; if (t.trim()) copyText(t, shellCall).catch(() => {}); } // the capsule's Copy chip: pbcopy through stdin, the text is never logged
   else if (m.type === 'agent_copy') { const t = agents.statusText(String(m.id)); if (t) copyText(t, shellCall).catch(() => {}); }
 }).on('close', () => {

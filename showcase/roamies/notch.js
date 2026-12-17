@@ -961,6 +961,7 @@
     prompt(question, choices, onChoose, { keys = true, label = 'Confirm', quiet = false, onGone = null } = {}) {
       if (closing()) fresh();
       const me = { onChoose, onGone };
+      const back = quiet && st.open && !closing() && st.mode === 'listen' ? 'listen' : null; // where a chip's end returns to
       st.prompt = me; st.lingerAt = 0; st.folded = false; st.work = null;
       unrate();
       st.reply = st.text; // the reply so far comes back once it's answered
@@ -989,6 +990,7 @@
           st.prompt = null; choicesEl.hidden = true;
           st.text = st.reply ?? ''; st.reply = null; render();
           if (R.notch._busy?.()) R.notch.think();
+          else if (quiet && !st.text && back) { setMode('listen', 'Listening'); render(); }
           else if (quiet && !st.text) settle(); // a chip's end is not a turn: no "didn't catch an answer", no announcement; the mission label or the notch comes back
           else R.notch.done({ speech: st.speech });
         },
@@ -997,8 +999,10 @@
     },
     // A proactive suggestion: the same chip as prompt(), but only when the capsule is idle (never over a turn, a reply or a question), with no key hints:
     // it takes no keyboard focus, so Y and N are not its answers. null when it declines.
+    // Live's idle listen state (the mic open between turns, nothing heard yet, nothing on screen) takes it too, and goes back to listening when it ends.
     suggest(question, choices, onChoose, onGone) {
-      if (st.prompt || R.notch._busy?.() || (st.open && !closing() && (st.text || st.mode !== 'done'))) return null;
+      const idleListen = st.open && !closing() && st.mode === 'listen' && !st.text && !st.heard && !st.work;
+      if (st.prompt || R.notch._busy?.() || (st.open && !closing() && !idleListen && (st.text || st.mode !== 'done'))) return null;
       return R.notch.prompt(question, choices, onChoose, { keys: false, label: 'Suggestion', quiet: true, onGone });
     },
     // Closing for real (Esc, hiding it, switching it off) passes force; any other close while a mission runs goes

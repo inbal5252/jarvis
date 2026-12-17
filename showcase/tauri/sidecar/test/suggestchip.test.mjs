@@ -20,7 +20,8 @@ const ctx = { window, Roamie: window.Roamie, document: any(), navigator: { platf
   matchMedia: () => ({ matches: false, addEventListener: noop }), innerWidth: 1512, innerHeight: 982, devicePixelRatio: 2, Path2D: any(), Image: any() };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(new URL('../../../roamies/host.js', import.meta.url), 'utf8'), ctx, { filename: 'host.js' });
-const sent = () => invoked.filter(([c]) => c === 'sidecar_send').map(([, a]) => JSON.parse(JSON.stringify(a.msg)));
+const sentAll = () => invoked.filter(([c]) => c === 'sidecar_send').map(([, a]) => JSON.parse(JSON.stringify(a.msg)));
+const sent = () => sentAll().filter((m) => !/^suggestion_(shown|declined)$/.test(m.type)); // the acks have their own checks below and in chipack.test.mjs
 
 // the sidecar side, real
 const runs = [], dismissed = [], closed = [];
@@ -37,7 +38,7 @@ assert.ok(!invoked.some(([c]) => c === 'set_typing'), 'no keyboard focus is take
 assert.ok(!calls.some((c) => c[0] === 'prompt' || c[0] === 'close'), 'not the ask card, and nothing on screen is closed');
 // a typed y/n goes nowhere: there is no ask open for the hidden field to answer
 const field = ctx.document; // the hidden field only answers an open ask
-assert.deepEqual(sent(), [], 'nothing is sent until a click');
+assert.deepEqual(sent(), [], 'nothing is sent until a click'); assert.deepEqual(sentAll(), [{ type: 'suggestion_shown', id: job.id }], 'only the ack that it was shown');
 
 // C1: the real click on "Do it" -> the message host.js sends -> the sidecar handler -> the stored task, once
 offered.onChoose(0);
@@ -61,10 +62,13 @@ const S2 = createSuggestions({ showChip: noop, notify: noop, speak: noop, run: (
 S2.deliver({ id: 'n1', text: 't', task: 'Task N.' }, { live: true });
 assert.equal(handleSuggestionMessage({ type: 'proactive_accept', id: 'n1' }, S2, noop), true); assert.equal(runs.at(-1), 'Task N.');
 
+// an OK chip has nothing to run (accept is false), but it was answered: its id is not kept (sidekick's chipFor)
+const S3 = createSuggestions({ showChip: noop, notify: noop, speak: noop, run: noop }); S3.deliver({ id: 'ok1', text: 'Note.' }, { live: true });
+const closedOk = []; assert.equal(handleSuggestionMessage({ type: 'suggestion_answer', id: 'ok1', action: 'accept' }, S3, (id) => closedOk.push(id)), false); assert.deepEqual(closedOk, ['ok1'], 'the chip id is cleared after an OK answer');
 // a capsule that is busy (a reply, a turn) declines: nothing shown, nothing sent, the notification path still works
 invoked.length = 0; notch.suggest = () => null;
 window.__roamieHost({ kind: 'suggest', id: 'z', text: 'x', choices: ['Do it', 'Not now'] });
-assert.deepEqual(sent(), []);
+assert.deepEqual(sent(), []); assert.deepEqual(sentAll(), [{ type: 'suggestion_declined', id: 'z' }], 'declined, so the sidecar keeps it queued');
 // the sidecar can take it back (accepted from the notification)
 notch.suggest = (q, c, f) => { offered = { f, closed: false }; return { close: () => { offered.closed = true; } }; };
 window.__roamieHost({ kind: 'suggest', id: 'y', text: 'x', choices: ['OK', 'Not now'] });
