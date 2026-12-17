@@ -889,7 +889,7 @@ agents.onEnd((a) => {
     if (a?.state !== 'failed' || !a.reasonFull || !a.model?.provider) return;
     const lim = limitFrom(new Error(a.reasonFull));
     // A mission waits out a short per-minute limit itself and marks the model only if that fails (orchestrator.mjs).
-    if (lim?.kind === 'limit' && lim.model && !(a.mission && lim.perMinute)) limits.mark(`${a.model.provider}:${lim.model}`, lim.until, 'limit');
+    if (lim?.kind === 'limit' && lim.model && !(a.mission && lim.perMinute)) for (const m of new Set([lim.model, a.model.model])) limits.mark(`${a.model.provider}:${m}`, lim.until, 'limit'); // the model named in the error and the one it ran on
   } catch { /* marking is best effort */ }
 });
 const orchestrator = createOrchestrator({

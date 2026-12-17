@@ -49,4 +49,17 @@ const order = [{ provider: 'gemini', spec: 'gemini:gemini-3.6-flash' }, { provid
 assert.equal(firstFree(order, lim).pick.spec, 'gemini:gemini-3.5-flash-lite');
 lim.mark('gemini:gemini-3.5-flash-lite', now + 90_000);
 assert.equal(firstFree(order, lim).pick, null);
+
+// I1: a PerDay quotaId anywhere in the body wins over a retryDelay, even after a PerMinute violation; daily means midnight Pacific, never a wait
+const BOTH = 'Gemini API error (429): {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateContentInputTokensPerModelPerMinute-FreeTier","quotaDimensions":{"model":"gemini-3.6-flash"}},{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier","quotaDimensions":{"model":"gemini-3.6-flash"},"quotaValue":"20"}]},{"retryDelay":"21s"}]}} Free Tier';
+const DAY21 = DAILY.replace('"quotaValue":"20"}]}', '"quotaValue":"20"}]},{"retryDelay":"21s"}');
+for (const body of [BOTH, DAY21]) {
+  const qd = quotaFrom(body); assert.equal(qd.perDay, true); assert.equal(qd.perMinute, false);
+  const ld = limitFrom(new Error(body), now); assert.equal(ld.kind, 'limit'); assert.equal(ld.until, now + 27_800_000, 'midnight Pacific (16:16:40 PST at this clock)'); assert.equal(ld.perMinute, false);
+  const rd = classifyFailure({ state: 'failed', reason: 'x', reasonFull: body, label: 'scout' });
+  assert.equal(rd.kind, 'limit'); assert.equal(rd.modelLimited, true); assert.equal(rd.waitMs, undefined); assert.equal(nextAction(rd, 1), 'switch_model');
+}
+// M3: another provider's quota body never gets per-model treatment
+const OAI = 'You exceeded your current quota (insufficient_quota). {"error":{"type":"insufficient_quota","param":null,"model":"gpt-5"}} 429';
+assert.equal(quotaFrom(OAI), null); assert.equal(limitFrom(new Error(OAI), now).model, undefined);
 console.log('quota ok');

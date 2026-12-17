@@ -318,7 +318,8 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
             action = report.modelLimited ? 'switch_model' : 'give_up';
           }
           if (action === 'switch_model' && quota) {
-            try { quota.mark({ provider: end.model?.provider ?? 'gemini', model: report.model, until: report.until }); } catch { /* the mark is best effort */ }
+            // The model named in the error and the one the agent really ran on (an alias would otherwise hide the second).
+            for (const m of new Set([report.model, end.model?.model].filter(Boolean))) { try { quota.mark({ provider: end.model?.provider ?? 'gemini', model: m, until: report.until }); } catch { /* the mark is best effort */ } }
             let av = { ok: true };
             try { av = quota.available(step.agent) ?? av; } catch { /* unknown: carry on */ }
             if (!av.ok) {

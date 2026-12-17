@@ -83,4 +83,20 @@ const mk = (agents, o = {}) => createOrchestrator({ agents, crewFor: (id) => cre
   const out = await mk(ag).run('obj');
   assert.equal(out.status, 'failed'); assert.equal(ag.starts.length, 1); assert.equal(out.steps.s1.status, 'failed');
 }
+
+// I1 in the orchestrator: a daily limit that still carries a retryDelay never waits, and the pause line carries the real reset (not "in 30 seconds")
+{
+  const BOTH = DAILY.replace('"quotaValue":"20"}]}', '"quotaValue":"20"}]},{"retryDelay":"21s"}');
+  const sleeps = [], ag = fakeAgents(() => fail(BOTH));
+  const out = await mk(ag, { sleep: async (ms) => { sleeps.push(ms); }, quota: { mark() {}, available: () => ({ ok: false, until: null }) } }).run('obj');
+  assert.equal(sleeps.length, 0, 'no wait for a daily limit'); assert.equal(ag.starts.length, 1);
+  assert.ok(out.paused.until > Date.now() + 60_000, 'the reset is midnight Pacific, not retryDelay');
+}
+// M2: the model the agent actually ran on is marked too (an alias in the body does not hide it)
+{
+  const marks = [], ag = fakeAgents((a, x, i) => (i === 1 ? fail(DAILY) : ok(i)));
+  const orig = ag.start; ag.start = async (args) => { const a = await orig(args); a.model = { provider: 'gemini', model: 'gemini-3.6-flash-latest' }; return a; };
+  const out = await mk(ag, { quota: { mark: (m) => marks.push(m.model), available: () => ({ ok: true }) } }).run('obj');
+  assert.equal(out.status, 'done'); assert.deepEqual(marks.sort(), ['gemini-3.6-flash', 'gemini-3.6-flash-latest']);
+}
 console.log('quotaorch ok');
