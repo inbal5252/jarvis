@@ -97,7 +97,7 @@ assert.match(src, /liveTokens: \(id\) => \{[^]*createTokenCarry\(\)[^]*agents\.l
   assert.equal(asked, 3);
 }
 // the config line that feeds it
-assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id, \{ \.\.\.q, skipAllow: !!config\.allowActions && !!config\.skipAllow \}, s\)/);
+assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id, \{ \.\.\.q, skipAllow: !!config\.allowActions && !!config\.skipAllow, phone: a\.origin === 'phone' \|\| phoneGate\.suspicious\(\) \}, s\)/);
 
 // ---- voice stop: order in onVoice, and the helper itself
 {
@@ -125,7 +125,7 @@ assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id,
 {
   assert.match(src, /if \(liveOut\) liveHeardHook\(heardLive\);\n\s+doneWriting\(\);/);
   const say = []; const answers = []; let stopped = 0;
-  const make = (missions) => runInNewContext(`${section('function liveHeardHook(heard) {', 'tools.push(...agents.tools);')}\nliveHeardHook`, { isMissionStop, captureRoute: () => false, focusRoute: () => false, wrapRoute: () => false, deadlineRoute: () => false, proactiveByVoice: () => false, isBriefingRequest: () => false, briefNow() {}, missions, voiceAsks: { answer: (t) => answers.push(t) }, say: (t) => say.push(t) });
+  const make = (missions) => runInNewContext(`${section('function liveHeardHook(heard) {', 'tools.push(...agents.tools);')}\nliveHeardHook`, { isMissionStop, captureRoute: () => false, focusRoute: () => false, wrapRoute: () => false, deadlineRoute: () => false, phoneRoute: () => false, readRoute: () => false, proactiveByVoice: () => false, isBriefingRequest: () => false, briefNow() {}, missions, voiceAsks: { answer: (t) => answers.push(t) }, say: (t) => say.push(t) });
   const idle = make({ stop: () => { stopped++; return false; }, awaitingApproval: () => false });
   idle('yes'); idle('stop the mission'); idle('');
   assert.deepEqual(answers, [], 'a yes is not passed on while no mission is waiting');
@@ -179,7 +179,7 @@ assert.match(section('async function healthReport()', 'tools.push(...createMissi
 console.log('missionwiring tests: passed');
 
 // ---- M2: the end of a mission is told by the chat when it can, by a plain line otherwise, and is never dropped
-assert.match(src, /enqueue\(deliveryText\(state, userName\), \{ news: \[`mission-end:\$\{state\.id\}`\] \}\)/);
+assert.match(src, /enqueue\(deliveryText\(state, userName\), \{ news: \[`mission-end:\$\{state\.id\}`\], suspect: state\.origin === .phone. \}\)/);
 assert.match(src, /!onLiveModel\(\)\) enqueue\(deliveryText/, 'a Live model gets the plain line, not a system turn into a socket that may be closed');
 assert.doesNotMatch(src, /missions\.markEndTold\(String\(id\)\.slice\(12\)\)/, 'a turn STARTING does not mark the end told (I-1)');
 {

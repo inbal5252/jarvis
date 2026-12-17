@@ -1,6 +1,7 @@
 // Sidekick storage: conversation sessions and the commitments memory, under ~/Roamies/Data/ (datadir.mjs).
 // Writes are atomic (temp file, fsync, rename) and serialised per file, files are private (0600),
 // and a file that fails to parse is kept aside as *.corrupt-<time> instead of being overwritten.
+import { currentOrigin } from './origin.mjs';
 import { dataPaths, roamiesDir } from './datadir.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -430,7 +431,7 @@ export async function clearFinished(now = Date.now()) {
  *  time, the first one of the series. A repeating reminder moves on to its next time each time it fires; a repeating
  *  commitment moves on when it's marked done. Dropping either ends the series. */
 export async function addCommitment(text, dueMs, kind = 'commitment', repeat = null, { important = false } = {}) {
-  const c = { id: newId('c'), text: String(text).trim().slice(0, 200), due: dueMs ?? null, createdAt: Date.now(), status: 'open', remindedAt: null, kind: kind === 'reminder' ? 'reminder' : 'commitment', ...(important ? { important: true } : {}) };
+  const c = { id: newId('c'), text: String(text).trim().slice(0, 200), due: dueMs ?? null, createdAt: Date.now(), status: 'open', remindedAt: null, kind: kind === 'reminder' ? 'reminder' : 'commitment', ...(important ? { important: true } : {}), ...(currentOrigin() ? { origin: 'phone' } : {}) };
   const r = repeat ? parseRepeat(repeat) : null;
   if (r && c.due != null) {
     c.repeat = r.spec; c.repeatFrom = c.due;

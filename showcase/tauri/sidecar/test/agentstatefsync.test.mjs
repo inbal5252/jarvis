@@ -1,0 +1,22 @@
+// Round 4, M5: the agent state file is flushed to disk before it is renamed into place (atomic AND durable), and it still behaves as before.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+const TMP = fs.mkdtempSync('/tmp/fsync-');
+process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
+const { writeAgentState } = await import('../agents.mjs');
+const calls = [];
+const realOpen = fs.promises.open;
+fs.promises.open = async (...a) => { const h = await realOpen(...a); const sync = h.sync.bind(h); h.sync = async () => { calls.push(['sync', path.basename(String(a[0]))]); return sync(); }; return h; };
+const realRename = fs.promises.rename;
+fs.promises.rename = async (from, to) => { calls.push(['rename', path.basename(String(to))]); return realRename(from, to); };
+const file = path.join(TMP, '.agent.json');
+await writeAgentState(file, { n: 1, big: 'x'.repeat(50000) });
+await writeAgentState(file, { n: 2 });
+fs.promises.open = realOpen; fs.promises.rename = realRename;
+assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { n: 2 }, 'the last write wins and the file is whole');
+assert.deepEqual(calls.map((c) => c[0]), ['sync', 'rename', 'sync', 'rename'], 'each write is flushed to disk before it is renamed into place');
+assert.deepEqual(fs.readdirSync(TMP), ['.agent.json'], 'no temp file is left behind');
+const bad = writeAgentState(path.join(TMP, 'nope', 'x.json'), { a: 1 });
+await assert.rejects(bad); assert.deepEqual(fs.readdirSync(TMP), ['.agent.json'], 'a failed write leaves nothing');
+console.log('agentstatefsync tests: passed');

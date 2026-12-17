@@ -219,9 +219,10 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
   // A call to a connection that is not there or is switched off: the error also says, in plain words, what is missing (capabilities.recommend).
   const gone = (server) => { if (!onMissing) return false; try { if (!mcp.has(server)) return true; return mcp.status?.().find((s) => s.name === server)?.enabled === false; } catch { return false; } };
   const named = async (server, fn) => { try { return await fn(); } catch (e) { if (gone(server)) { let h = ''; try { h = onMissing(server) ?? ''; } catch {} throw new Error(h ? `${e.message} ${h}` : e.message); } throw e; } };
-  const confirm = async (question, ctx, always = false) => {
+  // `full`: the question clips long arguments, so the whole call travels with it (the phone approval shows and binds all of it; the Mac's prompt drops it).
+  const confirm = async (question, ctx, always = false, full = '') => {
     if (!always && skipAllow()) return true;
-    return isYes(await ask({ placeholder: question, choices: ['Allow', "Don't allow"], ...(always ? { always: true } : {}) }, ctx?.signal));
+    return isYes(await ask({ placeholder: question, choices: ['Allow', "Don't allow"], ...(always ? { always: true } : {}), ...(full ? { command: String(full).slice(0, 4000) } : {}) }, ctx?.signal));
   };
   const askKey = async (label, server, ctx) => {
     const v = await ask({ prompt: `Paste the ${label} for ${server} (kept in your ${keyStore}, never in the chat)`, placeholder: label, mask: true }, ctx?.signal);
@@ -309,7 +310,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);
         // Always allow covers a connection's ordinary tools; the ones that delete, send or pay (v.always) still ask.
         // v.marker (Gmail, Calendar, Spotify) puts the approval class in words right after the tool name, where the arguments can't forge it.
-        if (v.level !== 'safe' && !(trusted(server) && !v.always) && !(await confirm(`${server}: ${tool}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
+        if (v.level !== 'safe' && !(trusted(server) && !v.always) && !(await confirm(`${server}: ${tool}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always, JSON.stringify(parsed)))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
         let out;
         try { out = await t.execute(parsed, ctx); } catch (e) { const why = explainError?.(server, e); if (why) throw new Error(why); throw e; }
         // What mail, a calendar or a playlist says is data about them. It is said so, in the result, every time.

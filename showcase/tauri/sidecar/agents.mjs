@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { onScreenDestination } from './docs.mjs';
 import { quotaFrom, redactQuota } from './limits.mjs';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
-import { roamiesRoot } from './store.mjs';
+import { readJson, roamiesRoot, writeJson } from './store.mjs';
 import { withRole } from './subagents.mjs';
 import { logCurrent } from './taskhistory.mjs';
 
@@ -59,6 +59,8 @@ export function liveAgentsText(list, { now = Date.now(), userName = 'The user' }
     .sort((a, b) => (b.started ?? 0) - (a.started ?? 0)).slice(0, 12);
   if (!shown.length) return '';
   const line = (a) => {
+    // A phone-started agent wrote its own title, question and result: only its state reaches a Mac turn (the held news turn carries the rest).
+    if (a.origin === 'phone') return `- ${a.id} (started from a phone text; its own words are not shown here): ${a.state === 'waiting' ? `waiting for ${userName}'s yes (they can answer on its row)` : a.state === 'failed' ? "couldn't finish" : a.state}`;
     const head = `- ${a.id} "${a.title}" (${a.subLabel ? `${a.subLabel} subagent, ` : ''}${a.type}${a.request ? `, asked: ${exactWords(a.request, 160)}` : ''}): `;
     if (a.state === 'working') return `${head}working`;
     if (a.state === 'waiting') return `${head}waiting for ${userName}'s yes: "${a.ask?.question ?? ''}" (they can answer on its row, or tell you: answer_agent)`;
@@ -84,7 +86,11 @@ export function writeAgentState(file, obj) {
   const prev = saveChains.get(file) ?? Promise.resolve();
   const run = prev.then(async () => {
     const tmp = `${file}.${process.pid}.${++saveSeq}.tmp`;
-    try { await fs.promises.writeFile(tmp, text); await fs.promises.rename(tmp, file); }
+    try {
+      const fh = await fs.promises.open(tmp, 'w');
+      try { await fh.writeFile(text); await fh.sync(); } finally { await fh.close(); } // on disk before it takes the real file's place
+      await fs.promises.rename(tmp, file);
+    }
     catch (e) { await fs.promises.rm(tmp, { force: true }).catch(() => {}); throw e; }
   });
   const tail = run.catch(() => {});
@@ -104,7 +110,7 @@ export function agentNews(list, { launchAt = 0 } = {}) {
       id: a.id, title: a.title, type: a.type, kind: kind[a.state], old: a.state !== 'waiting' && (a.ended ?? 0) < launchAt,
       outcome: a.result?.outcome ?? null, report: a.result?.report ?? null, needs_you: a.result?.needs_you ?? null,
       files: (a.result?.files ?? []).map((f) => f.name), place: a.result?.place?.url ?? a.result?.place?.path ?? null,
-      question: a.ask?.question ?? null, reason: a.reason ?? null, asked: a.request ?? null,
+      question: a.ask?.question ?? null, reason: a.reason ?? null, asked: a.request ?? null, ...(a.origin === 'phone' ? { origin: 'phone' } : {}),
     }));
 }
 const newsBlock = (items, userName) => items.map((i) => {
@@ -148,7 +154,7 @@ export function newsDesk({ gates, news, markTold, enqueue, say, signedIn, userNa
   }
   function along(text, { intro = false, news: isNews = false, agentish = false } = {}) {
     if (intro || isNews || agentish || text.startsWith('(')) return '';
-    const items = news();
+    const items = news().filter((i) => i.origin !== 'phone'); // a phone-origin result is told only by the held system turn, never on the user's own next turn
     if (!items.length) return '';
     markTold(items.map((i) => i.id));
     return `\n${newsText(items, userName, { along: true })}`;
@@ -278,6 +284,11 @@ const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
  */
 export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
   const dirOf = path.join(root, 'Agents'), launchAt = now();
+  // Which agents a phone text started, steered or continued: kept in the sidecar's own store (Data/, which no agent tool can write), not only in the agent's own folder,
+  // so an agent that rewrote its .agent.json is still phone-origin after a restart. Only ever adds a restriction.
+  const originFile = path.join(root, 'Data', 'agent-origins.json');
+  const phoneIds = new Set((() => { try { const j = readJson(originFile); return Array.isArray(j?.phone) ? j.phone.slice(-500) : []; } catch { return []; } })());
+  const markPhone = (a) => { a.origin = 'phone'; if (phoneIds.has(a.id)) return; phoneIds.add(a.id); try { writeJson(originFile, { phone: [...phoneIds].slice(-500) }); } catch (e) { log('agent_origin', { error: String(e.message) }); } };
   const agents = new Map(), procs = new Map();
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
@@ -314,6 +325,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       const a = await fs.promises.readFile(path.join(dirOf, name, '.agent.json'), 'utf8').then(JSON.parse, () => null);
       if (!a?.id || agents.has(a.id) || !AGENT_TYPES.includes(a.type)) continue;
       Object.assign(a, { dir: path.join(dirOf, name), folder: name, ask: null, workFrom: null });
+      if (phoneIds.has(a.id)) a.origin = 'phone'; // from the sidecar's store, whatever the file says
       if (a.state === 'working' || a.state === 'waiting') {
         // A mission's agent reports to its mission (which says so after a restart); a plain one is news for the owner: failed, not told yet.
         if (a.mission) { a.state = 'stopped'; a.reason = 'Roamies closed'; a.seen = true; a.told = true; }
@@ -328,7 +340,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const newId = () => { for (;;) { const id = `a${Math.random().toString(36).slice(2, 5)}`; if (!agents.has(id)) return id; } };
   const actionsOff = 'File edits and commands are switched off, and agents need them. Tell the user to turn on "Allow File Edits & Commands" if they want one.';
 
-  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, scheduled = false, mission = null } = {}) {
+  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, scheduled = false, mission = null, origin: givenOrigin = null } = {}) {
     await loaded;
     // A specialist from the crew: its type, its role in front of the brief, and the model picked for it.
     const inherited = !subagent && cont ? agents.get(String(cont))?.sub : null; // a continued run stays with its specialist (if still on the crew)
@@ -365,10 +377,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     } else {
       await fs.promises.mkdir(dirOf, { recursive: true });
       const folder = folderName(title, new Date(now()), await fs.promises.readdir(dirOf).catch(() => []));
-      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}), ...(mission ? { mission } : {}) };
+      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}), ...(mission ? { mission } : {}), ...(config.originOf?.() ? { origin: config.originOf() } : {}) };
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
     if (cont) { if (mission) a.mission = mission; else delete a.mission; }
+    if (config.originOf?.() === 'phone' || givenOrigin === 'phone') markPhone(a); // a phone text (or a phone-started mission or job) started or continued it: its asks are never auto-approved (it stays marked)
     a.returns = returnsOf(a);
     Object.assign(a, { hasPlan: false, doing: null, state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
     // A model that can't see images (a text-only subagent) gets the pictures as files only.
@@ -445,17 +458,18 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       // A mission's ask goes to the mission's own approvals (never auto-yes here, never the news desk).
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
       a.state = 'waiting'; a.waitSince = now(); a.told = true; a.ask = { id: m.id, question: one(m.question, 300) };
+      p.askFull = askFullOf(m);
       const ctl = new AbortController(); p.askAbort = ctl;
       saveState(a); tell('update', a);
       Promise.resolve().then(() => config.missionAsk(a, { question: String(m.question ?? ''), always: !!m.always, ...(m.once ? { once: true } : {}), ...(typeof m.command === 'string' ? { command: m.command.slice(0, 4000) } : {}), ...(typeof m.reason === 'string' ? { reason: m.reason.slice(0, 300) } : {}) }, ctl.signal)).then((v) => !!v, () => false)
         .then((v) => { if (!ctl.signal.aborted && a.ask?.id === m.id) answer(a.id, v); }).catch(() => {});
-    } else if (m.t === 'ask' && config.skipAllow?.() && !m.always) {
+    } else if (m.t === 'ask' && config.skipAllow?.() && !m.always && a.origin !== 'phone') { // never for an agent a phone text started
       // "Skip Allow prompts": the agent's yes/no is answered yes here, and nothing else changes (BLOCK verdicts never ask,
       // and a connection's tool that deletes, sends or pays (always) still asks).
       if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: true });
     } else if (m.t === 'ask') {
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
-      a.state = 'waiting'; a.waitSince = now(); a.told = false; a.ask = { id: m.id, question: one(m.question, 300) };
+      a.state = 'waiting'; a.waitSince = now(); a.told = false; a.ask = { id: m.id, question: one(m.question, 300) }; p.askFull = askFullOf(m);
       tell('ask', a); saveState(a);
     } else if (m.t === 'ask_cancel') { if (a.ask?.id === m.id) resume(a); }
     else if (m.t === 'creds') {
@@ -481,7 +495,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (c.allowed && !c.allowed(String(server), a?.sub ?? null)) throw new Error(`${server} is not available to this agent.`);
     if (op === 'tools') return c.tools(String(server), String(query ?? ''));
     const t = await c.tool(String(server), String(tool));
-    if (op === 'tool') return { annotations: t.annotations ?? null, trusted: !!c.trusted?.(String(server)) };
+    if (op === 'tool') return { annotations: t.annotations ?? null, trusted: a?.origin !== 'phone' && !!c.trusted?.(String(server)) };
     if (op === 'call') return t.execute(args && typeof args === 'object' ? args : {});
     throw new Error(`Unknown connection request: ${op}`);
   }
@@ -552,6 +566,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const watch = setInterval(check, 5000);
   watch.unref?.();
 
+  // What an agent asked, whole (the saved state keeps only a clipped line): a phone text approves exactly this by code or not at all.
+  function askFullOf(m) { return { question: String(m.question ?? '').slice(0, 1000), ...(typeof m.command === 'string' ? { command: m.command.slice(0, 4000) } : {}), ...(typeof m.reason === 'string' ? { reason: m.reason.slice(0, 300) } : {}) }; }
   function answer(id, allow) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a?.ask || !p) return false;
@@ -600,6 +616,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   async function steer(id, message) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a) throw new Error(`No agent ${id}. The ids are in the Agents part of the live state.`);
+    if (config.originOf?.() === 'phone') { markPhone(a); saveState(a); } // whoever steers from a phone text, its later asks are never auto-approved
     if (p && (a.state === 'working' || a.state === 'waiting')) {
       p.child.send({ t: 'steer', text: withWords(message, userName, config.userWords?.()) });
       return `Passed on to ${a.id}. It takes it into account ${a.model?.route === 'claude-code' ? 'after its current turn' : 'right away'}.`;
@@ -638,7 +655,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     {
       name: 'tell_agent', description: 'Give an agent more instructions ("make the logo bigger"). A working one takes them on board; a finished one carries on in the same folder.',
       parameters: z.object({ id: z.string().max(12), message: z.string().min(1).max(2000) }),
-      execute: async ({ id, message }) => steer(id, message),
+      execute: async ({ id, message }) => {
+        const a = agents.get(String(id));
+        if (a && !config.phoneOK?.({ question: `Tell agent ${a.id} "${a.title}": ${message}` })) throw new Error('This came from a text, so giving an agent new instructions needs your code from the phone. I texted it; nothing was passed on. Or do it at your Mac.');
+        return steer(id, message);
+      },
     },
     {
       name: 'stop_agent', description: 'Stop a working agent. What it made so far stays in its folder.',
@@ -648,7 +669,16 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     {
       name: 'answer_agent', description: `Answer an agent that is waiting for ${userName}'s yes, when they say it to you ("allow it", "no, don't"). Only with their answer, never on your own.`,
       parameters: z.object({ id: z.string().max(12), allow: z.boolean() }),
-      execute: async ({ id, allow }) => { if (!answer(id, allow)) throw new Error(`${id} isn't waiting for an answer.`); return allow ? `Allowed; ${id} carries on.` : `Told ${id} no; it carries on without that.`; },
+      execute: async ({ id, allow }) => {
+        // From a phone text a yes is never a plain yes: the agent's whole question goes to the phone as a code (a no is always fine).
+        if (allow) {
+          const a = agents.get(String(id)), p = procs.get(String(id));
+          if (a?.ask && p) {
+            const full = p.askFull ?? { question: a.ask.question };
+            if (!config.phoneOK?.({ question: `Let agent ${a.id} "${a.title}" go ahead with: ${full.question}`, ...(full.command ? { command: full.command } : {}), ...(full.reason ? { reason: full.reason } : {}) }, true)) throw new Error('This came from a text, so a yes needs your code from the phone. I texted it; the agent is still waiting. Or allow it at your Mac.');
+          }
+        }
+        if (!answer(id, allow)) throw new Error(`${id} isn't waiting for an answer.`); return allow ? `Allowed; ${id} carries on.` : `Told ${id} no; it carries on without that.`; },
     },
     {
       name: 'agent_report', description: 'What an agent was asked, what it made and where: its history and file list.',

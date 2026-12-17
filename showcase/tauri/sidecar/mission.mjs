@@ -120,7 +120,7 @@ const TASK_STATUS = { done: 'done', partial: 'failed', failed: 'failed', stopped
 export function createMissions({
   orchestrator, approvals, startTask, logEvent = async () => {}, finishTask = async () => {},
   store = defaultStore(), saveMission = defaultSave, loadMissions = defaultLoad,
-  liveTokens = () => ({ in: 0, out: 0 }), deliver = () => {}, now = Date.now, onStatus = () => {},
+  originOf = () => null, liveTokens = () => ({ in: 0, out: 0 }), deliver = () => {}, now = Date.now, onStatus = () => {},
   setTimer = (fn, ms) => { const h = setInterval(fn, ms); h.unref?.(); return h; }, clearTimer = (h) => clearInterval(h),
   delay = (fn, ms) => { const h = setTimeout(fn, ms); h.unref?.(); return h; }, clearDelay = (h) => clearTimeout(h),
 } = {}) {
@@ -299,7 +299,9 @@ export function createMissions({
   }
 
   // ---- start
-  function start(objective, { byVoice = false, workspaceId, unattended = false, onEnd = null } = {}) {
+  function start(objective, { byVoice = false, workspaceId, unattended = false, onEnd = null, origin: given = null } = {}) {
+    let origin = given; try { origin ??= originOf(); } catch { origin = 'phone'; } // read now, inside the turn that asks: the planner and every agent start later
+    origin = origin === 'phone' ? 'phone' : null;
     const text = clean(objective);
     if (cur) return { refused: "A mission is already running. Say 'stop the mission' first if you want a different one." };
     if (text.length < MIN_OBJECTIVE) return { refused: 'Tell me a bit more about what the mission should do.' };
@@ -312,11 +314,11 @@ export function createMissions({
     day.missions += 1; writeDay(day);
 
     const id = `m-${randomBytes(2).toString('hex')}`;
-    const state = { id, taskId, objective: text, status: 'planning', startedAt: now(), endedAt: null, outcome: null, approvals: [], tokens: { in: 0, out: 0 }, stopReason: null, byVoice: !!byVoice, unattended: !!unattended, held: [], steps: { total: 0, done: 0 } };
+    const state = { id, taskId, objective: text, status: 'planning', startedAt: now(), endedAt: null, outcome: null, approvals: [], tokens: { in: 0, out: 0 }, stopReason: null, byVoice: !!byVoice, ...(origin ? { origin } : {}), unattended: !!unattended, held: [], steps: { total: 0, done: 0 } };
     const ctl = new AbortController();
     awaiting = false; // a flag set while nothing ran must not leak into this mission
     cur = { state, ctl, timer: null, forceTimer: null, stopReason: null, force: null, finalized: false, lastStepAt: null, stepsTotal: 0, onEnd: typeof onEnd === 'function' ? onEnd : null };
-    try { approvals.begin(id, { unattended: !!unattended }); } catch (e) { warn('beginning approvals failed', e); }
+    try { approvals.begin(id, { unattended: !!unattended, origin }); } catch (e) { warn('beginning approvals failed', e); }
     cur.timer = setTimer(tick, TICK_MS);
     save(state);
     status(cur, 'start', 'Planning the mission');
@@ -325,7 +327,7 @@ export function createMissions({
     const forced = new Promise((resolve) => { c.force = () => resolve({ forced: true }); });
     (async () => {
       const ran = (async () => {
-        try { return { outcome: await orchestrator.run(text, { missionId: id, taskId, signal: ctl.signal, onProgress: progressFor(c), budget: { plannerCalls: MISSION.plannerCalls } }) }; } catch (error) { return { error }; }
+        try { return { outcome: await orchestrator.run(text, { missionId: id, taskId, ...(origin ? { origin } : {}), signal: ctl.signal, onProgress: progressFor(c), budget: { plannerCalls: MISSION.plannerCalls } }) }; } catch (error) { return { error }; }
       })();
       const result = await Promise.race([ran, forced]);
       await finalize(result);

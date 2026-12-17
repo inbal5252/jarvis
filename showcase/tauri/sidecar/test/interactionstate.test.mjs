@@ -127,6 +127,21 @@ const make = (opts) => { const seen = []; const api = createInteractionState((s)
   assert.doesNotThrow(() => createInteractionState(null).thinking(true));
 }
 
+
+// Feature 2: read-to-me shows "Reading 3 of 12" through the pill's focus field, ahead of a focus block's label, and clears back to it.
+{
+  const { api, seen } = make();
+  api.focus('Focus · 20 min left');
+  api.reading('Reading 3 of 12');
+  assert.equal(api.get().focus, 'Reading 3 of 12');
+  assert.equal(seen.at(-1).focus, 'Reading 3 of 12');
+  api.reading('');
+  assert.equal(api.get().focus, 'Focus · 20 min left');
+  api.focus('');
+  assert.equal('focus' in api.get(), false);
+  assert.doesNotThrow(() => createInteractionState(null).reading('x'));
+}
+
 // Wiring: the sidecar creates one instance and sends { kind: 'state' }; the overlay and the panel show it.
 {
   const rd = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
