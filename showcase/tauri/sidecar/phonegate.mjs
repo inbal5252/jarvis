@@ -18,6 +18,15 @@ export function createPhoneGate({ approve }) {
     origin: () => (gate.suspicious() ? 'phone' : null),
     skip: (fn) => () => !gate.suspicious() && !!fn(),
     trust: (fn) => (...a) => !gate.suspicious() && !!fn(...a),
+    /** A tool that sets up something standing (a scheduled job) needs the code when a phone text asks for it: describe(args) is what he is shown. */
+    guard: (tool, describe) => ({
+      ...tool,
+      execute: async (args, ctx) => {
+        const pc = gate.ctx();
+        if (pc && !approve({ question: String(describe(args ?? {})) }, pc)) throw new Error('This came from a text, so it needs your code from the phone. I texted it; nothing was done.');
+        return tool.execute(args, ctx);
+      },
+    }),
     /** Wrap the real ask: inside a phone turn a yes/no becomes a code, a typed-answer question gets nothing. */
     ask: (base) => (opts, signal) => {
       const pc = gate.ctx();

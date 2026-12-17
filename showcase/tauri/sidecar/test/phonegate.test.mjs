@@ -112,6 +112,21 @@ const toolsFor = () => createTools({ allowActions: () => true, ui: () => {}, ask
   assert.equal(asked.length, 2, 'and a class switched off in settings still asks for a phone mission');
 }
 
+
+// ---- standing rules: a job scheduled from a phone turn would later run with skipAllow on, so scheduling needs the code too
+{
+  let ran = 0;
+  const job = { name: 'schedule_job', execute: async () => { ran++; return 'scheduled'; } };
+  const fresh = createPhone({ getConfig: () => ({ phoneHandle: '+15550100199' }), setConfig() {}, inbox: {}, send: async () => ({ sent: true }), runTurn: async () => ({}), tell() {}, log() {} });
+  const g2 = createPhoneGate({ approve: (q, c) => fresh.approve(q, c) });
+  const guarded = g2.guard(job, (a) => `Schedule a job: ${a.task}`);
+  assert.equal(await guarded.execute({ task: 'clean downloads' }, {}), 'scheduled', 'outside a phone turn it is unchanged');
+  const ctx = newCtx('schedule it');
+  await g2.run(ctx, async () => { await assert.rejects(guarded.execute({ task: 'clean downloads' }, {}), /code/i); });
+  assert.equal(ran, 1, 'not scheduled from the phone without the code'); assert.equal(ctx.challenges.length, 1);
+  assert.match(ctx.challenges[0].display, /clean downloads/);
+}
+
 // ---- wiring: every seam in sidekick goes through the gate
 {
   const sk = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
@@ -120,6 +135,7 @@ const toolsFor = () => createTools({ allowActions: () => true, ui: () => {}, ask
   assert.ok((sk.match(/trusted: phoneGate\.trust\(/g) ?? []).length >= 2, 'both always-allow trust checks go through the gate');
   assert.match(sk, /originOf: \(\) => phoneGate\.origin\(\)/, 'agents are marked when a phone turn started them');
   assert.match(sk, /phone: a\.origin === 'phone'/, 'mission asks carry the phone origin');
+  assert.match(sk, /phoneGate\.guard\(t, /, 'schedule_job and update_job are guarded');
   assert.doesNotMatch(sk, /skipAllow: \(\) => !!config\.allowActions && !!config\.skipAllow/, 'no ungated skipAllow left');
 }
 console.log('phonegate tests: passed');
