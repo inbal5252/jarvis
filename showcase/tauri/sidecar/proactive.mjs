@@ -97,7 +97,7 @@ export function evaluate(context = {}, history = {}) {
   const failed = new Map();
   for (const j of context.jobs ?? []) {
     if (!j.lastError) continue;
-    if (Number.isFinite(j.lastRunAt) && j.lastRunAt < now - 2 * DAY) continue;
+    if (!Number.isFinite(j.lastRunAt) || j.lastRunAt < now - 2 * DAY) continue; // a failure with no time cannot be shown to be recent
     const key = String(j.title ?? '').trim().toLowerCase(), prev = failed.get(key);
     if (!prev || (j.lastRunAt ?? 0) > (prev.lastRunAt ?? 0)) failed.set(key, j);
   }

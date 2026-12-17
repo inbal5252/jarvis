@@ -101,7 +101,7 @@ await mcp.setEnabled('gmail', true);
 
 // Spotify: probed first (nothing saved if unreachable), then connected.
 down = 'spotify'; asked.length = 0; answers = ['yes'];
-await assert.rejects(T.connect_app.execute({ app: 'spotify' }), /Couldn't reach Spotify \(getaddrinfo ENOTFOUND\)\. Nothing was saved/);
+await assert.rejects(T.connect_app.execute({ app: 'spotify' }), /Couldn't reach Spotify: I couldn't reach Spotify over the internet \(getaddrinfo ENOTFOUND\)\. Nothing was saved/);
 assert.equal(mcp.has('spotify'), false);
 down = null; answers = ['yes'];
 assert.match(await T.connect_app.execute({ app: 'spotify' }), /^Spotify is connected, but I can't tell whether you are signed in to it/);

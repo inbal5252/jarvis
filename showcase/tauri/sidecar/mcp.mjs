@@ -142,12 +142,12 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
   }
 
   /** OAuth sign-in for a remote server: the browser opens at onUrl; then it's connected again. */
-  async function login(name, onUrl) {
+  async function login(name, onUrl, timeoutMs) {
     const e = read().mcpServers[name];
     if (!e) throw new Error(`No connection called ${name}.`);
     if (!e.url) throw new Error(`${name} runs on this computer, so it has no sign-in.`);
     const { cfg } = await resolved(name, e);
-    const r = await (await getManager()).login(cfg, onUrl);
+    const r = await (await getManager()).login(cfg, onUrl, timeoutMs);
     if (!r.ok) throw new Error(r.error || 'Sign-in didn\'t finish.');
     return connect(name, e);
   }

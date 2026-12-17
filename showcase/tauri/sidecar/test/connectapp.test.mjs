@@ -10,7 +10,7 @@ process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.ROAMIE
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const { CHAT_TOOLS } = await import('../chat.mjs');
 const { createMcp, createMcpTools } = await import('../mcp.mjs');
-const { createIntegrationTools, googleClientCleanup, plainOAuthError, GOOGLE_STEPS } = await import('../integrations.mjs');
+const { createIntegrationTools, googleClientCleanup, plainOAuthError, presetFor, GOOGLE_STEPS } = await import('../integrations.mjs');
 const { statusFor } = await import('../statusline.mjs');
 const { isYes } = await import('../safety.mjs');
 
@@ -18,11 +18,11 @@ assert.ok(CHAT_TOOLS.has('connect_app'), 'connect_app is always loaded in chat')
 assert.ok(CHAT_TOOLS.has('read_clipboard'), 'read_clipboard is always loaded in chat');
 
 const tool = (server, name) => ({ name: `mcp__${server}__${name}`, description: name, rawInputSchema: {}, annotations: null, execute: async () => 'ok' });
-const tokens = new Set(); let loginErr = null, loginHang = false;
+const tokens = new Set(); let loginErr = null, loginHang = false; const loginTimeouts = [];
 const manager = {
   async connectAllDetailed(cfgs) { return cfgs.map((c) => ({ name: c.name, ok: true, toolCount: 1, tools: [tool(c.name, 'list_events')] })); },
   async probe() { return { ok: true, toolCount: 1 }; },
-  async login(c, onUrl) { onUrl('https://accounts.google.com/x'); if (loginHang) return new Promise(() => {}); if (loginErr) throw new Error(loginErr); tokens.add(c.name); return { ok: true, toolCount: 1 }; },
+  async login(c, onUrl, timeoutMs = 180_000) { onUrl('https://accounts.google.com/x'); loginTimeouts.push(timeoutMs); if (loginHang) return new Promise((r) => setTimeout(() => r({ ok: false, error: 'Login timed out waiting for the browser' }), timeoutMs)); if (loginErr) throw new Error(loginErr); tokens.add(c.name); return { ok: true, toolCount: 1 }; },
   async disconnect() {},
 };
 const kept = new Map();
@@ -85,6 +85,8 @@ await mcp.remove('gmail'); tokens.clear(); loginErr = null; loginHang = true;
 T = mk({ signInWaitMs: 40 });
 const slow = await T.connect_app.execute({ app: 'gmail', have_client: true }, {});
 assert.match(slow, /sign-in did not finish/i);
+assert.equal(loginTimeouts.at(-1), 40, 'the wait is gg\'s own timeout, which closes its callback port: no late sign-in, no busy port');
+assert.equal(tokens.size, 0, 'nothing signed in after the timeout');
 assert.match(slow, /nothing changed/i);
 loginHang = false;
 
@@ -99,3 +101,12 @@ console.log('connect_app routing, stages, guide, plain errors: passed');
 const { LIVE_PRIORITY, liveAllows } = await import('../livetools.mjs');
 assert.ok(LIVE_PRIORITY.includes('read_clipboard') && liveAllows('read_clipboard'), 'Live offers read_clipboard');
 assert.match(side, /read their clipboard \(read_clipboard\)/);
+
+// ---- review minors
+assert.equal(presetFor({ name: 'calendar', url: 'https://caldav.example.com/mcp' }), null, 'a bare "calendar" is not forced to Google');
+assert.equal(presetFor({ name: 'google calendar' })?.app, 'calendar');
+{
+  const T3 = Object.fromEntries(createIntegrationTools({ z, mcp: { ...mcp, has: () => false, status: () => [], probe: async () => ({ ok: false, error: 'SdkError: ProtocolError: stream broke' }) }, ask, isYes, secrets, userName: 'Inbal' }).map((t) => [t.name, t]));
+  await assert.rejects(T3.connect_app.execute({ app: 'spotify' }, {}), (e) => !/protocol|SdkError/i.test(e.message) && /Nothing was saved/.test(e.message));
+}
+assert.match(side, /result: String\(redactResult\(l\.name, l\.text\)\)\.slice\(0, 200\)/, 'a tool that finishes after a stop is logged redacted');

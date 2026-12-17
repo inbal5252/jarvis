@@ -2015,7 +2015,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const events = liveOut ? liveEvents(liveSession(audioIn ? '' : text), audioIn ? text : image ? content[0].text : sent, {
       player: liveOut, signal: ctl.signal, audio: audioIn, images: !audioIn && image ? [{ mimeType: image.mediaType, data: image.data }] : [],
       note: audioIn ? '' : liveTurnNote(), // a spoken take's state went in before its activityStart (takeNote)
-      runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() }, onLate: (l) => { logLine('live_tool_late', { tool: l.name, result: String(l.text).slice(0, 200) }); say(`${l.name} had already started when I stopped, and it finished: ${String(l.text).slice(0, 160)}`, 'concerned'); } }),
+      runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() }, onLate: (l) => { logLine('live_tool_late', { tool: l.name, result: String(redactResult(l.name, l.text)).slice(0, 200) }); say(`${l.name} had already started when I stopped, and it finished: ${String(l.text).slice(0, 160)}`, 'concerned'); } }),
     }) : agentEvents(agent.prompt(content));
     for await (const e of events) {
       watch.event(e);

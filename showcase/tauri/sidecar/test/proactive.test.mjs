@@ -28,7 +28,7 @@ assert.ok(evaluate({ now: NOW, calendar: 'ok', events: [ev('a', 'Standup', 9, 15
 assert.match(evaluate({ now: NOW, calendar: 'ok', events: [ev('a', 'Standup', 9, 20)] }, {})[0].text, /Standup starts in 20 minutes/);
 s = evaluate({ now: NOW, reminders: [{ id: 'r1', text: 'Call the bank', due: NOW - 3 * 36e5 }, { id: 'r2', text: 'later', due: NOW + 36e5 }] }, {});
 assert.deepEqual(s.map((x) => x.id), [`reminder:r1:${NOW - 3 * 36e5}`]);
-s = evaluate({ now: NOW, jobs: [{ id: 'j1', title: 'Price check', lastError: 'the page was gone', paused: true }] }, {});
+s = evaluate({ now: NOW, jobs: [{ id: 'j1', title: 'Price check', lastError: 'the page was gone', lastRunAt: NOW - 36e5, paused: true }] }, {});
 assert.match(s[0].text, /Price check failed and is paused: the page was gone/);
 s = evaluate({ now: NOW, tasks: [{ id: 't-9', instruction: 'Scheduled check: look at the shop', status: 'done', startedAt: at(16, 6), source: 'scheduled', result: { held: [{ cls: 'payment' }] } }] }, {});
 assert.match(s[0].text, /held 1 step for your approval/); assert.equal(s[0].id, 'held:t-9');

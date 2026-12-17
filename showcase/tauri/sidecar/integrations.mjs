@@ -86,7 +86,7 @@ export function plainOAuthError(err, title = 'the app') {
 export function presetFor({ name, url } = {}) {
   const n = String(name ?? '').toLowerCase().replace(/[^a-z]/g, ''), u = String(url ?? '');
   if (/^https:\/\/gmailmcp\.googleapis\.com\//.test(u) || ['gmail', 'googlemail'].includes(n)) return PRESETS.gmail;
-  if (/^https:\/\/calendarmcp\.googleapis\.com\//.test(u) || ['googlecalendar', 'calendar', 'gcal'].includes(n)) return PRESETS.calendar;
+  if (/^https:\/\/calendarmcp\.googleapis\.com\//.test(u) || ['googlecalendar', 'gcal'].includes(n)) return PRESETS.calendar;
   if (/^https:\/\/[^/]*spotify\.[a-z]+\//.test(u) || n === 'spotify') return PRESETS.spotify;
   return null;
 }
@@ -210,9 +210,11 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
   const stage = (label) => { try { onStage(label); } catch { /* the pill never breaks a connection */ } };
   async function signIn(p) {
     stage('Waiting for you to sign in');
-    let timer;
-    const wait = new Promise((r) => { timer = setTimeout(() => r('timeout'), signInWaitMs); });
-    try { if ((await Promise.race([mcp.login(p.name, (u) => openUrl(u)).then(() => 'done'), wait])) === 'timeout') return `${p.title} is saved, but the sign-in did not finish in time, so nothing changed in your account. Ask me to connect ${p.title} again to retry.`; } catch (e) { return `${p.title} is saved, but its sign-in didn't finish: ${plainOAuthError(e, p.title)} Nothing was changed in your account. Ask me to connect ${p.title} again to retry.`; } finally { clearTimeout(timer); }
+    // The wait is gg's own login timeout (third argument): at its end gg closes its callback port itself, so a retry finds it free and a sign-in finished afterwards cannot save anything.
+    try { await mcp.login(p.name, (u) => openUrl(u), signInWaitMs); } catch (e) {
+      if (/time[ds]? ?out|timeout|took too long/i.test(String(e?.message ?? e))) return `${p.title} is saved, but the sign-in did not finish in time, so nothing changed in your account. Ask me to connect ${p.title} again to retry.`;
+      return `${p.title} is saved, but its sign-in didn't finish: ${plainOAuthError(e, p.title)} Nothing was changed in your account. Ask me to connect ${p.title} again to retry.`;
+    }
     stage('Checking it works');
     const s = appStatus(p.app, { mcp, userName });
     return s.state === 'ready' ? `${p.title} is connected and signed in.` : `Signed in, but ${p.title} still isn't ready: ${s.reason ?? s.state}.`;
@@ -243,7 +245,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     if (p.google) { stage('Waiting for your Google client'); client = await googleClient(ctx); stage(`Connecting ${p.title}`); }
     else {
       const pr = await mcp.probe({ name: p.name, url: p.url });
-      if (!pr.ok && !pr.requiresAuth) throw new Error(`Couldn't reach ${p.title} (${String(pr.error ?? 'no answer').slice(0, 120)}). Nothing was saved.`);
+      if (!pr.ok && !pr.requiresAuth) throw new Error(`Couldn't reach ${p.title}: ${plainOAuthError(pr.error ?? 'no answer', p.title)} Nothing was saved.`);
     }
     const r = await mcp.add({ name: p.name, url: p.url, ...(p.google ? { oauth: { clientId: client.clientId, scope: p.scope, callbackPort: GOOGLE_CALLBACK_PORT }, oauthClientSecret: client.clientSecret } : {}) });
     try { await onAdded?.(p.name, { url: p.url }); } catch {}

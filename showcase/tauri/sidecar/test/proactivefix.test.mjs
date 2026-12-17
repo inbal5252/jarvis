@@ -22,6 +22,7 @@ assert.match(s[0].id, /^job:j2:/, 'the latest of identical jobs');
 // already spoken today: no other job suggestion today; yesterday's does not block
 assert.equal(evaluate({ now: NOW, jobs: [job('j9', 'Other', NOW - 36e5)] }, { spoken: { 'job:j1:the page was gone': NOW - 2 * 36e5 } }).length, 0);
 assert.equal(evaluate({ now: NOW, jobs: [job('j9', 'Other', NOW - 36e5)] }, { spoken: { 'job:j1:the page was gone': NOW - DAY } }).length, 1);
+assert.equal(evaluate({ now: NOW, jobs: [job('j1', 'No time', undefined)] }, {}).length, 0, 'a failure with no time cannot be shown to be recent');
 // memory facts never appear: the sentence is fixed and holds only its own source's words
 s = evaluate({ now: NOW, jobs: [job('j1', 'Fetch news', NOW - 36e5)], facts: ['Inbal works on the Nudigo project'], memory: ['Nudigo'] }, {});
 assert.ok(!/Nudigo|focus on|Given your/i.test(s[0].text));
