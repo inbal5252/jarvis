@@ -11,7 +11,7 @@ assert.match(sk, /reader\.pause\('talking'\)/, 'speaking over the reading pauses
 assert.match(sk, /reader\.stop\(true\)/, 'stop and Esc end the reading');
 assert.match(sk, /istate\('reading'/, 'the pill label');
 assert.match(sk, /playback\.onSpeech\(msg\)/, 'the voice messages feed the playback tracker');
-assert.match(sk, /reader\.note\(\)/, 'a question mid-reading is given the text read so far');
+assert.match(sk, /readerAlong\(/, 'a question mid-reading is given the text read so far');
 assert.match(sk, /reader\.pause\('question'\)/, 'a typed or spoken question pauses the reading');
 assert.doesNotMatch(sk, /name: 'read_aloud'|name: 'read_to_me'/, 'no new model tool (prompt budget)');
 console.log('readtomewiring ok');

@@ -1078,6 +1078,8 @@ const readSources = createSources({
   },
   checkRead: (p, home) => checkRead(p, home), home: HOME,
 });
+// A reading in progress (or just finished) rides along with his next message as data, never into a phone turn (readtome.mjs note()).
+const readerAlong = (skip) => { const n = skip ? '' : reader.note(); return n ? `\n(${n})` : ''; };
 async function startReading(cmd, said, opts) {
   try {
     if (!VOICE_ON()) return deliverLocal(said, "I can only read aloud when my voice is on. Turn on voice and text, then ask again.", { ...opts, textOnly: true });
@@ -2263,9 +2265,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = intro ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
-    const onScreen = [takeQuizNote(), ink.listNote(), news || intro || activePhone ? '' : reader.note()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
+    const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
-    const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
+    const along = desk.along(text, { intro: !!intro, news: !!news, agentish }) + readerAlong(news || intro || activePhone);
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
     const nudge = !agentish && !intro && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;

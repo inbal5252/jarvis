@@ -56,7 +56,7 @@ console.log('briefing now: passed');
   const fn = body('function liveHeardHook(', 'tools.push(...agents.tools);');
   const vm = await import('node:vm');
   const seen = [];
-  const run = (heard) => { seen.length = 0; vm.runInNewContext(`${fn}\nliveHeardHook(${JSON.stringify(heard)});`, { isMissionStop: () => false, missions: { stop() { return false; }, awaitingApproval: () => false }, proactiveByVoice: () => false, captureRoute: () => false, focusRoute: () => false, wrapRoute: () => false, deadlineRoute: () => false, isBriefingRequest, briefNow: (o) => { seen.push(o); }, voiceAsks: { answer() {} }, say() {} }); return JSON.parse(JSON.stringify(seen)); };
+  const run = (heard) => { seen.length = 0; vm.runInNewContext(`${fn}\nliveHeardHook(${JSON.stringify(heard)});`, { isMissionStop: () => false, missions: { stop() { return false; }, awaitingApproval: () => false }, proactiveByVoice: () => false, captureRoute: () => false, focusRoute: () => false, wrapRoute: () => false, deadlineRoute: () => false, phoneRoute: () => false, readRoute: () => false, isBriefingRequest, briefNow: (o) => { seen.push(o); }, voiceAsks: { answer() {} }, say() {} }); return JSON.parse(JSON.stringify(seen)); };
   assert.deepEqual(run('Give me my briefing'), [{ byVoice: true }], 'a Live transcript starts the briefing');
   assert.deepEqual(run('what is the weather'), []);
   assert.deepEqual(run('give me my briefing every morning'), []);
