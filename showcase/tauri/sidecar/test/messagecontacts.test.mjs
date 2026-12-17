@@ -135,6 +135,23 @@ assert.equal(wa.keys.length, 0); assert.match(w, /chat header/);
 T = waTools(view({ compose: '', bubbles: ['Running late'] }), '');
 w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
 assert.equal(wa.keys.length, 0); assert.match(w, /not in the message box/);
+// re-review minors: the box must hold the WHOLE message (not just its first 40 characters), and a group chat that only names the contact is not their chat
+const long = 'Running late because the train is delayed again, I will text you when I am close to the station, please start without me';
+T = waTools(view({ compose: long.slice(0, 60) }), view({ compose: '', bubbles: [long] }));
+w = await T.message_contact.execute({ to: 'Dana', text: long, channel: 'whatsapp' });
+assert.equal(wa.keys.length, 0, 'a box holding only the start of the message is not sent'); assert.match(w, /not in the message box/); assert.equal(asked.length, 0);
+T = waTools(view({ compose: long.toUpperCase().replace(/ /g, '  ') }), view({ compose: '', bubbles: [long] }));
+await T.message_contact.execute({ to: 'Dana', text: long, channel: 'whatsapp' }); assert.equal(wa.keys.length, 1, 'case and spacing do not matter');
+T = waTools(view({ compose: long }), view({ compose: '', bubbles: [long.slice(0, 50)] }));
+w = await T.message_contact.execute({ to: 'Dana', text: long, channel: 'whatsapp' });
+assert.match(w, /could not confirm/, 'a bubble with only the start of it is not a confirmation');
+for (const header of ['Dana Levi, Alan Brown', 'Dana Levi & Alan Brown', 'Dana Levi and Alan Brown', 'Dana Levi, Alan Brown and 3 more', 'Family group, Dana Levi', 'Dana Levi +4']) {
+  T = waTools(view({ title: 'WhatsApp', header }), '');
+  w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
+  assert.equal(wa.keys.length, 0, `group header "${header}"`); assert.match(w, /chat header/); assert.equal(asked.length, 0);
+}
+T = waTools(view({ header: 'Dana Levi  ' }), view({ compose: '', bubbles: ['Running late'] }));
+await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' }); assert.equal(wa.keys.length, 1, 'her own chat still works');
 // no message box in the readout at all
 T = waTools(view({ noBox: true, bubbles: ['Running late'] }), '');
 assert.match(await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' }), /message box/); assert.equal(wa.keys.length, 0);

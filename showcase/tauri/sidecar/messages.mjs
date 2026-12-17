@@ -57,7 +57,7 @@ export function createWhatsAppOpener({ exec = runInput, platform = process.platf
   };
 }
 
-const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ');
+const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 const flat = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((p) => (p?.type === 'text' ? p.text : '')).join('\n') : String(v?.text ?? v ?? ''));
 const last4 = (n) => String(n).replace(/\D/g, '').slice(-4);
 
@@ -83,8 +83,11 @@ const digits = (s) => String(s ?? '').replace(/\D/g, '');
 function chatIs(r, rec) {
   const heads = [...r.headers, r.title].filter(Boolean);
   if (rec.literal || rec.me) return heads.some((h) => digits(h).length >= 7 && digits(h) === digits(rec.address));
-  const full = norm(rec.name).trim();
-  return !!full && heads.some((h) => new RegExp(`(^|[^\\p{L}\\p{N}])${full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(norm(h)))
+  const full = norm(rec.name);
+  const phrase = full && new RegExp(`(^|[^\\p{L}\\p{N}])${full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u');
+  // a header that only CONTAINS the name next to other names, a count or "group" is a group chat, not theirs
+  const group = (h) => /[,&+]|\b(and|group|more|others?|members?|participants?)\b/i.test(norm(h).split(full).join(' '));
+  return !!full && heads.some((h) => phrase.test(norm(h)) && !group(h))
     || heads.some((h) => digits(h).length >= 7 && digits(h) === digits(rec.address));
 }
 
@@ -142,13 +145,13 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
     if (!before.lines) return "WhatsApp is open but I couldn't read its window (it may need the Accessibility permission), so I did not send anything.";
     if (!chatIs(before, rec)) return "WhatsApp opened, but I could not see in the chat header that the chat is with that person, so I did not send anything. If the message is typed in the wrong chat, clear it.";
     if (!before.compose) return "I couldn't find WhatsApp's message box in the window, so I did not send anything.";
-    if (!norm(before.compose.value).startsWith(norm(text).slice(0, 40))) return 'The message is not in the message box of that chat (the link may not have filled it in), so I did not send anything.';
+    if (norm(before.compose.value) !== norm(text)) return 'The message is not in the message box of that chat (the link may not have filled it in), so I did not send anything.';
     if (!(await approve(`Text ${rec.name}${rec.me ? '' : ` (${rec.address})`} on WhatsApp: "${text}"? It is typed in the chat now.`, ctx))) return `${userName} did not say yes, so I did not send it. It is still typed in WhatsApp; clear it if you don't want it.`;
     await screen.press('WhatsApp', 'return');
     await sleep(settleMs);
     sentAt.push(now());
     const after = readout(flat(await screen.read('WhatsApp').catch(() => '')));
-    const emptied = !!after.compose && !norm(after.compose.value), bubble = after.others.some((x) => norm(x).includes(norm(text).slice(0, 40)));
+    const emptied = !!after.compose && !norm(after.compose.value), bubble = after.others.some((x) => norm(x).includes(norm(text)));
     return emptied && bubble && chatIs(after, rec)
       ? `I pressed send in WhatsApp: the message shows as a bubble in the chat with ${rec.name} and the box is empty. I can't see delivery ticks, so I can't promise it arrived.`
       : `I typed it and pressed Return in WhatsApp, but I could not confirm it was sent (typed, not confirmed sent).`;
