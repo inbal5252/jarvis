@@ -468,6 +468,23 @@ for (const how of ['phone kill', 'mac off', 'mac off then on', 'new pairing']) {
   assert.ok(!r.sent.some((x) => /Sent it/.test(x.text)), how);
   assert.equal(r.turns.length, turnsBefore, `${how}: and starts no turn`);
 }
+{ // M4: at most 60 texts go out in an hour, then nothing more until the hour has passed
+  const long = `${'A fairly long sentence for the phone. '.repeat(30)}`;
+  const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 }, runTurn: async () => ({ reply: long, failed: false }) });
+  for (let i = 0; i < 28; i++) { r.text(PAIRED, `question ${i}`); if (i % 4 === 3) { await r.phone.poll(); await r.settle(); } }
+  await r.phone.poll(); await r.settle();
+  assert.equal(r.sent.length, 60, `exactly 60 went out in the hour, not ${r.sent.length}`);
+  r.advance(61 * 60_000);
+  r.text(PAIRED, 'a new hour'); await r.phone.poll(); await r.settle();
+  assert.ok(r.sent.length > 60, 'an hour later it can text again');
+}
+{ // M4: an inbound text is cut at 1000 characters before anything sees it
+  const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 } });
+  r.text(PAIRED, `${'x'.repeat(1000)}TAIL_BEYOND_THE_CAP`); await r.phone.poll(); await r.settle();
+  assert.equal(r.turns.length, 1);
+  assert.ok(r.turns[0].text.includes('x'.repeat(1000)), 'the first 1000 characters arrive');
+  assert.ok(!r.turns[0].text.includes('TAIL_BEYOND_THE_CAP') && !r.turns[0].text.includes('x'.repeat(1001)), 'nothing past 1000 characters is passed on');
+}
 
 // ---- offline: old texts are not acted on; one honest line; a fresh one after a gap says it was offline
 {
