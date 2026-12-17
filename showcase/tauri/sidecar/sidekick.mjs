@@ -779,7 +779,7 @@ const instinct = createInstinct({
   approve: async (_id, question) => { const v = await ask({ placeholder: `${question} Allow?`, choices: ['Allow', "Don't allow"], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
 });
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn } = createTools({
-  knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp || !!phoneGate.ctx() }),
+  knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp || phoneGate.suspicious() }),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null, // the voice phrase route works without it (focusRoute)
   firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext(), poll: (o) => ctxAware.poll(o) },
   allowActions: () => config.allowActions, skipAllow: phoneGate.skip(() => !!config.allowActions && !!config.skipAllow), ui, ask, openUrl, userName,
@@ -1289,6 +1289,7 @@ tools.push(...createIntegrationTools({
 for (let i = 0; i < tools.length; i++) {
   const t = tools[i];
   if (t.name === 'schedule_job') tools[i] = phoneGate.guard(t, (a) => `Schedule a job: ${JSON.stringify(a).slice(0, 600)}`);
+  else if (t.name === 'schedule_task') tools[i] = phoneGate.guard(t, (a) => `Set up a standing task: ${JSON.stringify(a).slice(0, 600)}`);
   else if (t.name === 'update_job') tools[i] = phoneGate.guard(t, (a) => `Change a scheduled job: ${JSON.stringify(a).slice(0, 600)}`);
 }
 tools.push(...createMessageTools({
@@ -4050,7 +4051,8 @@ function reminderRetry() { setTimeout(() => remindTick().catch(() => {}), 2000);
 // Sleeps until the next due reminder (to the second), not a once-a-minute poll. A long sleep is capped
 // so clock changes and sleep/wake are picked up; anything due while busy fires as soon as it's free.
 let reminderTimer = null;
-function scheduleReminders() {
+function scheduleReminders() { phoneGate.detach(armReminders); } // armed outside any phone turn, so a re-arming timer never carries its context
+function armReminders() {
   clearTimeout(reminderTimer);
   const next = nextDue();
   const wait = next == null ? 60_000 : focusQuiet.active() && next <= Date.now() ? 5000 : Math.max(250, Math.min(next - Date.now(), 60_000));
@@ -4142,7 +4144,8 @@ async function jobTick() {
 }
 // Like the reminders: sleeps until the next job is due, capped at a minute so sleep and clock changes are noticed.
 let jobTimer = null;
-function scheduleJobs() {
+function scheduleJobs() { phoneGate.detach(armJobs); }
+function armJobs() {
   clearTimeout(jobTimer);
   const next = nextJobDue();
   const wait = next == null ? 60_000 : Math.max(250, Math.min(next - Date.now(), 60_000));
