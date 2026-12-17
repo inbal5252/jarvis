@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { MCPClientManager, McpOAuthStore } from '@kenkaiiii/gg-engine';
 import { BLOCK, MCP_NAME, appOf, checkMcpServer } from './safety.mjs';
 import { DIR, readJson, writeJson } from './store.mjs';
+import { plainOAuthError, presetFor } from './integrations.mjs';
 
 export const SECRET_MARK = '@roamies-secret'; // an env or header value kept in the secret store
 const PREFIX = (server) => `mcp__${server}__`;
@@ -231,7 +232,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
   return [
     {
       name: 'add_connection',
-      description: `On ${userName}'s request, search the web for "<service> MCP server", prefer the service's own remote https address and follow its docs. name: short id (letters, digits, - or _). Remote url or local command + args (npx, uvx, docker). env_keys: environment names; header_keys: headers (Authorization with bearer:true for Bearer). Never ask for a key in your reply or include one here: tool collects secrets securely, confirms exact command/address, tests and opens browser sign-in as needed. import_from: "gg" or "claude-desktop" lists servers; include name to copy one.`,
+      description: `Other services only (Gmail, Google Calendar and Spotify: use connect_app). Prefer the service's own remote https address. name: short id (letters, digits, - or _). Remote url or local command + args (npx, uvx, docker). env_keys: environment names; header_keys: headers (Authorization with bearer:true for Bearer). Never ask for a key in your reply or include one here: tool collects secrets securely, confirms exact command/address, tests and opens browser sign-in as needed. import_from: "gg" or "claude-desktop" lists servers; include name to copy one.`,
       parameters: z.object({
         name: z.string().max(32).optional(), url: z.string().max(500).optional(), command: z.string().max(200).optional(), args: z.array(z.string().max(500)).max(30).optional(),
         env_keys: z.array(z.string().max(60)).max(8).optional(), header_keys: z.array(z.string().max(60)).max(4).optional(), bearer: z.boolean().optional(),
@@ -251,6 +252,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
           for (const [k, v] of Object.entries(s.entry.env ?? {})) secretEnv[k] = String(v);
           for (const [k, v] of Object.entries(s.entry.headers ?? {})) secretHeaders[k] = String(v);
         }
+        { const pre = presetFor({ name, url }); if (pre) return `${pre.title} is connected with connect_app (app "${pre.app}"), not add_connection. Call connect_app now.`; }
         if (!name) throw new Error('Give the connection a name.');
         if (mcp.has(name)) throw new Error(`There's already a connection called ${name}. Remove it first, or pick another name.`);
         const v = checkMcpServer({ name, command, args, url });
@@ -261,12 +263,12 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         for (const k of envKeys) if (!(k in secretEnv)) secretEnv[k] = await askKey(k, name, ctx);
         for (const k of headerKeys) if (!(k in secretHeaders)) { const key = await askKey(k === 'Authorization' ? 'key or token' : k, name, ctx); secretHeaders[k] = bearer && !/^bearer\s/i.test(key) ? `Bearer ${key}` : key; }
         const p = await mcp.probe({ name, command, args, url, env: secretEnv, headers: secretHeaders });
-        if (!p.ok && !p.requiresAuth) throw new Error(`Couldn't connect to ${name}: ${p.error ?? 'no answer'}. Nothing was saved. Check the server's docs (the command, the address, which keys it needs) and try again, or tell ${userName} what went wrong.`);
+        if (!p.ok && !p.requiresAuth) throw new Error(`Couldn't connect to ${name}: ${plainOAuthError(p.error ?? 'no answer', name)} Nothing was saved. Check the server's docs (the command, the address, which keys it needs) and try again, or tell ${userName} what went wrong.`);
         let r = await mcp.add({ name, command, args, url, secretEnv, secretHeaders });
         if (r?.requiresAuth) {
-          r = await mcp.login(name, (u) => openUrl(u)).catch((e) => { throw new Error(`${name} is saved, but its sign-in didn't finish (${e.message}). ${userName} can sign in on the Abilities page's Connections tab.`); });
+          r = await mcp.login(name, (u) => openUrl(u)).catch((e) => { throw new Error(`${name} is saved, but its sign-in didn't finish: ${plainOAuthError(e, name)} ${userName} can sign in on the Abilities page's Connections tab.`); });
         }
-        if (!r?.ok) throw new Error(`${name} is saved but not working yet: ${r?.error ?? 'unknown'}.`);
+        if (!r?.ok) throw new Error(`${name} is saved but not working yet: ${plainOAuthError(r?.error ?? 'unknown', name)}`);
         try { await onAdded?.(name, { url, command, args }); } catch {}
         return `Connected ${name}: ${r.tools.length} tool${r.tools.length === 1 ? '' : 's'}. Use connection_tools to see them. It shows on the Abilities page's Connections tab.`;
       },

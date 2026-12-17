@@ -54,14 +54,14 @@ assert.match(all, /Gmail \(gmail\): not_installed/); assert.match(all, /Spotify 
 
 // Said no: nothing saved, and it was asked as an install.
 answers = [null];
-await assert.rejects(T.connect_app.execute({ app: 'gmail' }), /Inbal said no/);
+await assert.rejects(T.connect_app.execute({ app: 'gmail', have_client: true }), /Inbal said no/);
 assert.match(asked[0].placeholder, /^Connect gmail\? Connect to https:\/\/gmailmcp\.googleapis\.com\/mcp\/v1$/);
 assert.equal(asked[0].always, true);
 assert.equal(mcp.has('gmail'), false);
 
 // Yes, then the Google client in hidden boxes; the secret never reaches the file or the reply; sign-in opens the browser.
 asked.length = 0; answers = ['yes', 'cid-123.apps.googleusercontent.com', 'GOCSPX-supersecret'];
-const out = await T.connect_app.execute({ app: 'gmail' });
+const out = await T.connect_app.execute({ app: 'gmail', have_client: true });
 assert.equal(out, 'Gmail is connected and signed in.');
 assert.ok(asked[1].mask && asked[2].mask, 'client id and secret asked in hidden boxes');
 assert.equal(opened.length, 1); assert.match(opened[0], /client_id=cid-123/);
@@ -79,7 +79,7 @@ assert.match(await T.connect_app.execute({ app: 'gmail' }), /already|connected a
 // The second Google app reuses the saved client: no new boxes. Not signed in until it is: honest, and tool calls say so.
 asked.length = 0; answers = ['yes']; signInFails = true;
 const cal = await T.connect_app.execute({ app: 'calendar' });
-assert.match(cal, /Google Calendar is saved, but its sign-in didn't finish \(access_denied\)/);
+assert.match(cal, /Google Calendar is saved, but its sign-in didn't finish: .*declined/);
 assert.equal(asked.length, 1, 'only the install question');
 assert.equal(appStatus('calendar', { mcp }).state, 'needs_sign_in');
 assert.match(appStatus('calendar', { mcp }).say, /needs you to sign in/);
