@@ -7,20 +7,23 @@ const TMP = fs.mkdtempSync('/tmp/pg7-');
 process.env.HOME = process.env.USERPROFILE = TMP; delete process.env.ROAMIES_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const { createPhoneGate } = await import('../phonegate.mjs');
-const { setOriginOf } = await import('../origin.mjs');
+// On a tree without these, the behaviour below must fail on its own terms (an unmarked job, an unheld turn, a timer that kept the context), not on a missing function.
+const { setOriginOf } = await import('../origin.mjs').catch(() => ({ setOriginOf() {} }));
 const { createScheduler } = await import('../scheduler.mjs');
 const jobs = await import('../jobs.mjs');
 const S = await import('../store.mjs');
 const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const gate = createPhoneGate({ approve: () => false });
+const hold = (fn) => (gate.hold ? gate.hold(fn) : Promise.resolve().then(fn)); // no hold on an old tree: the turn simply runs unheld
+const attached = () => (gate.attached ? gate.attached() : 'unknown');
 const ctx = () => ({ grants: new Set(), challenges: [], notes: [], origin: 'x', via: 'phone' });
 
 // ---- gate.hold: work for a phone-written record: suspicious (no automatic yes) without owning any ask
 {
   assert.equal(gate.suspicious(), false);
-  await gate.hold(async () => { assert.equal(gate.suspicious(), true); assert.equal(gate.skip(() => true)(), false); assert.equal(gate.ctx(), null, 'it does not take asks for the phone'); await wait(5); assert.equal(gate.suspicious(), true); });
+  await hold(async () => { assert.equal(gate.suspicious(), true); assert.equal(gate.skip(() => true)(), false); assert.equal(gate.ctx(), null, 'it does not take asks for the phone'); await wait(5); assert.equal(gate.suspicious(), true); });
   assert.equal(gate.suspicious(), false, 'and it ends');
-  await assert.rejects(gate.hold(async () => { throw new Error('x'); }), /x/); assert.equal(gate.suspicious(), false, 'even when it throws');
+  await assert.rejects(hold(async () => { throw new Error('x'); }), /x/); assert.equal(gate.suspicious(), false, 'even when it throws');
 }
 
 // ---- a job written in a phone turn carries the origin, saved to disk; a Mac job does not
@@ -67,7 +70,7 @@ assert.equal(jobs.getJob(jm.id).origin, 'phone');
   const i = sk.indexOf('function scheduleJobs()'), j = sk.indexOf('\nscheduleJobs();', sk.indexOf('function armJobs()'));
   const src = sk.slice(i, j);
   const seen = [];
-  const env = { phoneGate: gate, clearTimeout, setTimeout: (fn) => setTimeout(fn, 5), nextJobDue: () => Date.now() + 1, jobTick: async () => { seen.push({ susp: gate.suspicious(), origin: gate.origin(), skip: gate.skip(() => true)(), attached: gate.attached() }); }, console };
+  const env = { phoneGate: gate, clearTimeout, setTimeout: (fn) => setTimeout(fn, 5), nextJobDue: () => Date.now() + 1, jobTick: async () => { seen.push({ susp: gate.suspicious(), origin: gate.origin(), skip: gate.skip(() => true)(), attached: attached() }); }, console };
   const { scheduleJobs, stop } = new Function(...Object.keys(env), `let jobTimer = null; ${src}\nreturn { scheduleJobs, stop: () => clearTimeout(jobTimer) };`)(...Object.values(env));
   await gate.run(ctx(), async () => { scheduleJobs(); });
   await wait(60);
