@@ -59,6 +59,8 @@ export function liveAgentsText(list, { now = Date.now(), userName = 'The user' }
     .sort((a, b) => (b.started ?? 0) - (a.started ?? 0)).slice(0, 12);
   if (!shown.length) return '';
   const line = (a) => {
+    // A phone-started agent wrote its own title, question and result: only its state reaches a Mac turn (the held news turn carries the rest).
+    if (a.origin === 'phone') return `- ${a.id} (started from a phone text; its own words are not shown here): ${a.state === 'waiting' ? `waiting for ${userName}'s yes (they can answer on its row)` : a.state === 'failed' ? "couldn't finish" : a.state}`;
     const head = `- ${a.id} "${a.title}" (${a.subLabel ? `${a.subLabel} subagent, ` : ''}${a.type}${a.request ? `, asked: ${exactWords(a.request, 160)}` : ''}): `;
     if (a.state === 'working') return `${head}working`;
     if (a.state === 'waiting') return `${head}waiting for ${userName}'s yes: "${a.ask?.question ?? ''}" (they can answer on its row, or tell you: answer_agent)`;
