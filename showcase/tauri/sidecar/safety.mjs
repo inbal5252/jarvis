@@ -38,7 +38,7 @@ const PRIVATE = [
 const NO_WRITE = [
   /(^|\/)\.(zshrc|zprofile|zshenv|zlogin|bashrc|bash_profile|profile|login|inputrc)$/, /(^|\/)\.config\/fish(\/|$)/,
   /(^|\/)Library\/(LaunchAgents|LaunchDaemons|StartupItems|Preferences|Keychains|Application Support\/com\.apple)(\/|$)/,
-  /(^|\/)\.agent\.json(\.[^/]*)?$/, // an agent's own record (its origin, state): written by Roamies only, never by the agent
+  /(^|\/)\.agent\.json(\.[^/]*)?$/i, // an agent's own record (its origin, state): written by Roamies only, never by the agent
   /(^|\/)\.gitconfig$/, /(^|\/)\.ssh(\/|$)/, /(^|\/)\.gg(\/|$)/, /(^|\/)Roamies\/(Skills|Data)(\/|$)/i, /(^|\/)\.tauri(\/|$)/, /\.app(\/|$)/, /(^|\/)crontab$/,
   /(^|\/)tauri\/scripts\/jarvis-update\.sh$/, // the Update Jarvis script: only the panel button runs it, so no model rewrites it
   /\/Start Menu\/Programs\/Startup(\/|$)/i, /(^|\/)Documents\/(Windows)?PowerShell\/.*profile\.ps1$/i, /^[a-z]:\/(Windows|Program Files( \(x86\))?|ProgramData)(\/|$)/i,
@@ -499,7 +499,7 @@ export function classifyCommand(cmd, home, { exists, cwd: start = null, own = nu
   let cwd = start ? norm(start, home) : home;
   for (const p of parts) {
     // An agent's own record is read-only to a command: anything but a plain reader that names it is refused (tee, sed -i, mv, cp, rm, ln, an interpreter ...).
-    if (/\.agent\.json/.test(p.text) && !/^(?:cat|head|tail|less|more|grep|jq|ls|wc|stat|file|diff)$/.test(words(p.text)[0] ?? '')) return verdict(BLOCK, "That file is Roamies' own record of the agent, so I won't change it.");
+    if (/\.agent\.json/i.test(p.text) && !/^(?:cat|head|tail|less|more|grep|jq|ls|wc|stat|file|diff)$/.test(words(p.text)[0] ?? '')) return verdict(BLOCK, "That file is Roamies' own record of the agent, so I won't change it.");
     let v = checkSimple(p.text, p.pipeIn, home, cwd ?? home, { own, keynote });
     if (cwd == null && v.level === SAFE) v = verdict(ASK, "I can't tell which folder that runs in.");
     for (const r of redirectTargets(p.text)) {
