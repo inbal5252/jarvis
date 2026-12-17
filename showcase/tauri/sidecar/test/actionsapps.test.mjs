@@ -36,7 +36,7 @@ process.env.ROAMIES_HANDS = fake;
 process.env.HYPRLAND_INSTANCE_SIGNATURE ||= 'test';
 const { createTools } = await import('../tools.mjs');
 const A = await import('../actions.mjs');
-Object.assign(A.timing, { settle: 0, quitMs: 200, focusMs: 200, launchMs: 200, every: 10, shotSettle: 5, blankRetry: 5 });
+Object.assign(A.timing, { settle: 0, quitMs: 200, focusMs: 200, launchMs: 200, every: 10, focusEvery: 10, shotSettle: 5, blankRetry: 5, confirmMs: 10 });
 
 const state = (o = {}) => fs.writeFileSync(SF, JSON.stringify(o));
 const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -48,16 +48,19 @@ function make(answer = 'Allow', skipAllow = false) {
 }
 
 // ---- a fake process table behind osascript ----
-function fakeMac({ running = [], front = '', stubborn = [], frontAfter = 0, killable = true } = {}) {
-  const t = { running: new Set(running), front, stubborn: new Set(stubborn), polls: 0, log: [] };
+function fakeMac({ running = [], front = '', stubborn = [], frontAfter = 0, killable = true, bundles = {} } = {}) {
+  const t = { running: new Set(running), front, stubborn: new Set(stubborn), polls: 0, log: [], activates: 0, bundles, frontPid: 4242 };
+  const bundleOf = (n) => bundles[n] ?? `com.fake.${String(n).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
   A.appctl.supported = () => true;
   A.appctl.osascript = async (script) => {
     t.log.push(script);
     let m;
     if ((m = /^application "(.+)" is running$/.exec(script))) return String(t.running.has(m[1]));
     if ((m = /^tell application "(.+)" to quit$/.exec(script))) { if (!t.stubborn.has(m[1])) t.running.delete(m[1]); return ''; }
-    if ((m = /^tell application "(.+)" to activate$/.exec(script))) { t.running.add(m[1]); t.pending = m[1]; return ''; }
-    if (/name of first application process whose frontmost/.test(script)) { if (t.pending && ++t.polls > frontAfter) { t.front = t.pending; t.pending = null; } return t.front; }
+    if ((m = /^tell application "(.+)" to activate$/.exec(script))) { t.activates++; t.running.add(m[1]); t.pending = m[1]; return ''; }
+    if ((m = /^id of application "(.+)"$/.exec(script))) return bundleOf(m[1]);
+    if (/first application process whose frontmost is true/.test(script)) { if (t.pending && ++t.polls > frontAfter) { t.front = t.pending; t.pending = null; } return [t.front, bundleOf(t.front), t.frontPid].join('\t'); }
+    if ((m = /frontmost of application process "(.+)"/.exec(script))) return String(t.front === m[1]);
     throw new Error('unexpected script ' + script);
   };
   A.appctl.force = async (name) => { if (killable) t.running.delete(name); return killable; };
@@ -114,13 +117,47 @@ function fakeMac({ running = [], front = '', stubborn = [], frontAfter = 0, kill
   const t = fakeMac({ running: ['Spotify', 'Notes'], front: 'Notes', frontAfter: 2 }), m = make();
   assert.match(await m.tool('focus_app').execute({ app: 'Spotify' }, {}), /Spotify is in front now: checked/);
 }
-{ // still launching: running, never in front within the wait -> says so, no "focused"
-  fakeMac({ running: ['Notes'], front: 'Notes', frontAfter: 9999 });
+{ // never in front within the wait: says what was checked and what is in front, never "failed", never "call again", never "monitoring"
+  const t = fakeMac({ running: ['Notes'], front: 'Notes', frontAfter: 9999 });
   const r = await make().tool('focus_app').execute({ app: 'Spotify' }, {});
-  assert.match(r, /running but not in front yet/);
-  assert.match(r, /not confirmed it is focused/);
-  assert.doesNotMatch(r, /is in front now/);
+  assert.match(r, /could not confirm Spotify is in front \(front app: Notes\)/);
+  assert.match(r, /cannot watch anything in the background/);
+  assert.doesNotMatch(r, /is in front now|call focus_app again|wait a moment|still launching|initializing/i);
+  assert.equal(t.activates, 1, 'one activate, no retry loop');
 }
+{ // D4: checked by bundle id: a helper process of the same app in front is the app in front
+  fakeMac({ running: ['Spotify'], front: 'Notes', frontAfter: 0, bundles: { 'Spotify Helper': 'com.fake.spotify', Spotify: 'com.fake.spotify' } });
+  A.appctl.osascript = ((orig) => async (script) => { const r = await orig(script); return /first application process whose frontmost/.test(script) && r.startsWith('Spotify\t') ? r.replace(/^Spotify/, 'Spotify Helper') : r; })(A.appctl.osascript);
+  const r = await A.focusApp('Spotify');
+  assert.equal(r.state, 'front'); assert.equal(r.front, 'Spotify Helper');
+}
+{ // D4: Roamies' own overlay in front is reported by name, not called a failure
+  fakeMac({ running: ['Spotify', 'Roamies'], front: 'Roamies', frontAfter: 9999 });
+  const r = await make().tool('focus_app').execute({ app: 'Spotify' }, {});
+  assert.match(r, /front app: Roamies/);
+}
+{ // D4: the poll is short: a never-front app returns within about focusMs plus a poll, with one activate
+  const t = fakeMac({ running: ['Spotify'], front: 'Notes', frontAfter: 9999 });
+  const t0 = Date.now(); await A.focusApp('Spotify');
+  assert.ok(Date.now() - t0 < A.timing.focusMs + 600, 'bounded by timing.focusMs'); assert.equal(t.activates, 1);
+}
+{ // D5: waitRunning wants two positive checks apart; the process dying between them re-issues open once
+  let seq = [true, false, true, true], reopened = 0, checks = 0, def = true;
+  A.appctl.osascript = async (script) => { if (/is running$/.test(script)) { checks++; return String(seq.length ? seq.shift() : def); } throw new Error('x'); };
+  assert.equal(await A.waitRunning('Spotify', { reopen: async () => { reopened++; } }), true);
+  assert.equal(reopened, 1, 'open was issued again once');
+  seq = [true, true]; reopened = 0; checks = 0;
+  assert.equal(await A.waitRunning('Spotify', { reopen: async () => { reopened++; } }), true);
+  assert.equal(reopened, 0); assert.equal(checks, 2, 'two positive checks');
+  seq = [true, false]; def = false; reopened = 0;
+  assert.equal(await A.waitRunning('Spotify', { reopen: async () => { reopened++; } }), false, 'a process that keeps dying is not "opened"');
+  assert.equal(reopened, 1, 'only once');
+  // M4: a cold start (the app was not running when open was called) needs one look, no second wait, no reopen
+  seq = [true]; def = true; reopened = 0; checks = 0;
+  assert.equal(await A.waitRunning('Spotify', { reopen: async () => { reopened++; }, confirm: false }), true);
+  assert.equal(checks, 1); assert.equal(reopened, 0);
+}
+assert.deepEqual(A.macOpenArgs({ isUrl: false, isPath: true, reveal: false, target: '-x.md', expanded: '-x.md' }), ['-t', './-x.md'], 'a path starting with a dash is never read as an option');
 
 { // M1: exact name only: "Notes" is not "Sticky Notes"; the near match is reported and he is asked
   fakeMac({ running: ['Notes', 'Sticky Notes'], front: 'Sticky Notes', frontAfter: 9999 });

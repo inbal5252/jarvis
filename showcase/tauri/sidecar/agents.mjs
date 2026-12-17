@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { onScreenDestination } from './docs.mjs';
+import { quotaFrom, redactQuota } from './limits.mjs';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
 import { roamiesRoot } from './store.mjs';
 import { withRole } from './subagents.mjs';
@@ -28,7 +30,7 @@ export const SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', '
 // (config.missionScreen, default on). Its asks still go through the mission's approvals (a click on a Pay or Send button is a class).
 // type_in_window is here, but only because approvals.mjs treats its ask ("Type "x" into the "F" field in App?") as classless and `always`:
 // the mission asks for a fresh yes on EVERY fill and never grants a reusable class for it, and it never submits. test/typeinwindow.test.mjs guards both.
-export const MISSION_SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'open', 'type_in_window'];
+export const MISSION_SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'open', 'type_in_window', 'write_in_docs'];
 export const toolsFor = (type, all, { screen = false } = {}) => all.filter((t) => (screen && MISSION_SCREEN_TOOLS.includes(t.name)) || ((TYPE_TOOLS[type] ?? []).includes(t.name) && !SCREEN_TOOLS.includes(t.name)));
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -356,7 +358,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       a = agents.get(String(cont));
       if (!a) throw new Error(`No agent ${cont}. The ids are in the Agents part of the live state.`);
       if (a.state === 'working' || a.state === 'waiting') throw new Error(`${a.id} is still working: use tell_agent to steer it.`);
-      Object.assign(a, { brief: String(brief), runs: (a.runs ?? 1) + 1, result: null, reason: null, step: '', tool: null, ended: null, seen: false, delivered: [] });
+      Object.assign(a, { brief: String(brief), runs: (a.runs ?? 1) + 1, result: null, reason: null, reasonFull: null, step: '', tool: null, ended: null, seen: false, delivered: [] });
       if (to) a.deliverTo = to;
       if (returns) a.returns = returns;
       if (words) a.request = words;
@@ -499,14 +501,19 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     a.workFrom = null; a.ask = null; a.ended = now(); a.tool = null; a.doing = null;
     if (p.stopping) { a.state = p.stopping.state; a.reason = p.stopping.reason; if (a.state !== 'done') a.result = null; }
     else if (p.end?.ok && a.result) a.state = 'done';
-    else { a.state = 'failed'; a.result = null; a.reason = p.end?.error ? one(p.end.error, 120) : `It crashed (${code ?? signal})`; }
+    else {
+      a.state = 'failed'; a.result = null; a.reason = p.end?.error ? one(p.end.error, 120) : `It crashed (${code ?? signal})`;
+      // The panel shows the short reason; the mission and the log get the whole error (redacted), with the quota fields read out of it.
+      a.reasonFull = p.end?.error ? redactQuota(p.end.error) : null;
+    }
     // Done and failed are news for the chat; stopping one (them, or closing Roamies) isn't.
     a.told = a.state === 'stopped' || !!a.mission; // a mission's agents report to the mission, not the news desk
     if (a.state === 'done' && a.deliverTo) await deliver(a);
     await record(a);
     for (const fn of [...endListeners]) { try { Promise.resolve(fn(a)).catch(() => {}); } catch { /* a listener never breaks finish */ } }
     tell(a.state === 'done' ? 'done' : a.state === 'failed' ? 'fail' : 'gone', a);
-    log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs });
+    const quota = a.state === 'failed' && a.reasonFull ? quotaFrom(a.reasonFull) : null;
+    log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs, ...(quota ? { quota, error: a.reasonFull } : {}) });
   }
   // A copy of each file it made goes where they asked; nothing there is overwritten.
   async function deliver(a) {
@@ -611,7 +618,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const tools = [
     {
       name: 'send_agent',
-      description: `Start a background agent in ~/Roamies/Agents while chatting (top-right row). Only when ${userName} asks for an agent or for work in the background, or for long hands-off work after offering it and hearing yes; never for a quick answer or anything on the screen. type: maker (files), researcher (web, notes), organizer (move/rename, batch approval). title: 2 to 5 words. brief: complete, since it sees none of this conversation: task, audience, style, connections to use, exact names, numbers, details and expected result. subagent: one live-state specialist per separate part; give its own brief, omit type and model. Otherwise specify model only if requested by name. inputs: paths or "snap" for attached picture. deliver_to: requested folder (~/Desktop). continue: finished agent id to reuse its folder. returns: files when they asked for something made, answer when they want something found out or done (it reports back to you, with no file). Default files for maker, answer otherwise. Once it starts, say nothing more: its launch is your reply.`,
+      description: `Start a background agent in ~/Roamies/Agents. Only when ${userName} asks for an agent or for work in the background, or for long hands-off work after offering it and hearing yes; never for a quick answer or anything on the screen. type: maker (files), researcher (web, notes), organizer (move/rename, batches). title: 2 to 5 words. brief: complete, since it sees none of this conversation: task, audience, style, connections, exact names, numbers, expected result. subagent: a specialist per separate part, own brief, no type/model. model: only if named. inputs: paths, or "snap" for the picture. deliver_to: requested folder. continue: finished agent id (reuses its folder). returns: files when they asked for something made, answer when they want something found out or done (it reports back to you, with no file). Default files for maker, answer otherwise. Once it starts, say nothing more: its launch is your reply.`,
       parameters: z.object({
         type: z.enum(AGENT_TYPES).optional(), subagent: z.string().max(40).optional(), title: z.string().min(1).max(60), brief: z.string().min(1).max(8000),
         inputs: z.array(z.string().max(500)).max(10).optional(), deliver_to: z.string().max(500).optional(), continue: z.string().max(12).optional(),
@@ -619,6 +626,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
         model: z.string().max(80).optional(),
       }),
       execute: async (args) => {
+        // A request for an app or site on the screen (Google Docs, Pages, Word, Notes) is not agent work: the agent could only save a file.
+        if (onScreenDestination(`${args?.title ?? ''}. ${args?.brief ?? ''}`) || onScreenDestination(config.userWords?.() ?? '')) throw new Error('Not started: this goes into an app or site on the screen, and a background agent can only save a file instead. Write the text yourself and use write_in_docs (Google Docs), or act_in_app for another app. Do not save a file as a stand-in.');
         let a;
         try { a = await start(args); }
         catch (e) { throw new Error(`${e.message} The launch failed, so there is no agent: say so right away in one short sentence and what you will do instead (do it yourself if you can), and never go quiet.`); }

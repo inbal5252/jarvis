@@ -36,6 +36,7 @@ const TABLE = {
   act_in_app: (a) => { const w = app(a.target), v = stepVerb(a.steps); return v ? `${v} in ${w || 'an app'}` : w ? `Working in ${w}` : 'Working in an app'; },
   type_in_window: (a) => { const w = app(a.app); return w ? `Typing in ${w}` : 'Typing in an app'; },
   window_control: WINDOW,
+  write_in_docs: () => 'Writing in Google Docs',
   desktop_snapshot: () => 'Checking your desktop',
   pointer_drag: () => 'Dragging with the mouse',
   annotate_copy: () => 'Marking up a copy',

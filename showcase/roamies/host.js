@@ -11,6 +11,8 @@
   if (Roamie.ink) { Roamie.ink.send = send; Roamie.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
   // The agents' corner (agent-home.js): Stop, Allow, file tiles and Open folder go to the sidecar.
   if (Roamie.agentHome) Roamie.agentHome.send = send;
+  // The capsule's Copy chip: the full text goes to the sidecar, which puts it on the clipboard.
+  Roamie.notchCopy = (text) => send({ type: 'notch_copy', text });
   window.__roamieClick = (x, y) => Roamie.ink?.click(x, y);
 
   window.__roamieSafe = (s) => Roamie.setSafe?.(s);

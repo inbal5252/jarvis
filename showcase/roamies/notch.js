@@ -220,6 +220,13 @@
 .nc-rate { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 12px; min-height: 24px;
   border-top: 1px solid rgba(220, 255, 246, .1); font-size: 12px; line-height: 1.3; color: var(--ink-2); }
 .nc-q { margin-inline-end: auto; }
+/* Copy under the full text: the agents panel's chip (a quiet filled pill, mono 11px), shown only when there is text to copy. */
+.nc-copy { all: unset; box-sizing: border-box; height: 24px; margin-top: 10px; padding: 0 11px; display: inline-grid; place-items: center; cursor: pointer; white-space: nowrap;
+  font: 700 11px/1.25 var(--roam-mono, ui-monospace, monospace); border-radius: var(--roam-radius); background: rgba(220, 255, 246, .08); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(220, 255, 246, .18);
+  transition: background-color .12s ease, color .12s ease; }
+.nc-copy[hidden] { display: none; }
+.nc-copy:hover { background: rgba(220, 255, 246, .16); }
+.nc-copy:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .nc-rate button { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 5px 10px; border: 0; border-radius: var(--roam-radius);
   font: inherit; letter-spacing: inherit; line-height: 1.3; background: transparent; color: rgba(220, 255, 246, .82); cursor: pointer;
   transition: background-color .15s ease, color .15s ease; }
@@ -256,7 +263,7 @@
   el.innerHTML = '<div class="nc-skin" aria-hidden="true"><i class="nc-glow l"></i><i class="nc-glow r"></i></div>'
     + '<div class="nc-row"><span class="nc-mark">JARVIS</span><canvas class="nc-globe" aria-hidden="true"></canvas>'
     + '<div class="nc-status"><canvas class="nc-wave" aria-hidden="true"></canvas><span class="nc-label"></span></div></div>'
-    + '<div class="nc-body"><div class="nc-content"><div class="nc-text"></div><div class="nc-choices" hidden></div><div class="nc-rate" hidden></div></div></div>';
+    + '<div class="nc-body"><div class="nc-content"><div class="nc-text"></div><button type="button" class="nc-copy" hidden>Copy</button><div class="nc-choices" hidden></div><div class="nc-rate" hidden></div></div></div>';
   // Blur and threshold only the three shapes that form the liquid bridge.
   const goo = document.createElement('div');
   goo.className = 'nc-goo';
@@ -277,7 +284,7 @@
   document.fonts?.addEventListener?.('loadingdone', () => refit?.());
   const $ = (s) => el.querySelector(s);
   const body = $('.nc-body'), content = $('.nc-content'), mark = $('.nc-mark');
-  const globe = $('.nc-globe'), label = $('.nc-label'), textEl = $('.nc-text'), choicesEl = $('.nc-choices'), rateEl = $('.nc-rate'), wave = $('.nc-wave');
+  const globe = $('.nc-globe'), label = $('.nc-label'), textEl = $('.nc-text'), copyEl = $('.nc-copy'), choicesEl = $('.nc-choices'), rateEl = $('.nc-rate'), wave = $('.nc-wave');
 
   // ---------- geometry ----------
   // The notch as the shell reported it (main.rs safe_js): left edge, width and height in this screen's CSS px.
@@ -421,7 +428,7 @@
       if (st.open) return;
       el.classList.remove('on', 'closing');
       st.liq = null; goo.style.display = 'none'; el.classList.remove('liquid'); st.folded = false; st.minW = 0; st.statusW = null;
-      st.text = ''; st.heard = ''; st.speech = null; st.follow = true; textEl.textContent = ''; choicesEl.hidden = true; choicesEl.textContent = ''; unrate(); setMode(null, '');
+      st.text = ''; st.heard = ''; st.speech = null; st.follow = true; textEl.textContent = ''; choicesEl.hidden = true; choicesEl.textContent = ''; unrate(); copyEl.hidden = true; copyEl.textContent = 'Copy'; setMode(null, '');
     }, reduced() ? 200 : 760);
   };
   // Which ends of the text have more past them (they fade), and whether the newest line is in view.
@@ -468,6 +475,7 @@
   };
   const render = () => {
     const words = st.text || st.heard;
+    copyEl.hidden = !(st.text && !st.prompt && st.mode !== 'ask');
     textEl.classList.toggle('nc-heard', !st.text && !!st.heard);
     // Keep earlier lines mounted as tokens arrive, including when the reader scrolls back.
     const lines = words ? words.replace(/\*\*|__|`|^#+\s*/gm, '').split('\n') : [];
@@ -757,7 +765,7 @@
     st.work = null; st.shown = null;
     clearTimeout(announceT);
     st.text = ''; st.heard = ''; st.prompt = null; st.folded = false; st.lingerAt = 0; st.speech = null; st.minW = 0; st.statusW = null; st.follow = true;
-    textEl.textContent = ''; choicesEl.hidden = true; choicesEl.textContent = ''; unrate();
+    textEl.textContent = ''; choicesEl.hidden = true; choicesEl.textContent = ''; unrate(); copyEl.hidden = true; copyEl.textContent = 'Copy';
     st.layoutDirty = true;
     if (st.open) refit();
   };
@@ -790,6 +798,14 @@
     rateEl.hidden = false;
     refit();
   };
+  // Copy: the whole text (not the clipped pill line) goes to the clipboard through the sidecar (host.js sets R.notchCopy); nothing is logged.
+  copyEl.addEventListener('click', (e) => {
+    e.stopPropagation?.();
+    if (!st.text || st.prompt) return;
+    R.notchCopy?.(st.text);
+    copyEl.textContent = 'Copied'; setTimeout(() => { copyEl.textContent = 'Copy'; }, 1500);
+    st.lingerAt &&= performance.now(); // reading it keeps the card up
+  });
   const DONE = 'Done';
   // "Done" only when nothing in the turn failed: a reply written after a failed step says so.
   const doneWord = () => (st.toolFailed ? 'Finished, something failed' : DONE);

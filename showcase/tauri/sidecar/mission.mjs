@@ -270,9 +270,9 @@ export function createMissions({
     } else {
       const o = result.outcome ?? {};
       st.outcome = o;
-      st.status = STATUS_OF[o.status] ?? 'failed';
+      st.status = o.paused ? 'stopped' : (STATUS_OF[o.status] ?? 'failed'); // a quota pause is a stop with its own honest line, not a failure
       if (!STATUS_OF[o.status]) st.stopReason = `The orchestrator ended with an unknown status (${String(o.status)}).`;
-      else if (st.status === 'stopped') st.stopReason = reason ?? o.summary ?? 'Stopped.';
+      else if (st.status === 'stopped') st.stopReason = o.paused ? (o.summary ?? 'Paused.') : (reason ?? o.summary ?? 'Stopped.');
       else if (st.status === 'failed' || st.status === 'partial') st.stopReason = o.summary ?? null;
     }
     st.endedAt = now();

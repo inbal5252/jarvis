@@ -110,7 +110,7 @@ const NEEDS_SHOT = 'You have not looked at his screen this turn, so this was not
 // Tools that type, fill or paste text: what they were given is remembered when they fail or are cancelled (see failedTyped).
 const TYPING_TOOLS = new Set(['act_in_app', 'type_in_window']);
 const typedTextsOf = (name, args) => (name === 'type_in_window' ? [args?.text] : name === 'act_in_app' ? (Array.isArray(args?.steps) ? args.steps : []).filter((s) => s && ['fill', 'type', 'paste'].includes(s.do)).map((s) => s.text) : []).filter((t) => typeof t === 'string' && t.trim());
-const EFFECTISH = new Set([...TYPING_TOOLS, 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app']);
+const EFFECTISH = new Set([...TYPING_TOOLS, 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app', 'write_in_docs']);
 const CANCELLED_EFFECT = 'Cancelled: he started a new request. If it had already started it may have typed, clicked or run: do not repeat it unless he asks again.';
 
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ');

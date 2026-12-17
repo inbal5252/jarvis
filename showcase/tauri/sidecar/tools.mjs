@@ -22,6 +22,7 @@ import { teamWorthy } from './plan.mjs';
 import { isPrivateFront } from './context.mjs';
 import { annotatedName, annotatePdf, SUPPORTED as ANNOTATABLE } from './annotate.mjs';
 import { hasSensitiveNumber } from './sensitive.mjs';
+import { docsTarget, writeInDocs } from './docs.mjs';
 import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -989,6 +990,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     const winSpec = id != null ? `window:${id}` : spec;
     const key = (combo) => handsSig(ctx?.signal, 'act', JSON.stringify({ ...(id != null ? { window: /^\d+$/.test(String(id)) ? Number(id) : id } : {}), steps: [{ do: 'key', key: combo }] }));
     const r = await pasteInto({ read: () => hands('ui', winSpec), key, text });
+    if (s.raw) return r; // write_in_docs words the verdict itself
     if (r.verdict === 'failed') return r.clip;
     return `${typedVerdictText(r.verdict, app)}${r.clip}${r.tries > 1 ? ' (needed one retry after the first paste did not show.)' : ''}`;
   }
@@ -1168,7 +1170,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       },
       {
         name: 'act_in_app',
-        description: "Batch an app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: only for lazy loading; to_end:true until feed stops. Others: click (id), key (return/tab/escape), type (text, focused field), paste (text: long text, Docs body), search (text: types it in the app's search field, submits, reads the result), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name; reports active tab), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (same plus to; reopens there), workspace_create (name), workspace_rename (workspace, name). near: distinguish duplicates by nearby author or words. Dates: fill in page format; calendar: pick month, year, click_text day. Use open for URLs and site-search URLs (youtube.com/results?search_query=…), not the address bar, unless told to use the site's box. Verify from the result, not another read_window. Lists: to_end, one read_window, one batch with near. Pay, send, delete, sign-out only when asked exactly; those clicks ask approval themselves, so call directly.",
+        description: "Batch an app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: only for lazy loading; to_end:true until feed stops. Others: click (id), key (return/tab/escape), type (text, focused field), paste (text: long text, Docs body), search (text: types it in the app's search field, submits, reads the result), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name; reports active tab), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (same plus to; reopens there), workspace_create (name), workspace_rename (workspace, name). near: distinguish duplicates by nearby author or words. Dates: fill in page format; calendar: pick month, year, click_text day. Use open for URLs and site-search URLs (youtube.com/results?search_query=…), not the address bar, unless told to use the site's box. Pay, send, delete, sign-out only when asked exactly; those clicks ask approval themselves, so call directly.",
         parameters: z.object({
           target: z.string().optional(),
           // Steps sent as JSON text (or near-JSON, #240), or one step on its own, as some free models do (#159), are read
@@ -1407,7 +1409,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       },
       {
         name: 'focus_app',
-        description: 'Bring an app to the front; checks it is there.',
+        description: 'Bring an app to the front; checks it. Report only what the result says.',
         parameters: z.object({ app: z.string() }),
         executionMode: 'sequential',
         execute: async ({ app }) => {
@@ -1417,10 +1419,33 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           if (!name || checkOpen(name, HOME).level === BLOCK) return `"${String(app).slice(0, 40)}" is not an app name I can focus.`;
           agentChangesScreen();
           const r = await focusApp(name);
-          if (r.state === 'front') return `${name} is in front now: checked.`;
+          if (r.state === 'front') return `${name} is in front now: checked (front app: ${r.front || name}).`;
           if (r.state === 'ambiguous') return `"${r.front}" is in front, not "${name}": a different app with a similar name. I did not confirm ${name}. Which one did you mean?`;
-          if (r.state === 'launching') return `${name} is running but not in front yet (still launching, or another window kept the focus). I have not confirmed it is focused: wait a moment and call focus_app again, or take_screenshot.`;
+          if (r.state === 'not_front') return `I asked ${name} to come forward and could not confirm ${name} is in front (front app: ${r.front || 'unknown'}). It may well be: take_screenshot to check. You cannot watch anything in the background: say only what this result shows. Do not say it failed, is loading, or that you are monitoring or waiting, and do not repeat the call: one check is all there is.`;
           return `I could not bring ${name} to the front: it is not running and did not start. Say so.`;
+        },
+      },
+      {
+        name: 'write_in_docs',
+        description: 'Write text into a Google Doc: new, or doc_url; pastes and reads back. Use it, not send_agent or write_file, for "write it in Docs". Relay only its result.',
+        parameters: z.object({ text: z.string().min(1).max(20000).describe('the full text'), doc_url: z.string().max(300).optional() }),
+        executionMode: 'sequential',
+        execute: async ({ text, doc_url }, ctx) => {
+          if (!allowActions()) throw new Error(actionsOff);
+          if (!CAN_RUN) return 'write_in_docs needs the Roamies app (the screen helper).';
+          const url = docsTarget(doc_url);
+          if (!url) return 'doc_url must be a Google Docs link (https://docs.google.com/document/...). Nothing was opened or written.';
+          agentChangesScreen();
+          const id = { v: null };
+          const look = async () => { const l = await hands('locate', 'front'); id.v = l?.window?.id ?? null; return { title: l?.window?.title ?? '', bounds: l?.window?.bounds ?? null }; };
+          const clickBody = async () => {
+            const b = (await hands('locate', 'front'))?.window?.bounds, wid = id.v;
+            if (!Array.isArray(b) || b.length !== 4) return; // Docs puts the cursor in a new document by itself
+            const x = Math.round(b[0] + b[2] * 0.5), y = Math.round(b[1] + b[3] * 0.55);
+            await handsSig(ctx?.signal, 'act', JSON.stringify({ ...(wid != null ? { window: /^\d+$/.test(String(wid)) ? Number(wid) : wid } : {}), steps: [{ do: 'click_at', x, y, global: true, rel: [x - b[0], y - b[1]] }] }));
+          };
+          const r = await writeInDocs({ text, url, open: (u) => openUrl(u), look, clickBody, paste: (x) => pasteStep({ text: x, field: 'document', raw: true }, { t: 'front', spec: 'front', ctx }), loadMs: timing.docsLoadMs, every: timing.docsEvery, afterClickMs: timing.docsAfterClick, userName });
+          return r.text;
         },
       },
     ] : []),
@@ -1548,7 +1573,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     })),
     createWebFetchTool(undefined, { guardUrl: guardFetch }),
     {
-      name: 'open', description: 'Open URL, path (file or folder) or app name; links use the default browser unless app is given. reveal:true shows a file in Finder. Asked how to open a file you made: do it.',
+      name: 'open', description: 'Open URL, file, folder or app name; links use the default browser unless app is given. reveal:true shows a file in Finder. Asked how to open a file you made: do it.',
       parameters: z.object({ target: z.string(), app: z.string().optional(), reveal: z.boolean().optional() }),
       execute: async ({ target, app, reveal }) => {
         let t = String(target).trim();
@@ -1564,6 +1589,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = /^[~/.]/.test(t) || /^[a-z]:[\\/]/i.test(t);
         // A missing file used to come back as "There's no app called C:\…" (#159).
         if (isPath && !(await fs.stat(expand(t)).then(() => true, () => false))) throw new Error(`There's nothing at ${t}: no such file or folder. Check the path (or make the file first).`);
+        // Was the app already up (maybe shutting down after a quit)? Then the check afterwards looks twice; a cold start needs one look.
+        const wasUp = process.platform === 'darwin' && !isUrl && !isPath && !!appName(t) ? await isRunning(t).catch(() => false) : false;
         let r;
         const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
         const revealing = !!reveal && isPath;
@@ -1581,8 +1608,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (revealing) return `Showed ${t} in ${process.platform === 'darwin' ? 'Finder' : 'the file manager'}; not verified it is on screen.`;
         // `open -a` returns as soon as the launch is requested: say "opened" only once the app is running.
         if (process.platform === 'darwin' && !isUrl && !isPath && appName(t)) {
-          if (!(await waitRunning(t).catch(() => false))) return `Asked macOS to open ${t}, but it is not running yet (still launching, or it did not start). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
-          return `Opened ${t}; it is running (not necessarily in front: use focus_app to bring it forward).`;
+          if (!(await waitRunning(t, { reopen: () => run('open', ['-a', t]), confirm: wasUp }).catch(() => false))) return `Asked macOS to open ${t}, but it is not running (it did not start, or it quit again). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
+          return `Opened ${t}; it is running (${wasUp ? 'checked twice, a second apart' : 'checked'}; not necessarily in front: use focus_app to bring it forward).`;
         }
         if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; not verified it loaded. ${t}`;
         // The system accepted the request; whether a window is on screen was not checked (look or list_windows to be sure).
@@ -1591,7 +1618,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     {
       name: 'remember_commitment',
-      description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 90s, in 5m, in 1h30m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day.`,
+      description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 5m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day.`,
       parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional() }),
       execute: async ({ text, due, kind, repeat }) => {
         const ms = parseDue(due);

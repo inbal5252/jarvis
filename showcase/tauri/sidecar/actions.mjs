@@ -140,7 +140,7 @@ import { execFile } from 'node:child_process';
 const runCmd = (cmd, args, { timeout = 8000 } = {}) => new Promise((res) => execFile(cmd, args, { timeout, maxBuffer: 4 << 20 }, (err, stdout, stderr) => res({ err, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })));
 export const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 /** How long things wait (a test sets these to 0). */
-export const timing = { settle: 700, quitMs: 4000, focusMs: 6000, launchMs: 4000, every: 250, shotSettle: 150, blankRetry: 300 };
+export const timing = { settle: 700, quitMs: 4000, focusMs: 1500, launchMs: 4000, every: 250, focusEvery: 150, confirmMs: 1000, docsLoadMs: 20_000, docsEvery: 500, docsAfterClick: 400, shotSettle: 150, blankRetry: 300 };
 /** The clipboard. read/info are for putting back what was there; write sets it. */
 export const clipboard = {
   info: async () => (await runCmd('osascript', ['-e', 'clipboard info'])).stdout,
@@ -175,18 +175,47 @@ export async function quitApp(name, { force = false } = {}) {
   const gone = await pollUntil(async () => !(await isRunning(name)), { timeoutMs: timing.quitMs, everyMs: timing.every, sleep: sleepMs });
   return { state: gone ? 'quit' : 'still_running' };
 }
-/** Brings an app to the front and checks it is there. { state: 'front' | 'launching' | 'failed' }. */
+// The frontmost process as { name, bundle, pid }: one osascript run, tab separated (a name may hold any other character).
+const FRONT_SCRIPT = `tell application "System Events"
+set p to first application process whose frontmost is true
+set b to ""
+try
+set b to bundle identifier of p
+end try
+return (name of p) & tab & b & tab & (unix id of p)
+end tell`;
+export async function frontInfo() {
+  const [name = '', bundle = '', pid = ''] = String(await appctl.osascript(FRONT_SCRIPT)).split('\t');
+  return { name: name.trim(), bundle: bundle.trim(), pid: Number(pid) || null };
+}
+/** Brings an app to the front and checks it by bundle id (and, failing that, the process's own frontmost flag), not by its name alone.
+ *  { state: 'front' | 'ambiguous' | 'not_front' | 'failed', front, frontBundle, frontPid, wasRunning }. One activate, a short check. */
+// `name` goes into AppleScript text below: it is safe because appName() (the only caller's gate) rejects quotes and backslashes.
 export async function focusApp(name) {
   const was = await isRunning(name).catch(() => false);
+  const bundle = String(await appctl.osascript(`id of application "${name}"`).catch(() => '')).trim().toLowerCase();
   await appctl.osascript(`tell application "${name}" to activate`);
-  const inFront = await pollUntil(async () => sameApp(await frontApp().catch(() => ''), name), { timeoutMs: timing.focusMs, everyMs: timing.every, sleep: sleepMs });
-  if (inFront) return { state: 'front', wasRunning: was };
-  const nowFront = await frontApp().catch(() => '');
-  if (nearApp(nowFront, name)) return { state: 'ambiguous', front: nowFront, wasRunning: was };
-  return { state: (await isRunning(name).catch(() => false)) ? 'launching' : 'failed', wasRunning: was };
+  const isIt = (f) => sameApp(f.name, name) || (!!bundle && f.bundle.toLowerCase() === bundle);
+  let last = { name: '', bundle: '', pid: null };
+  const inFront = await pollUntil(async () => { last = await frontInfo().catch(() => last); return isIt(last); }, { timeoutMs: timing.focusMs, everyMs: timing.focusEvery, sleep: sleepMs });
+  const base = { front: last.name, frontBundle: last.bundle, frontPid: last.pid, wasRunning: was };
+  if (inFront) return { state: 'front', ...base };
+  // The process may say it is frontmost even when the name and bundle differ (a wrapper): its own flag counts.
+  if ((await appctl.osascript(`tell application "System Events" to frontmost of application process "${name}"`).catch(() => 'false')) === 'true') return { state: 'front', ...base };
+  if (nearApp(last.name, name)) return { state: 'ambiguous', ...base };
+  return { state: (await isRunning(name).catch(() => false)) ? 'not_front' : 'failed', ...base };
 }
-/** After `open -a`: waits a few seconds for the app to be running. */
-export const waitRunning = (name) => pollUntil(() => isRunning(name).catch(() => false), { timeoutMs: timing.launchMs, everyMs: timing.every, sleep: sleepMs });
+/** After `open -a`: the app must be running at two checks about a second apart (a process that is still shutting down looks running once).
+ *  If it died in between, `reopen()` runs once and the check starts again. */
+export async function waitRunning(name, { reopen = null, confirm = true } = {}) {
+  const up = () => pollUntil(() => isRunning(name).catch(() => false), { timeoutMs: timing.launchMs, everyMs: timing.every, sleep: sleepMs });
+  // confirm: the app was already running when `open` was called, so it may have been shutting down: look twice. A cold start needs one look.
+  const stable = async () => { if (!(await up())) return false; if (!confirm) return true; await sleepMs(timing.confirmMs); return isRunning(name).catch(() => false); };
+  if (await stable()) return true;
+  if (!reopen || !confirm) return false;
+  await reopen().catch(() => {});
+  return stable();
+}
 
 // ---------- paste (long text, Google Docs, pages whose focus is not a text field) ----------
 const blobOfRead = (r) => {
@@ -223,8 +252,11 @@ export async function pasteInto({ read, key, text }) {
 }
 
 /** The arguments for macOS `open`: a link or path (optionally in an app, or revealed in Finder with -R), or an app by name. */
+// Text files go to the default text editor (TextEdit): plain `open` sends .md to whatever claims it, on this Mac Xcode.
+const TEXT_EXT = /\.(md|markdown|txt|json|csv|log|ya?ml|toml)$/i;
 export function macOpenArgs({ isUrl, isPath, reveal, app, target, expanded }) {
   if (reveal && isPath) return ['-R', expanded];
+  if (isPath && !app && !isUrl && TEXT_EXT.test(String(expanded))) return ['-t', String(expanded).startsWith('-') ? `./${expanded}` : expanded]; // never an option
   const inApp = app && (isUrl || isPath) ? ['-a', String(app)] : [];
   return isUrl || isPath ? [...inApp, isPath ? expanded : target] : ['-a', target];
 }
@@ -237,3 +269,6 @@ export function isRetryWords(words) {
   const w = t.split(' ');
   return w.length <= 8 && w.every((x) => RETRY_WORDS.has(x));
 }
+
+/** The `open` arguments for something an agent or tile opens: a link as it is, a file by macOpenArgs (text files in the text editor). */
+export const openArgsFor = (p) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(String(p)) ? [String(p)] : macOpenArgs({ isUrl: false, isPath: true, reveal: false, target: p, expanded: String(p) }));
