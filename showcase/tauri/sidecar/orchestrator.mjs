@@ -6,6 +6,7 @@ import { environmentSecrets, redactText } from '@kenkaiiii/gg-ai';
 import { jsonOf } from './brain.mjs';
 import { PLAN_LIMITS, PlanError, parsePlan, planInput, planPrompt } from './plan.mjs';
 import * as defaultRecovery from './recovery.mjs';
+import { untilWords } from './limits.mjs';
 import { SUBAGENTS, withRole } from './subagents.mjs';
 
 export const ORCH = { parallel: 3, launches: 12, attemptsPerStep: 3, reworkRounds: 1, stepMs: 35 * 60_000, approvalMs: 10 * 60_000 };
@@ -23,7 +24,7 @@ const pathsOf = (result) => (Array.isArray(result?.files) ? result.files : []).m
 class Abort extends Error {}      // the mission is being stopped
 class LaunchCap extends Error {}  // the launch budget is spent
 
-const endOf = (id, a = {}) => ({ id, state: a.state, reason: a.reason ?? null, result: a.result ?? null, dir: a.dir ?? null, tokens: a.tokens ?? { in: 0, out: 0 } });
+const endOf = (id, a = {}) => ({ id, state: a.state, reason: a.reason ?? null, reasonFull: a.reasonFull ?? null, model: a.model ?? null, result: a.result ?? null, dir: a.dir ?? null, tokens: a.tokens ?? { in: 0, out: 0 } });
 
 /** Resolves when agent `id` has ended: { id, state: 'done'|'failed'|'stopped'|'timeout', reason, result, dir, tokens }.
  *  Checks the agent first (it may already have ended), else listens via agents.onEnd. On timeout the agent is stopped
@@ -45,11 +46,25 @@ export function waitForAgent(agents, id, { timeoutMs = ORCH.stepMs, signal } = {
   });
 }
 
+// An interruptible pause (the mission's stop ends it at once).
+function sleepMs(ms, signal) {
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(t); signal?.removeEventListener?.('abort', done); resolve(); };
+    const t = setTimeout(done, ms);
+    if (signal?.aborted) return done();
+    signal?.addEventListener?.('abort', done, { once: true });
+  });
+}
+const QUOTA_WAITS = 2, QUOTA_SWITCHES = 3; // per step: waits for a per-minute limit, and relaunches on another model
+
 const REWRITE_SYSTEM = 'You rewrite the brief for one step of a plan that a background specialist failed to finish. Reply with JSON only: {"brief": string}. The new brief must stand alone, take a different and simpler approach to the same goal, and say what to hand back.';
 
 /** The orchestrator. agents: the agents.mjs manager; crewFor(id) -> specialist or null; plan({system,text,signal}) -> text;
  *  log(type, data) goes to Task History; recovery: { classifyFailure, nextAction } (injected so tests can fake it). */
-export function createOrchestrator({ agents, crewFor = () => null, plan, log = () => {}, now = Date.now, recovery = defaultRecovery, userName = 'the user', screen = () => false } = {}) {
+export function createOrchestrator({ agents, crewFor = () => null, plan, log = () => {}, now = Date.now, recovery = defaultRecovery, userName = 'the user', screen = () => false, parallel = () => ORCH.parallel, quota = null, sleep = sleepMs, jitter = () => 1000 + Math.random() * 2000 } = {}) {
+  // parallel(): how many steps run at once (sidekick: 1 on the free or unknown Gemini tier, config-driven). quota: { mark({provider, model, until}),
+  // available(agentId) -> { ok, until? } } so a limited model is skipped per model and, when none is left, the mission pauses instead of failing step by step.
+  const par = () => Math.max(1, Math.min(ORCH.parallel, Number(parallel()) || 1));
   /** run(objective, { missionId, taskId, signal, onProgress, budget: { plannerCalls = 3, launches, stepMs }, facts, workspace }) -> Outcome */
   async function run(objective, { missionId = 'm-0', taskId = null, signal: outer, onProgress, budget = {}, facts = [], workspace = '' } = {}) {
     const maxPlanner = budget.plannerCalls ?? 3;
@@ -57,6 +72,7 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
     const stepMs = budget.stepMs ?? ORCH.stepMs;
     let plannerUsed = 0, launches = 0;
     const tokens = { in: 0, out: 0 }, problems = [];
+    let paused = null; // { until, model }: every model is at its limit, so the mission stops here, honestly, and says when it resets
     const S = {}, titles = {}, dirs = {}; // StepState by id; step titles; agent folders per step (for 'unchecked')
 
     // A progress event goes to the UI and to Task History. Neither may ever break a run, even by returning a rejection.
@@ -132,7 +148,7 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
           if (signal.aborted) throw new Abort();
           if (launches >= maxLaunches) throw new LaunchCap();
           if (now() - since > stepMs) throw new Error('No agent slot became free in time.');
-          if (live.size >= ORCH.parallel || agents.running() >= GLOBAL_CAP) { await nextEnd(); continue; }
+          if (live.size >= par() || agents.running() >= GLOBAL_CAP) { await nextEnd(); continue; }
           let a;
           try { a = await agents.start(args); } catch (e) {
             if (BUSY.test(String(e?.message ?? e))) { await nextEnd(); continue; } // the cap, not a failure: not an attempt
@@ -254,7 +270,7 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
       };
       const runStep = async (step) => {
         const st = S[step.id], label = step.agent;
-        let base = step.brief, announced = false, waits = 0;
+        let base = step.brief, announced = false, waits = 0, rateWaits = 0, switches = 0;
         const announce = () => { if (!announced) { announced = true; st.status = 'running'; emit({ type: 'step_start', id: step.id, title: step.title, agent: step.agent }); } };
         for (;;) {
           if (signal.aborted) { st.status = 'stopped'; return; }
@@ -288,7 +304,31 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
           }
           const report = recovery.classifyFailure({ ...end, state: end.state === 'done' ? 'failed' : end.state, reason: end.state === 'done' ? 'Ended without a result' : end.reason, label });
           st.failure = report;
-          const action = recovery.nextAction(report, st.attempts);
+          let action = recovery.nextAction(report, st.attempts);
+          // Gemini quota. A per-minute limit is waited out (retryDelay + a little jitter) and the same step runs again, without using an
+          // attempt; after two waits it counts as the model being limited. A limited model is marked (per model, not the platform) and
+          // the step is relaunched on the next free one; with none free the whole mission pauses with one honest line.
+          if (action === 'wait_retry') {
+            if (rateWaits < QUOTA_WAITS) {
+              rateWaits++; st.attempts--;
+              emit({ type: 'step_wait', id: step.id, title: step.title, ms: Math.round(report.waitMs ?? 0), why: 'quota' });
+              await sleep((report.waitMs ?? 0) + jitter(), signal);
+              continue;
+            }
+            action = report.modelLimited ? 'switch_model' : 'give_up';
+          }
+          if (action === 'switch_model' && quota) {
+            try { quota.mark({ provider: end.model?.provider ?? 'gemini', model: report.model, until: report.until }); } catch { /* the mark is best effort */ }
+            let av = { ok: true };
+            try { av = quota.available(step.agent) ?? av; } catch { /* unknown: carry on */ }
+            if (!av.ok) {
+              paused = { until: av.until ?? report.until ?? null, model: report.model ?? null, free: report.free !== false };
+              st.status = 'stopped'; st.failure = report;
+              ctl.abort();
+              return;
+            }
+            if (switches++ < QUOTA_SWITCHES) { st.attempts--; emit({ type: 'retry', id: step.id, title: step.title, how: 'other_model' }); continue; }
+          }
           if (action === 'halt') { st.status = 'stopped'; st.failure = report; problems.push(`${tt(step.title)}: ${report.userLine}`); ctl.abort(); return; }
           if (action === 'wait' && waits++ < 20) { st.attempts--; await nextEnd(); continue; }
           if (action === 'retry') { emit({ type: 'retry', id: step.id, title: step.title, how: 'same' }); continue; }
@@ -301,7 +341,7 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
         }
       };
 
-      // ---- scheduling: ready steps start in order, at most ORCH.parallel at a time
+      // ---- scheduling: ready steps start in order, at most par() at a time
       const started = new Set(), workers = new Map();
       const settled = (id) => S[id].status === 'done';
       for (;;) {
@@ -318,7 +358,7 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
           }
         }
         for (const s of steps) {
-          if (workers.size >= ORCH.parallel) break;
+          if (workers.size >= par()) break;
           if (S[s.id].status !== 'waiting' || started.has(s.id) || !s.needs.every(settled)) continue;
           started.add(s.id);
           const p = runStep(s).catch((e) => { failStep(s, S[s.id], { kind: 'unknown', retry: false, switch: false, reason: String(e?.message ?? e), userLine: `Something went wrong inside the mission while running "${tt(s.title)}".` }); }).finally(() => workers.delete(s.id));
@@ -331,6 +371,13 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
 
       // ---- the outcome
       const total = steps.length;
+      if (paused) {
+        for (const s of steps) if (S[s.id].status !== 'done') { S[s.id].status = 'skipped'; S[s.id].failure = S[s.id].failure ?? { kind: 'limit', retry: false, switch: false, reason: 'quota', userLine: 'Paused: the AI allowance is used up.' }; }
+        const doneN = steps.filter((s) => S[s.id].status === 'done').length;
+        const when = Number.isFinite(paused.until) ? `, resets about ${untilWords(paused.until, now())}` : '';
+        problems.length = 0;
+        return outcome(doneN ? 'partial' : 'failed', `Gemini's ${paused.free ? 'free ' : ''}allowance is used up${when}. I stopped here instead of failing the steps one by one; ${doneN} of ${total} steps had finished. Ask me to run it again after that.`, { paused });
+      }
       if (signal.aborted) {
         for (const s of steps) if (S[s.id].status !== 'done') S[s.id].status = 'stopped';
         const doneN = steps.filter((s) => S[s.id].status === 'done').length;

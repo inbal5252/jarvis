@@ -5,6 +5,8 @@ import { limitFrom } from './limits.mjs';
 
 // A step gets at most this many attempts; in practice one retry OR one new-approach attempt (see nextAction).
 export const MAX_ATTEMPTS = 3;
+// A quota error that says it clears within this long is waited out; a longer one switches model (or pauses the mission).
+export const WAIT_MAX_MS = 90_000;
 
 const RULES = [
   // [pattern, kind, retry, switch, line(label)]
@@ -31,12 +33,19 @@ export function classifyFailure(end) {
   const startError = e.startError != null ? String(e.startError?.message ?? e.startError) : null;
   const reason = String(startError ?? e.reason ?? '').trim();
   const who = cap(String(e.label ?? 'the agent').trim() || 'the agent');
-  const mk = (kind, retry, sw, userLine) => ({ kind, retry, switch: sw, reason, userLine });
+  const mk = (kind, retry, sw, userLine, extra) => ({ kind, retry, switch: sw, reason, userLine, ...extra });
   if (!startError && e.state === 'timeout') return mk('timeout', false, true, RULES[7][4](who));
   for (const [re, kind, retry, sw, line] of RULES) if (re.test(reason)) return mk(kind, retry, sw, line(who));
   if (!startError && e.state === 'stopped') return mk('stopped_one', false, false, RULES[2][4](who));
   // Anything else: is it a platform limit, a sign-in problem or an outage? (limitFrom reads message-only errors too.)
-  const lim = reason ? limitFrom(new Error(reason)) : null;
+  // The full (redacted) text is read first: the short reason is clipped before the quota id, model and retry delay.
+  const lim = reason ? limitFrom(new Error(startError ? reason : String(e.reasonFull ?? reason))) : null;
+  if (lim?.kind === 'limit' && (lim.retryMs != null || lim.model)) {
+    const model = lim.model ?? null, name = model ?? 'the model';
+    // A per-minute limit that clears within WAIT_MAX_MS: wait it out and try the same step again.
+    if (lim.retryMs != null && lim.retryMs <= WAIT_MAX_MS) return mk('rate', false, false, `${who}'s model (${name}) hit a per-minute limit; it clears in about ${Math.max(1, Math.round(lim.retryMs / 1000))} seconds.`, { waitMs: lim.retryMs, model, until: lim.until, modelLimited: !!model, free: !!lim.free });
+    if (model) return mk('limit', false, false, `${name} has no allowance left${lim.free ? ' on the free plan' : ''}, so ${who.toLowerCase()} could not finish this step.`, { model, until: lim.until, perMinute: !!lim.perMinute, modelLimited: true, free: !!lim.free });
+  }
   if (lim) {
     // An overloaded or unreachable platform often clears up: retry once. A quota or sign-in problem will not.
     if (lim.kind === 'busy' || lim.kind === 'down') return mk('transient', true, false, `${who}'s model was ${lim.kind === 'busy' ? 'overloaded' : 'unreachable'} and I could not finish this step.`);
@@ -49,11 +58,14 @@ export function classifyFailure(end) {
 }
 
 /** What next, given the report and how many attempts the step has used (the one that just failed counts):
- *  'retry' (same brief) | 'switch' (a new approach) | 'wait' (for a free slot) | 'halt' | 'give_up'. */
+ *  'retry' (same brief) | 'switch' (a new approach) | 'wait' (for a free slot) | 'wait_retry' (out a per-minute limit) | 'switch_model' (the model is limited) | 'halt' | 'give_up'. */
 export function nextAction(report, attempts, { max = MAX_ATTEMPTS } = {}) {
   if (!report || typeof report !== 'object') return 'give_up';
   if (report.kind === 'stopped') return 'halt';
   if (report.kind === 'busy') return 'wait';
+  // Gemini quota (the orchestrator bounds both: two waits per step, and a model switch only while one is free).
+  if (report.kind === 'rate') return 'wait_retry';
+  if (report.modelLimited) return 'switch_model';
   const n = Math.max(1, Number(attempts) || 0);
   if (n >= max) return 'give_up';
   if (n >= 2) return 'give_up'; // one retry or one new approach, not both

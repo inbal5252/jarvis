@@ -882,8 +882,32 @@ function plannerRoute() {
     defaultModelOf: (p) => getDefaultModel(p)?.id, canPlan: crewSpec, tierOf: (id) => getModel(id)?.costTier, live: isLiveModel(config.model), panel: PANEL,
   });
 }
+// Gemini quotas are per model: an agent that ended on one marks that model (not the platform), so the next agent starts on a free one.
+agents.onEnd((a) => {
+  try {
+    if (a?.state !== 'failed' || !a.reasonFull || !a.model?.provider) return;
+    const lim = limitFrom(new Error(a.reasonFull));
+    // A mission waits out a short per-minute limit itself and marks the model only if that fails (orchestrator.mjs).
+    if (lim?.kind === 'limit' && lim.model && !(a.mission && lim.perMinute)) limits.mark(`${a.model.provider}:${lim.model}`, lim.until, 'limit');
+  } catch { /* marking is best effort */ }
+});
 const orchestrator = createOrchestrator({
-  agents, userName, screen: () => !!config.allowActions && config.missionScreen !== false,
+  agents, userName,
+  // How many steps run at once: 1 on the free or unknown tier (the default), more only when settings say so (missionParallel).
+  parallel: () => Number(config.missionParallel) || 1,
+  quota: {
+    mark: ({ provider, model, until }) => { if (model && Number.isFinite(until)) limits.mark(`${provider}:${model}`, until, 'limit'); },
+    // Is any model left for this specialist: its own, or the backups (never a Live voice model)? Else when the first one frees up.
+    available: (agentId) => {
+      const s = crewNow().find((c) => c.id === agentId), want = s ? pickOf(s.spec.provider, s.spec.model, s.slot) : null;
+      const order = [want, ...chainOrder()].filter((p) => p && !(p.provider === 'gemini' && isLiveModel(p.model)));
+      if (!order.length) return { ok: true };
+      const { pick, skipped } = firstFree(order, limits);
+      if (pick) return { ok: true };
+      const t = skipped.map((p) => limits.infoFor(p)?.until).filter(Number.isFinite);
+      return { ok: false, until: t.length ? Math.min(...t) : null };
+    },
+  }, screen: () => !!config.allowActions && config.missionScreen !== false,
   crewFor: (id) => crewNow().find((s) => s.id === id) ?? null,
   plan: async ({ system, text, signal }) => {
     const r = plannerRoute();
@@ -1258,7 +1282,8 @@ async function agentModel(override) {
   const want = named ? pickOf(named.provider, named.model, null) : (given?.noTurn ? null : turnNamed) ?? (gp ? pickOf(gp.provider, gp.model, given.slot) : null) ?? (h ? pickOf(h.provider, h.model, 'agents') : null);
   // The first model in line that can actually start: one whose route fails (Claude Code missing, say) is skipped, so a
   // background agent still starts on the next model instead of failing the launch.
-  const order = [want, ...chainOrder()];
+  // A Live voice model cannot run an agent, so it is never the fallback for one.
+  const order = [want, ...chainOrder().filter((p) => !(p.provider === 'gemini' && isLiveModel(p.model)))];
   let use = null, slot = null, cc = null, failure = null;
   for (let tries = 0; tries < 4 && !use; tries++) {
     const { pick } = firstFree(order, limits), cand = pick ?? (tries === 0 || !failure ? defaultSpecPick() : null);
@@ -2073,7 +2098,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const lim = controller.signal.aborted || stalled || config.provider === 'local' || !(config.hybrid || config.backups) ? null : limitFrom(err);
     if (lim) {
       // A model that's gone from the account is skipped on its own; anything else takes its whole platform out for a while.
-      limits.mark(lim.kind === 'missing' ? `${config.provider}:${config.model}` : config.provider, lim.until, lim.kind);
+      // A model that's gone from the account, or a Gemini quota (those are per model), takes out that model only; anything else its whole platform.
+      limits.mark(lim.kind === 'missing' ? `${config.provider}:${config.model}` : lim.kind === 'limit' && lim.model ? `${config.provider}:${lim.model}` : config.provider, lim.until, lim.kind);
       logLine('limit', { provider: config.provider, model: config.model, kind: lim.kind, until: lim.until });
       if (retryCount < 2 && firstFree(chainOrder(), limits).pick) {
         // The backup says how to give Roamies more of ChatGPT, since the error that would have isn't shown.

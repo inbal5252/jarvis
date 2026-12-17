@@ -64,6 +64,40 @@ export function resetAt(err, text, now = Date.now()) {
   return null;
 }
 
+/** Keys and tokens out of a body that is about to be logged or kept, and the length capped (1,500 chars by default). */
+export function redactQuota(text, max = 1500) {
+  return String(text ?? '')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[key]').replace(/\bsk-[A-Za-z0-9_-]{12,}/g, '[key]').replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [token]')
+    .replace(/(x-goog-api-key["':=\s]+)[^\s"',]+/gi, '$1[key]').replace(/\bkey=[^&\s"']+/gi, 'key=[key]')
+    .slice(0, max);
+}
+
+/**
+ * What a Gemini 429 says: { model, quotaId, quotaValue, retryDelayMs, perMinute, perDay, free } or null when the text is no quota error.
+ * Reads the body as surfaced (JSON details: quotaId, quotaDimensions.model, quotaValue, retryDelay "38s") and the short "Please retry in 2.5s" form.
+ */
+export function quotaFrom(text) {
+  const t = String(text ?? '');
+  if (!t || !/RESOURCE_EXHAUSTED|\b429\b|quota/i.test(t)) return null;
+  const model = /"model"\s*:\s*"([^"]+)"/.exec(t)?.[1] ?? /\b(gemini-[a-z0-9][a-z0-9.-]*[a-z0-9])/i.exec(t)?.[1] ?? null;
+  const quotaId = /quotaId["\s:=]+"?([A-Za-z0-9_-]+)/.exec(t)?.[1] ?? null;
+  const qv = /quotaValue["\s:=]+"?(\d+)/.exec(t)?.[1];
+  const rd = /"?retryDelay"?\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(t) ?? /retry in (\d+(?:\.\d+)?)\s*s\b/i.exec(t);
+  const rdMs = /retry in (\d+(?:\.\d+)?)\s*ms\b/i.exec(t);
+  const retryDelayMs = rd ? Math.round(Number(rd[1]) * 1000) : rdMs ? Math.round(Number(rdMs[1])) : null;
+  if (!quotaId && retryDelayMs == null && !model && !/RESOURCE_EXHAUSTED/.test(t)) return null;
+  const perDay = /PerDay/i.test(quotaId ?? '');
+  const perMinute = /PerMinute/i.test(quotaId ?? '') || (!perDay && retryDelayMs != null);
+  return { model, quotaId, quotaValue: qv ? Number(qv) : null, retryDelayMs, perMinute, perDay, free: /free[ _-]?tier/i.test(t) };
+}
+
+// Seconds until the next midnight in Pacific time: when Gemini's daily allowance resets.
+function pacificMidnight(now) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour12: false, hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(new Date(now));
+  const g = (k) => Number(parts.find((p) => p.type === k)?.value ?? 0) % 24;
+  return now + (24 * 3600 - (g('hour') * 3600 + g('minute') * 60 + g('second'))) * 1000;
+}
+
 /**
  * Does this error mean the model can't be used for now? { kind, until } or null for any other error. kind: 'limit' and
  * 'credit' (their quota: `until` is when it resets), 'busy' (overloaded), 'auth' (sign-in or key not working),
@@ -74,8 +108,10 @@ export function limitFrom(err, now = Date.now()) {
   if (!text) return null;
   const kind = GEMINI_LIMIT.test(text) ? 'limit' : CREDIT.test(text) ? 'credit' : LIMIT.test(text) ? 'limit' : BUSY.test(text) ? 'busy' : AUTH.test(text) ? 'auth' : MISSING.test(text) ? 'missing' : DOWN.test(text) ? 'down' : null;
   if (!kind) return null;
-  const at = resetAt(err, text, now) ?? now + COOLDOWN[kind];
-  return { kind, until: Math.min(now + 24 * HOUR, Math.max(now + 30_000, at)) };
+  // A Gemini quota error knows its model and how long to wait: per minute (a retry delay), or per day (resets at midnight Pacific).
+  const q = kind === 'limit' ? quotaFrom(text) : null;
+  const at = (q?.retryDelayMs != null ? now + q.retryDelayMs : q?.perDay ? pacificMidnight(now) : null) ?? resetAt(err, text, now) ?? now + COOLDOWN[kind];
+  return { kind, until: Math.min(now + 24 * HOUR, Math.max(now + 30_000, at)), ...(q ? { model: q.model, perMinute: q.perMinute, retryMs: q.retryDelayMs, free: q.free } : {}) };
 }
 
 /** Why, in a few words, for telling the user (and the model taking over). */

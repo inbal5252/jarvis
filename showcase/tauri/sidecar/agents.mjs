@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { quotaFrom, redactQuota } from './limits.mjs';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
 import { roamiesRoot } from './store.mjs';
 import { withRole } from './subagents.mjs';
@@ -356,7 +357,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       a = agents.get(String(cont));
       if (!a) throw new Error(`No agent ${cont}. The ids are in the Agents part of the live state.`);
       if (a.state === 'working' || a.state === 'waiting') throw new Error(`${a.id} is still working: use tell_agent to steer it.`);
-      Object.assign(a, { brief: String(brief), runs: (a.runs ?? 1) + 1, result: null, reason: null, step: '', tool: null, ended: null, seen: false, delivered: [] });
+      Object.assign(a, { brief: String(brief), runs: (a.runs ?? 1) + 1, result: null, reason: null, reasonFull: null, step: '', tool: null, ended: null, seen: false, delivered: [] });
       if (to) a.deliverTo = to;
       if (returns) a.returns = returns;
       if (words) a.request = words;
@@ -499,14 +500,19 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     a.workFrom = null; a.ask = null; a.ended = now(); a.tool = null; a.doing = null;
     if (p.stopping) { a.state = p.stopping.state; a.reason = p.stopping.reason; if (a.state !== 'done') a.result = null; }
     else if (p.end?.ok && a.result) a.state = 'done';
-    else { a.state = 'failed'; a.result = null; a.reason = p.end?.error ? one(p.end.error, 120) : `It crashed (${code ?? signal})`; }
+    else {
+      a.state = 'failed'; a.result = null; a.reason = p.end?.error ? one(p.end.error, 120) : `It crashed (${code ?? signal})`;
+      // The panel shows the short reason; the mission and the log get the whole error (redacted), with the quota fields read out of it.
+      a.reasonFull = p.end?.error ? redactQuota(p.end.error) : null;
+    }
     // Done and failed are news for the chat; stopping one (them, or closing Roamies) isn't.
     a.told = a.state === 'stopped' || !!a.mission; // a mission's agents report to the mission, not the news desk
     if (a.state === 'done' && a.deliverTo) await deliver(a);
     await record(a);
     for (const fn of [...endListeners]) { try { Promise.resolve(fn(a)).catch(() => {}); } catch { /* a listener never breaks finish */ } }
     tell(a.state === 'done' ? 'done' : a.state === 'failed' ? 'fail' : 'gone', a);
-    log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs });
+    const quota = a.state === 'failed' && a.reasonFull ? quotaFrom(a.reasonFull) : null;
+    log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs, ...(quota ? { quota, error: a.reasonFull } : {}) });
   }
   // A copy of each file it made goes where they asked; nothing there is overwritten.
   async function deliver(a) {
