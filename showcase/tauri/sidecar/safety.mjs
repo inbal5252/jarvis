@@ -132,6 +132,8 @@ export function redactArgs(name, args = {}) {
   // text too, and reading them as a list crashed the request before the tool could say what was wrong.
   if (name === 'act_in_app') return { ...args, steps: Array.isArray(args.steps) ? args.steps.map((s) => (['type', 'set', 'fill', 'paste', 'search'].includes(s?.do) ? { ...s, text: len(s.text) } : s)) : args.steps == null ? [] : `[${typeof args.steps}, ${len(typeof args.steps === 'string' ? args.steps : JSON.stringify(args.steps)).slice(1)}` };
   if (name === 'write_file') return { path: args.path, content: len(args.content) };
+  // Text typed or pasted into an app or a document is never logged, only its length.
+  if (name === 'write_in_docs' || name === 'type_in_window') return { ...args, text: len(args.text) };
   // What goes to a connected app, a skill's steps and a job's brief can hold their words too.
   if (name === 'use_connection') return { ...args, args: len(args.args) };
   if (name === 'save_skill') return { ...args, steps: len(args.steps) };
