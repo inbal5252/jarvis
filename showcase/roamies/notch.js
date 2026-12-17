@@ -955,21 +955,21 @@
     // The reply moved to the research card: the capsule stops showing it.
     reset() { if (st.prompt) { st.reply = ''; return; } st.text = ''; st.heard = ''; render(); },
     // Allow / Don't allow. onChoose(i): the first answers yes. The host's hidden field still takes Y, N, Tab, Enter.
-    prompt(question, choices, onChoose) {
+    prompt(question, choices, onChoose, { keys = true, label = 'Confirm' } = {}) {
       if (closing()) fresh();
       const me = { onChoose };
       st.prompt = me; st.lingerAt = 0; st.folded = false; st.work = null;
       unrate();
       st.reply = st.text; // the reply so far comes back once it's answered
       st.text = String(question ?? '');
-      setMode('ask', 'Confirm');
+      setMode('ask', label);
       announce(st.text);
       choicesEl.textContent = '';
       choices.forEach((c, i) => {
         const b = document.createElement('button');
         b.type = 'button'; b.textContent = c;
         // A yes/no question: the key that answers it (the host's field takes Y and N) sits in its button.
-        if (choices.length === 2) {
+        if (keys && choices.length === 2) {
           const k = document.createElement('kbd');
           k.textContent = i ? 'N' : 'Y'; k.setAttribute('aria-hidden', 'true');
           b.appendChild(k); b.classList.add('k');
@@ -989,6 +989,13 @@
         },
         set() {}, focus() {},
       };
+    },
+    // A proactive suggestion: the same chip as prompt(), but only when the capsule is idle (never over a turn, a reply or a question), with no key hints:
+    // it takes no keyboard focus, so Y and N are not its answers. null when it declines.
+    suggest(question, choices, onChoose) {
+      if (st.prompt || R.notch._busy?.() || (st.open && !closing() && (st.text || st.mode !== 'done'))) return null;
+      const inner = R.notch.prompt(question, choices, onChoose, { keys: false, label: 'Suggestion' });
+      return { close: () => { inner.close(); R.notch.close(); } };
     },
     // Closing for real (Esc, hiding it, switching it off) passes force; any other close while a mission runs goes
     // back to the mission's label, so the capsule never vanishes under a running mission.

@@ -85,7 +85,7 @@ import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { createMessageTools } from './messages.mjs';
-import { createSuggestions } from './suggest.mjs';
+import { createSuggestions, handleSuggestionMessage } from './suggest.mjs';
 import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
@@ -1866,18 +1866,12 @@ const proactive = createProactive({
 });
 // A suggestion is delivered as a chip on the pill (an ask card: "Do it" / "Not now"), a native notification from the app (the shell shows it; its click
 // comes back as proactive_accept) and, only when Live is off and it is quiet, read aloud. During Live nothing is spoken. No model is involved.
-const chipFor = new Map(); // suggestion id -> the ask card's id
+const chipFor = new Map(); // suggestion ids whose chip is up
 function showSuggestionChip({ id, text, choices }) {
-  const aid = `s${++askSeq}`;
-  chipFor.set(id, aid);
-  ui({ kind: 'ask', id: aid, placeholder: text, choices });
-  return new Promise((resolve) => {
-    pending.set(aid, resolve);
-    const t = setTimeout(() => { if (pending.delete(aid)) { ui({ kind: 'cancel_ask', id: aid }); resolve(null); } }, 90_000);
-    t.unref?.();
-  });
+  chipFor.set(id, true);
+  ui({ kind: 'suggest', id, text, choices }); // not an ask: no keyboard focus, no typed y/n, nothing held back; a click comes back as suggestion_answer
 }
-function closeSuggestionChip(id) { const aid = chipFor.get(id); chipFor.delete(id); if (aid && pending.has(aid)) { ui({ kind: 'cancel_ask', id: aid }); pending.get(aid)?.(null); pending.delete(aid); } }
+function closeSuggestionChip(id) { if (chipFor.delete(id)) ui({ kind: 'suggest_clear', id }); }
 const suggestions = createSuggestions({
   showChip: showSuggestionChip, notify: (m) => send(m), speak: (t) => speakLine(t, 'happy'), run: (task) => enqueue(task),
   onDismiss: (id) => { try { proactive.dismissId(id); } catch { /* never breaks */ } },
@@ -3657,8 +3651,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'agent_folder') agents.openFolder(String(m.id), { files: m.files === true }).catch((e) => console.error('agent folder', e));
   else if (m.type === 'agent_dismiss') agents.dismiss(String(m.id));
   else if (m.type === 'home_pos') { const dx = Math.round(Number(m.dx)), dy = Math.round(Number(m.dy)); if (Number.isFinite(dx) && Number.isFinite(dy) && Math.abs(dx) < 20000 && Math.abs(dy) < 20000) { config.homePos = dx || dy ? { dx, dy } : null; saveConfig(); } }
-  else if (m.type === 'proactive_accept') { const id = String(m.id ?? '').slice(0, 200); if (suggestions.accept(id)) closeSuggestionChip(id); } // a click on the app's notification
-  else if (m.type === 'proactive_dismiss') { const id = String(m.id ?? '').slice(0, 200); if (suggestions.dismiss(id)) closeSuggestionChip(id); }
+  else if (m.type === 'suggestion_answer' || m.type === 'proactive_accept' || m.type === 'proactive_dismiss') handleSuggestionMessage(m, suggestions, closeSuggestionChip); // a chip's click, or a click on the app's notification
   else if (m.type === 'notch_copy') { const t = typeof m.text === 'string' ? m.text.slice(0, 50_000) : ''; if (t.trim()) copyText(t, shellCall).catch(() => {}); } // the capsule's Copy chip: pbcopy through stdin, the text is never logged
   else if (m.type === 'agent_copy') { const t = agents.statusText(String(m.id)); if (t) copyText(t, shellCall).catch(() => {}); }
 }).on('close', () => {

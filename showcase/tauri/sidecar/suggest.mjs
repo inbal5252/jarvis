@@ -1,5 +1,5 @@
 // How a proactive suggestion reaches Inbal and what a click does. Three channels, none of them a model:
-//  1. a chip on the pill (an ask card with "Do it" / "Not now"): always works, also in Live and with notifications blocked;
+//  1. a chip in the capsule (host.js kind 'suggest': click only, no keyboard focus, never over a reply or a question): works in Live too;
 //  2. a native notification from the Jarvis app (the shell shows it; a click comes back as proactive_accept);
 //  3. the sentence read aloud, only when it is quiet and Live is off (Live is never interrupted by speech).
 // A suggestion starts its task at most once, only while it is fresh (six hours) and not dismissed. Nothing here calls a model or logs the text.
@@ -30,12 +30,24 @@ export function createSuggestions({ showChip, notify = () => {}, speak = () => {
     items.set(item.id, { text: item.text, task: item.task ?? null, at: now(), state: 'open' });
     while (items.size > KEEP) items.delete(items.keys().next().value);
     try { notify({ type: 'notify_native', id: item.id, title: 'Jarvis', body: String(item.text).slice(0, 240) }); } catch { /* the chip still shows */ }
-    let chip = null;
-    try { chip = showChip({ id: item.id, text: item.text, choices: choicesFor(item) }); } catch { /* the notification still goes */ }
-    Promise.resolve(chip)
-      .then((answer) => { if (answer === 'Do it') accept(item.id); else if (answer === 'Not now') dismiss(item.id); else if (answer === 'OK') { const i = items.get(item.id); if (i) i.state = 'done'; } }, () => {});
+    try { showChip({ id: item.id, text: item.text, choices: choicesFor(item) }); } catch { /* the notification still goes */ }
     if (!live && quiet) { try { speak(item.text); } catch { /* the text is already on screen */ } }
     return true;
   }
   return { deliver, accept, dismiss, choicesFor, open: () => [...items.entries()].filter(([, i]) => fresh(i)).map(([id]) => id) };
+}
+
+/** A message from the overlay's chip (suggestion_answer {id, action: 'accept' | 'dismiss'}) or the shell's notification click (proactive_accept / proactive_dismiss {id}).
+ *  Only a known, fresh, open id does anything, and only its stored task runs. closeChip(id) takes the chip off the screen. → true when something happened. */
+export function handleSuggestionMessage(m, S, closeChip = () => {}) {
+  const id = typeof m?.id === 'string' ? m.id.slice(0, 200) : '';
+  if (!id) return false;
+  let act = null;
+  if (m.type === 'suggestion_answer') act = m.action === 'accept' ? 'accept' : m.action === 'dismiss' ? 'dismiss' : null;
+  else if (m.type === 'proactive_accept') act = 'accept';
+  else if (m.type === 'proactive_dismiss') act = 'dismiss';
+  if (!act) return false;
+  const ok = act === 'accept' ? S.accept(id) : S.dismiss(id);
+  if (ok) { try { closeChip(id); } catch { /* never breaks */ } }
+  return ok;
 }

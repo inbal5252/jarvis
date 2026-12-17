@@ -130,9 +130,27 @@
     // A typed request: the capsule comes out now, not when the brain gets round to starting the turn.
     if (id && text && ask0?.bar && notchOn()) N().begin();
   };
+  // A proactive suggestion: a click-only chip in the capsule. It never takes keyboard focus, never answers to Y/N, never replaces a reply or a question
+  // (the capsule declines it when busy), and a real question closes it. The click goes back by id: suggestion_answer {accept | dismiss}.
+  let sug = null;
+  const closeSuggestion = (id) => {
+    if (!sug || (id && sug.id !== id)) return;
+    clearTimeout(sug.t);
+    const h = sug.h; sug = null;
+    try { h?.close(); } catch { /* gone already */ }
+  };
+  const showSuggestion = (m) => {
+    const choices = Array.isArray(m.choices) ? m.choices.map(String).slice(0, 2) : [];
+    const id = typeof m.id === 'string' ? m.id : '';
+    if (!id || !choices.length || !capR() || ask || sug || !N().suggest) return;
+    const h = N().suggest(String(m.text ?? ''), choices, (i) => { closeSuggestion(id); send({ type: 'suggestion_answer', id, action: i === 0 ? 'accept' : 'dismiss' }); });
+    if (!h) return;
+    sug = { id, h, t: setTimeout(() => closeSuggestion(id), 60_000) };
+  };
   const openAsk = (m) => {
     const a = getAgent();
     if (!a) return;
+    closeSuggestion();
     if (ask) finishAsk(null);
     if (m.bar && bar && !m.mask && !m.choices) {
       // What it's saying stays up while you type: only what's sent interrupts it.
@@ -703,6 +721,8 @@
     }
     if (m.kind === 'say') { if (!ask || ask.bar) { if (capR()) N().say(m.text, m.speech); else getAgent().say(m.text, { mood: m.mood ?? null }); } } // the field leaves the bubble free
     else if (m.kind === 'ask') openAsk(m);
+    else if (m.kind === 'suggest') showSuggestion(m);
+    else if (m.kind === 'suggest_clear') closeSuggestion(typeof m.id === 'string' ? m.id : '');
     else if (m.kind === 'cancel_ask') { if (ask?.id === m.id) { ask.id = null; finishAsk(null); } }
     else if (m.kind === 'agent') onAgent(m.e);
     else if (m.kind === 'voice') onVoice(m);

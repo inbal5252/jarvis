@@ -47,45 +47,34 @@ assert.equal(p.dismissId(pend.id), false, 'already dismissed');
 const log = { chips: [], native: [], spoken: [], runs: [], dismissed: [] };
 let t0 = NOW;
 const mk = (extra = {}) => createSuggestions({
-  showChip: (item) => { log.chips.push(item.id); return new Promise((r) => { log.answer = r; }); },
-  notify: (m) => log.native.push(m), speak: (text) => log.spoken.push(text), run: (task) => log.runs.push(task), onDismiss: (id) => log.dismissed.push(id), now: () => t0, ...extra });
+  showChip: (item) => { log.chips.push(item); }, notify: (m) => log.native.push(m), speak: (text) => log.spoken.push(text), run: (task) => log.runs.push(task), onDismiss: (id) => log.dismissed.push(id), now: () => t0, ...extra });
 let S = mk();
 const item = { id: 'job:j1:x', text: 'Your scheduled job Fetch news failed on its last run: the page was gone.', task: 'Look into why my scheduled job "Fetch news" failed and tell me what to do.' };
 // not in Live, quiet: chip, native notification, read aloud
 S.deliver(item, { live: false });
-assert.deepEqual(log.chips, ['job:j1:x']);
+assert.deepEqual(log.chips.map((c) => c.id), ['job:j1:x']); assert.deepEqual(log.chips[0].choices, ['Do it', 'Not now']);
 assert.deepEqual(log.native[0], { type: 'notify_native', id: 'job:j1:x', title: 'Jarvis', body: item.text });
 assert.deepEqual(log.spoken, [item.text]);
-// the chip answered "Do it": the task starts once; a second click (the notification) does nothing
-log.answer('Do it'); await new Promise((r) => setImmediate(r));
-assert.deepEqual(log.runs, [item.task]);
-assert.equal(S.accept('job:j1:x'), false, 'once only');
-assert.equal(log.runs.length, 1);
+assert.equal(S.accept('job:j1:x'), true); assert.deepEqual(log.runs, [item.task]);
+assert.equal(S.accept('job:j1:x'), false, 'once only'); assert.equal(log.runs.length, 1);
 // in Live: no speech, still a notification and a chip
 log.chips.length = log.native.length = log.spoken.length = 0;
 S = mk(); S.deliver({ ...item, id: 'job:j2:x' }, { live: true });
 assert.equal(log.spoken.length, 0, 'never interrupts Live with speech'); assert.equal(log.native.length, 1); assert.equal(log.chips.length, 1);
-// a notification click (proactive_accept) starts it; unknown, expired and dismissed ids do nothing
 log.runs.length = 0;
 assert.equal(S.accept('job:j2:x'), true); assert.equal(log.runs.length, 1);
 assert.equal(S.accept('never-seen'), false);
 S = mk(); S.deliver({ ...item, id: 'a' }, { live: true }); t0 += 7 * 36e5; assert.equal(S.accept('a'), false, 'expired after six hours');
 t0 = NOW; S = mk(); S.deliver({ ...item, id: 'b' }, { live: true }); S.dismiss('b');
 assert.equal(S.accept('b'), false); assert.deepEqual(log.dismissed, ['b']);
-// "Not now" on the chip dismisses; a chip that was replaced or timed out (null) leaves the notification usable
-S = mk(); S.deliver({ ...item, id: 'c' }, { live: true }); log.answer('Not now'); await new Promise((r) => setImmediate(r));
-assert.equal(S.accept('c'), false);
-S = mk(); S.deliver({ ...item, id: 'd' }, { live: true }); log.answer(null); await new Promise((r) => setImmediate(r));
-assert.equal(S.accept('d'), true, 'the notification still works after the chip went away');
-// information only (no task): nothing starts, and accept says so
+// information only (no task): nothing starts
 S = mk(); log.runs.length = 0; S.deliver({ id: 'e', text: 'Standup starts in 20 minutes.', task: null }, { live: true });
 assert.equal(S.accept('e'), false); assert.equal(log.runs.length, 0);
-// the chip's choices: a task offers "Do it", information only "OK"
 assert.equal(mk().choicesFor({ task: 'x' })[0], 'Do it'); assert.equal(mk().choicesFor({ task: null })[0], 'OK');
 
 // ---- wiring in sidekick
 const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
 assert.doesNotMatch(side, /news: \(\) => \(live\.on \|\| !config\.onboarded \? \[\] : proactive\.news\(\)\)/, 'the desk is no longer held during Live');
-assert.match(side, /m\.type === 'proactive_accept'/); assert.match(side, /m\.type === 'proactive_dismiss'/);
+assert.match(side, /handleSuggestionMessage\(m, suggestions/);
 assert.match(side, /createSuggestions\(/);
 console.log('proactive relevance and delivery: passed');
