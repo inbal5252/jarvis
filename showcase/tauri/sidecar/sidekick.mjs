@@ -109,6 +109,7 @@ import { createScheduler } from './scheduler.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
 import { pickPlanner, pickSide } from './plannerpick.mjs';
 import { loadPersonal, seedPersonal } from './personal.mjs';
+import { setOriginOf } from './origin.mjs';
 import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
 
@@ -292,6 +293,7 @@ let routed = null, defaultPick = null;
 let turnHeard = ''; // what Gemini Live heard so far this turn (a Live turn has no typed words); start_mission accepts it as the user's own words
 // The phone gate (phonegate.mjs): no automatic yes inside a phone turn or for what it started; its yes/no questions become texted codes.
 const phoneGate = createPhoneGate({ approve: (q, c) => phone.approve(q, c) });
+setOriginOf(() => phoneGate.origin()); // jobs and reminders are stamped with 'phone' when a phone turn writes them
 let turnByApp = false; // this turn was started by the app itself, not by Inbal
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
@@ -1660,7 +1662,7 @@ let credsBaseUrl;
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
-function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false, phone = null } = {}) {
+function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false, phone = null, suspect = false } = {}) {
   // A text from the paired phone: no phrase route (it can't pair, unpair, switch the channel on or speak aloud), straight to the model, text only.
   if (phone) { queued++; running = running.then(() => phoneRun(text, phone)).catch((e) => console.error('phone prompt', e)).finally(() => { if (--queued === 0) maybeCompact(); }); return running; }
   if (!news && !note && !listenAfter && (phoneRoute(text, { textOnly }) || readRoute(text, { textOnly }) || captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
@@ -1668,7 +1670,7 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
   if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
-  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, textOnly)).catch((e) => console.error('prompt', e))
+  running = running.then(() => (suspect ? phoneGate.hold(() => prompt(text, image, note, byVoice, news, listenAfter, textOnly)) : prompt(text, image, note, byVoice, news, listenAfter, textOnly))).catch((e) => console.error('prompt', e))
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
@@ -4042,7 +4044,7 @@ async function remindTick() {
   menu(); showList({ flash: due[0].id, seconds: 6 });
   const list = due.map((c) => `- ${c.id}: ${c.text}${c.due ? ` (was due ${fmtWhen(c.due)})` : ''}${c.next ? ` [repeating reminder: already moved on to ${fmtWhen(c.next)}, nothing to mark done]` : c.kind === 'reminder' ? ' [plain reminder: already cleared, nothing to mark done]' : ''}${c.repeat && !c.next ? ` [repeats ${repeatLabel(c.repeat)}${c.missed ? '; the last time went by without being done' : ''}]` : ''}`).join('\n');
   if (signedIn.size && [...signedIn.values()].some(Boolean)) {
-    enqueue(`(System, not ${userName}: these commitments are due now. Nudge ${userName} about them in one or two sentences, in character. Start with the [remind] tag, or [upset] if it's well overdue. If they answer "snooze", "in 10 minutes" or "move it to tomorrow", use snooze_reminder.)\n${list}`, { listenAfter: snoozeListenOn() });
+    enqueue(`(System, not ${userName}: these commitments are due now. Nudge ${userName} about them in one or two sentences, in character. Start with the [remind] tag, or [upset] if it's well overdue. If they answer "snooze", "in 10 minutes" or "move it to tomorrow", use snooze_reminder.)\n${list}`, { listenAfter: snoozeListenOn(), suspect: due.some((c) => c.origin === 'phone') }); // a reminder a phone text wrote runs its turn with no automatic yes
   } else {
     ui({ kind: 'agent', e: { type: 'emote', action: 'remind' } });
     say(`Reminder: ${due[0].text}`, 'concerned');
@@ -4111,7 +4113,7 @@ async function runJob(j, { now = false } = {}) {
     panel(); return null;
   }
   try {
-    const a = await agents.start({ type: j.type, title: j.title, brief: jobBrief(j, userName), returns: j.returns ?? undefined, subagent: j.subagent ?? undefined, continue: prev?.id, scheduled: true });
+    const a = await agents.start({ type: j.type, title: j.title, brief: jobBrief(j, userName), returns: j.returns ?? undefined, subagent: j.subagent ?? undefined, continue: prev?.id, scheduled: true, origin: j.origin === 'phone' ? 'phone' : null });
     await markRun(j.id, { agentId: a.id });
     logLine('job_run', { id: j.id, agent: a.id, now });
     return a;

@@ -89,7 +89,7 @@ export function createScheduler({
     const taskId = logStart(j, late);
     let state;
     try {
-      state = missions.start(j.brief, { workspaceId: j.workspaceId ?? undefined, unattended: true, onEnd: (s) => track(finishMission(j, s, taskId, late)) });
+      state = missions.start(j.brief, { workspaceId: j.workspaceId ?? undefined, unattended: true, ...(j.origin === 'phone' ? { origin: 'phone' } : {}), onEnd: (s) => track(finishMission(j, s, taskId, late)) });
     } catch (e) { state = { refused: `it could not start (${e?.message ?? e})`, error: true }; }
     if (state?.refused) {
       await logEnd(taskId, 'stopped', { summary: `Did not run: ${state.refused}`, job: j.id });

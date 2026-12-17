@@ -1,6 +1,7 @@
 // Scheduled jobs: work a background agent does on a schedule ("every weekday at 8, sum up the tech news"), unlike a
 // reminder, which is only a nudge. Kept in ~/Roamies/Data/jobs.json on this computer only (never synced), so two
 // computers never run the same job twice. Runs missed while the computer slept come back as one catch-up run.
+import { currentOrigin } from './origin.mjs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { AGENT_TYPES, RETURNS } from './agents.mjs';
@@ -62,7 +63,7 @@ export async function addJob({ title, brief, type = 'researcher', returns, subag
     at = nextCron(cron, now);
     if (at == null) throw new Error('That cron expression never comes up.');
   } else { r = repeatOf(repeat); at = firstOn(r, dueOf(due, now)); }
-  const j = { id: newId(), title, brief, type, returns: returns ?? null, subagent: subagent ? String(subagent).slice(0, 40) : null, due: at, repeat: r?.spec ?? null, repeatFrom: r ? at : null, cron: cron ?? null, kind: kind ?? null, workspaceId: workspaceId ? String(workspaceId).slice(0, 40) : null, fails: 0, deferrals: 0, paused: false, createdAt: now, lastRunAt: null, lastAgentId: null, lastError: null, runs: 0 };
+  const j = { id: newId(), ...(currentOrigin() ? { origin: 'phone' } : {}), title, brief, type, returns: returns ?? null, subagent: subagent ? String(subagent).slice(0, 40) : null, due: at, repeat: r?.spec ?? null, repeatFrom: r ? at : null, cron: cron ?? null, kind: kind ?? null, workspaceId: workspaceId ? String(workspaceId).slice(0, 40) : null, fails: 0, deferrals: 0, paused: false, createdAt: now, lastRunAt: null, lastAgentId: null, lastError: null, runs: 0 };
   load().jobs.push(j);
   await save();
   return copy(j);
@@ -73,7 +74,7 @@ export async function updateJob(id, { paused, due, repeat, title, brief } = {}, 
   const j = find(id);
   if (!j) return null;
   if (title !== undefined && String(title).trim()) j.title = String(title).trim().slice(0, 60);
-  if (brief !== undefined && String(brief).trim()) j.brief = String(brief).trim().slice(0, 8000);
+  if (brief !== undefined && String(brief).trim()) { j.brief = String(brief).trim().slice(0, 8000); if (currentOrigin()) j.origin = 'phone'; } // words a phone text wrote: marked for good
   if (due !== undefined) { j.due = dueOf(due, now); if (j.repeat) j.repeatFrom = j.due; }
   if (repeat !== undefined) {
     const r = repeat === 'none' ? null : repeatOf(repeat);

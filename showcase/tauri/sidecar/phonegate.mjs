@@ -16,12 +16,16 @@ export function createPhoneGate({ approve }) {
     ctx: () => { const c = store.getStore(); return c && !c.closed ? c : null; },
     /** A phone turn is running (or this work is inside one): automatic yeses are off. Work a phone turn started later carries its own explicit origin (agents, missions), never the context. */
     suspicious: () => !!gate.ctx() || running > 0,
+    /** Diagnostics: is any phone context (even a closed one) still attached to this work? Detached timers must say no. */
+    attached: () => !!store.getStore(),
     origin: () => (gate.suspicious() ? 'phone' : null),
     skip: (fn) => () => !gate.suspicious() && !!fn(),
     trust: (fn) => (...a) => !gate.suspicious() && !!fn(...a),
     /** An action that needs the code when a phone turn asks for it: true to go ahead. Inside the phone's own turn it is a code challenge (approve(opts, ctx)); strict work that is
      *  merely concurrent with a phone turn (it has no way to be texted) is refused. Outside any phone turn it is always true. */
     confirm: (opts, strict = false) => { const pc = gate.ctx(); if (pc) return !!approve(opts, pc); return strict ? !gate.suspicious() : true; },
+    /** Run fn as work that must not be auto-approved (a turn fed from something a phone text wrote) without making it the phone's: asks still go to the Mac. */
+    hold: async (fn) => { running++; try { return await fn(); } finally { running--; } },
     /** Run fn outside the phone context: a timer armed from a phone turn must not carry its context for ever. */
     detach: (fn) => store.exit(fn),
     /** A tool that sets up something standing (a scheduled job) needs the code when a phone text asks for it: describe(args) is what he is shown. */
