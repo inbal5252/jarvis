@@ -4,6 +4,7 @@ process.env.TZ = 'Europe/Berlin';
 const { evaluate, briefingFacts, createProactive, levelOf, stepLevel, parseProactiveCommand, readTodayEvents, parseEvents, DEFAULT_LEVEL, MIN_GAP_MS } = await import('../proactive.mjs');
 const { timedBriefNote } = await import('../brief.mjs');
 const { newsDesk } = await import('../agents.mjs');
+const { createSuggestions } = await import('../suggest.mjs');
 
 const at = (d, h, mi = 0) => new Date(2026, 11, d, h, mi).getTime();
 const NOW = at(16, 9);
@@ -130,7 +131,7 @@ clock += 3 * 60_000; await p.refresh(); assert.equal(p.news().length, 0, 'a rout
 import { readFileSync } from 'node:fs';
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const src = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), panelSrc = readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');
-assert.match(src, /gates: deskGates, news: \(\) => \(live\.on \|\| !config\.onboarded \? \[\] : proactive\.news\(\)\)/, 'the same quiet gates as the news desk, held during Live');
+assert.match(src, /const proactiveDesk = newsDesk\(\{\n  gates: deskGates, news: \(\) => \{ if \(!config\.onboarded\) return \[\];/, 'the same quiet gates as the news desk; Live no longer holds it (it is delivered as a chip and a notification, not spoken)');
 assert.match(src, /proactiveDesk\.tick\(\)/); assert.match(src, /id\.startsWith\('proactive:'\)/);
 assert.match(src, /!m\.area && proactiveByVoice\(m\.text\)/); assert.match(src, /if \(proactiveByVoice\(h\)\) return;/);
 assert.match(src, /open: facts\.open, held: facts\.held/, 'the timed briefing carries the unfinished work and held approvals');
@@ -152,6 +153,7 @@ assert.match(panelSrc, /act\(`proactive:\$\{x\}`\)/, 'the settings control');
     config: cfg, saveConfig() {}, mcp: { status: () => [], tools: async () => [], tool: async () => { throw new Error('none'); } },
     listTasks: async () => [yTask, { ...yTask, id: 't-b', instruction: 'Second' }, { ...yTask, id: 't-c', instruction: 'Third' }, { ...yTask, id: 't-d', instruction: 'Fourth' }],
     listItems: () => ({ today: [], later: [] }), listJobs: () => [], missions: { undelivered: () => [], overdue() {}, news: () => [], markTold() {} },
+    createSuggestions: (o) => createSuggestions({ ...o, now: clockNow }), send() {}, ui() {}, askSeq: 0, pending: new Map(), enqueue() {},
     live: { on: false }, deskGates: () => gates, speakLine: (x) => spoken.push(x), userName: 'Inbal', missionDesk: { tick() {} },
     setInterval: mkTimer(intervals), setTimeout: mkTimer(timeouts), clearTimeout() {},
   };
