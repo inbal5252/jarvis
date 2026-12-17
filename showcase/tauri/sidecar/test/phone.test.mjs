@@ -123,15 +123,33 @@ const toOnly = (r, who) => r.sent.every((s) => s.address === who);
   r.text(PAIRED, `pair ${s.code}`);
   await r.phone.poll(); await r.settle();
   assert.equal(r.cfg.phoneHandle, PAIRED, 'four wrong tries do not cancel it');
+  // M1: a stranger's wrong guesses never cancel the real pairing; that sender is just ignored after five
   const q = rig({ cfg: {} });
   const s2 = await q.phone.startPairing();
-  for (let i = 0; i < 5; i++) q.text(OTHER, `pair ${String(i).padStart(6, '2')}`);
+  for (let i = 0; i < 8; i++) q.text(OTHER, `pair ${String(i).padStart(6, '2')}`);
   await q.phone.poll();
   q.text(PAIRED, `pair ${s2.code}`);
   await q.phone.poll(); await q.settle();
-  assert.equal(q.cfg.phoneHandle, undefined, 'five wrong codes cancel the pairing, so even the real one fails');
-  assert.ok(q.told.some((x) => /cancel/i.test(x) && /wrong/i.test(x)), 'the Mac is told');
-  assert.equal(q.sent.length, 0);
+  assert.equal(q.cfg.phoneHandle, PAIRED, "a stranger's wrong codes cannot cancel the pairing; the real phone still pairs");
+  assert.ok(!q.told.some((x) => /cancel/i.test(x)), 'nothing was cancelled');
+  // the stranger is shut out after five tries, even with the right code
+  const w = rig({ cfg: {} });
+  const s3 = await w.phone.startPairing();
+  for (let i = 0; i < 5; i++) w.text(OTHER, `pair ${String(i).padStart(6, '3')}`);
+  w.text(OTHER, `pair ${s3.code}`);
+  await w.phone.poll(); await w.settle();
+  assert.equal(w.cfg.phoneHandle, undefined, 'a sender who guessed wrong five times is ignored from then on');
+  assert.equal(w.sent.length, 0);
+  // a flood from many numbers ends the pairing and the Mac is told
+  const f = rig({ cfg: {} });
+  const s4 = await f.phone.startPairing();
+  for (let i = 0; i < 120; i++) f.text(`+1555000${String(1000 + i)}`, `pair ${String(i).padStart(6, '4')}`);
+  await f.phone.poll();
+  f.text(PAIRED, `pair ${s4.code}`);
+  await f.phone.poll(); await f.settle();
+  assert.equal(f.cfg.phoneHandle, undefined, 'after a flood of guesses the pairing is over');
+  assert.ok(f.told.some((x) => /cancel/i.test(x)), 'the Mac is told');
+  assert.equal(f.phone.status().pairing, false);
 }
 { // expiry after five minutes; and an old message is not accepted as a pairing
   const r = rig({ cfg: {} });

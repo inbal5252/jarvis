@@ -18,7 +18,7 @@ import { redactSensitive } from './sensitive.mjs';
 
 export const CHUNK_CHARS = 300, MAX_CHUNKS = 4;
 export const PAIR_TTL_MS = 5 * 60_000, APPROVE_TTL_MS = 10 * 60_000, RATE_IN = 30, RATE_OUT = 60, RATE_URGENT = 5, MAX_PENDING = 3;
-const HOUR = 3_600_000, STALE_MS = 10 * 60_000, GAP_MS = 30 * 60_000, MAX_QUEUED = 8, BAD_PAIR_MAX = 5, BAD_CODE_MAX = 5, IN_CHARS = 1000, HOLD_MAX_MS = 4 * HOUR;
+const HOUR = 3_600_000, STALE_MS = 10 * 60_000, GAP_MS = 30 * 60_000, MAX_QUEUED = 8, BAD_PAIR_MAX = 5, BAD_PAIR_TOTAL = 100, BAD_CODE_MAX = 5, IN_CHARS = 1000, HOLD_MAX_MS = 4 * HOUR;
 export const FDA_REASON = 'I need Full Disk Access to read your texts. Open System Settings, then Privacy & Security, then Full Disk Access, switch on Jarvis (and Terminal, if you start Jarvis from it), then quit and reopen Jarvis.';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const MAX_SHOWN = 1000, SHOW_CHARS = 280; // an approval is shown whole: at most this long, in pieces of this size
@@ -270,8 +270,11 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
     if (!pairing) return;
     if (now() >= pairing.expiresAt) { pairing = null; return; }
     if (m.at < pairing.startedAt - 60_000) return; // sent before this code existed
+    if ((pairing.strikes.get(hnd) ?? 0) >= BAD_PAIR_MAX) return; // shut out for this pairing, silently
     if (!sameCode(pairing.code, code)) {
-      if (++pairing.bad >= BAD_PAIR_MAX) { pairing = null; tell('I cancelled the phone pairing because five wrong codes were texted in. Say pair my phone to start again.'); note('pair_cancelled'); }
+      pairing.strikes.set(hnd, (pairing.strikes.get(hnd) ?? 0) + 1);
+      // a stranger's guesses never end the pairing; only a flood from many numbers does, and the Mac hears of it
+      if (++pairing.bad >= BAD_PAIR_TOTAL) { pairing = null; tell('I cancelled the phone pairing because far too many wrong codes were texted in. Say pair my phone to start again.'); note('pair_cancelled'); }
       return; // never an answer to a wrong code
     }
     pairing = null;
@@ -336,7 +339,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
         setConfig({ phoneCursor: m.id });
       }
       const code = String(rand(0, 1_000_000)).padStart(6, '0');
-      pairing = { code, startedAt: now(), expiresAt: now() + PAIR_TTL_MS, bad: 0 };
+      pairing = { code, startedAt: now(), expiresAt: now() + PAIR_TTL_MS, bad: 0, strikes: new Map() };
       note('pairing_started');
       return { ok: true, code, expiresAt: pairing.expiresAt };
     },
