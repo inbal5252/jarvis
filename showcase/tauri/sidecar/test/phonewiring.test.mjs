@@ -25,4 +25,16 @@ assert.doesNotMatch(sk, /name: 'phone_|name: 'text_phone|name: 'pair_phone/, 'no
 for (const k of ["'pair'", "'unpair'", "'off'", "'on'", "'urgent'", "'cancelPair'", "'status'"]) assert.ok(sk.includes(`case ${k}:`), `phone command ${k}`);
 // the pairing code is never saved into the chat
 assert.match(sk, /record: 'Phone pairing code shown\.'|'Phone pairing code shown\.'/, 'the saved chat gets a neutral line, not the code');
+// M10: the pairing code is a bubble on the Mac screen only: never spoken (a cloud voice would hear it), never in a log line, never in the saved chat
+{
+  const i = sk.indexOf("case 'pair': {"), block = sk.slice(i, sk.indexOf("case 'cancelPair'", i));
+  const withCode = block.split('\n').filter((l) => /r\.code/.test(l));
+  assert.ok(withCode.length > 0);
+  for (const l of withCode) {
+    assert.doesNotMatch(l, /speakLine|logLine|localTurn|log\(/, 'the code line is not spoken or logged');
+    assert.match(l, /say\(/, 'the code goes out as a bubble through say');
+  }
+  assert.doesNotMatch(block, /deliverLocal\([^\n]*r\.code/, 'deliverLocal would speak it outside Live');
+  assert.doesNotMatch(sk, /logLine\([^\n]*\b(?:pairing|r)\.code/, 'the code is never logged');
+}
 console.log('phonewiring ok');

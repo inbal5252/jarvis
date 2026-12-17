@@ -1134,7 +1134,8 @@ function phoneRoute(text, opts = {}) {
         case 'pair': {
           const r = await phone.startPairing();
           if (!r.ok) return deliverLocal(t, r.canRead === false ? r.reason : `I couldn't start pairing: ${r.reason}`, opts);
-          return deliverLocal(t, `Your pairing code is ${r.code.split('').join(' ')}. From your iPhone, text "pair ${r.code}" to this Mac's Messages address within five minutes. I only work while this Mac is awake and I am running.`, opts, 'Phone pairing code shown.');
+          say(`Pairing code: ${r.code.split('').join(' ')}`, 'happy'); // a bubble on this screen only: never spoken (a cloud voice would hear it), logged, saved or sent to the model
+          return deliverLocal(t, `Your pairing code is on your screen. From your iPhone, text "pair" and those six digits to this Mac's Messages address within five minutes. I only work while this Mac is awake and I am running.`, opts, 'Phone pairing code shown.');
         }
         case 'cancelPair': return deliverLocal(t, phone.cancelPairing() ? 'Pairing cancelled.' : 'No pairing was waiting.', opts);
         case 'unpair': phone.unpair(); return deliverLocal(t, 'Done: your phone is unpaired and I will not read its texts.', opts);
