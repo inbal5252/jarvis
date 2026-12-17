@@ -108,7 +108,7 @@ export function agentNews(list, { launchAt = 0 } = {}) {
       id: a.id, title: a.title, type: a.type, kind: kind[a.state], old: a.state !== 'waiting' && (a.ended ?? 0) < launchAt,
       outcome: a.result?.outcome ?? null, report: a.result?.report ?? null, needs_you: a.result?.needs_you ?? null,
       files: (a.result?.files ?? []).map((f) => f.name), place: a.result?.place?.url ?? a.result?.place?.path ?? null,
-      question: a.ask?.question ?? null, reason: a.reason ?? null, asked: a.request ?? null,
+      question: a.ask?.question ?? null, reason: a.reason ?? null, asked: a.request ?? null, ...(a.origin === 'phone' ? { origin: 'phone' } : {}),
     }));
 }
 const newsBlock = (items, userName) => items.map((i) => {
@@ -152,7 +152,7 @@ export function newsDesk({ gates, news, markTold, enqueue, say, signedIn, userNa
   }
   function along(text, { intro = false, news: isNews = false, agentish = false } = {}) {
     if (intro || isNews || agentish || text.startsWith('(')) return '';
-    const items = news();
+    const items = news().filter((i) => i.origin !== 'phone'); // a phone-origin result is told only by the held system turn, never on the user's own next turn
     if (!items.length) return '';
     markTold(items.map((i) => i.id));
     return `\n${newsText(items, userName, { along: true })}`;
