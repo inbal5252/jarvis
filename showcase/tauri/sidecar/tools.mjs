@@ -1407,7 +1407,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       },
       {
         name: 'focus_app',
-        description: 'Bring an app to the front; checks it is there.',
+        description: 'Bring an app to the front; checks it. Report only what the result says.',
         parameters: z.object({ app: z.string() }),
         executionMode: 'sequential',
         execute: async ({ app }) => {
@@ -1417,9 +1417,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
           if (!name || checkOpen(name, HOME).level === BLOCK) return `"${String(app).slice(0, 40)}" is not an app name I can focus.`;
           agentChangesScreen();
           const r = await focusApp(name);
-          if (r.state === 'front') return `${name} is in front now: checked.`;
+          if (r.state === 'front') return `${name} is in front now: checked (front app: ${r.front || name}).`;
           if (r.state === 'ambiguous') return `"${r.front}" is in front, not "${name}": a different app with a similar name. I did not confirm ${name}. Which one did you mean?`;
-          if (r.state === 'launching') return `${name} is running but not in front yet (still launching, or another window kept the focus). I have not confirmed it is focused: wait a moment and call focus_app again, or take_screenshot.`;
+          if (r.state === 'not_front') return `I asked ${name} to come forward and could not confirm ${name} is in front (front app: ${r.front || 'unknown'}). It may well be: take_screenshot to check. You cannot watch anything in the background: say only what this result shows. Do not say it failed, is loading, or that you are monitoring or waiting, and do not repeat the call: one check is all there is.`;
           return `I could not bring ${name} to the front: it is not running and did not start. Say so.`;
         },
       },
@@ -1581,8 +1581,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (revealing) return `Showed ${t} in ${process.platform === 'darwin' ? 'Finder' : 'the file manager'}; not verified it is on screen.`;
         // `open -a` returns as soon as the launch is requested: say "opened" only once the app is running.
         if (process.platform === 'darwin' && !isUrl && !isPath && appName(t)) {
-          if (!(await waitRunning(t).catch(() => false))) return `Asked macOS to open ${t}, but it is not running yet (still launching, or it did not start). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
-          return `Opened ${t}; it is running (not necessarily in front: use focus_app to bring it forward).`;
+          if (!(await waitRunning(t, { reopen: () => run('open', ['-a', t]) }).catch(() => false))) return `Asked macOS to open ${t}, but it is not running (it did not start, or it quit again). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
+          return `Opened ${t}; it is running (checked twice, a second apart; not necessarily in front: use focus_app to bring it forward).`;
         }
         if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; not verified it loaded. ${t}`;
         // The system accepted the request; whether a window is on screen was not checked (look or list_windows to be sure).
