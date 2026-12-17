@@ -4,7 +4,7 @@
 // message from his own authenticated phone channel marked urgent, and a reminder he flagged important. The state is persisted (load/save), so a
 // restart resumes the remaining time, or ends an expired block with its summary. Only kinds and ids are kept, never the words of a notification.
 // focus.mjs (the distraction nudges) is separate and still runs on top of this where the hands helper exists.
-export const MIN_MINUTES = 5, MAX_MINUTES = 240, DEFAULT_MIN = 25, DEFAULT_ON_MIN = 120, MAX_QUEUE = 50, MAX_SKIP = 20;
+export const MIN_MINUTES = 5, MAX_MINUTES = 240, DEFAULT_MIN = 25, DEFAULT_ON_MIN = 120, MAX_QUEUE = 50, MAX_SKIP = 20, MAX_HELD = 20;
 
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -87,14 +87,16 @@ function sane(raw) {
   const block = b && num(b.until) && num(b.startedAt) ? { startedAt: b.startedAt, until: b.until, minutes: num(b.minutes) ?? Math.max(1, Math.round((b.until - b.startedAt) / 60_000)), task: clip(b.task, 120), source: b.source === 'calendar' ? 'calendar' : 'voice', ...(b.eventId ? { eventId: String(b.eventId) } : {}) } : null;
   const queue = (Array.isArray(raw?.queue) ? raw.queue : []).filter((x) => x && typeof x.kind === 'string').slice(0, MAX_QUEUE).map((x) => ({ kind: clip(x.kind, 20), id: clip(x.id, 60) }));
   const skip = (Array.isArray(raw?.skip) ? raw.skip : []).map((x) => clip(x, 120)).filter(Boolean).slice(-MAX_SKIP);
-  return { block, queue, skip };
+  // Scheduled notices that waited (his own reminders' text, kept on this computer only until the block ends), and how many came after the cap.
+  const held = (Array.isArray(raw?.held) ? raw.held : []).filter((x) => typeof x === 'string' && x).map((x) => clip(x, 300)).slice(0, MAX_HELD);
+  return { block, queue, skip, held, heldMore: Number.isInteger(raw?.heldMore) && raw.heldMore > 0 ? raw.heldMore : 0 };
 }
 
 /** load(): the saved { block, queue, skip } or null; save(state). */
 export function createFocusQuiet({ load = () => null, save = () => {}, now = Date.now } = {}) {
   let st;
   try { st = sane(load()); } catch { st = sane(null); }
-  const persist = () => { try { save({ block: st.block, queue: st.queue, skip: st.skip }); } catch { /* never breaks */ } };
+  const persist = () => { try { save({ block: st.block, queue: st.queue, skip: st.skip, held: st.held, heldMore: st.heldMore }); } catch { /* never breaks */ } };
   const active = () => !!st.block && now() < st.block.until;
   const mins = (ms) => Math.max(1, Math.ceil(ms / 60_000));
 
@@ -136,6 +138,15 @@ export function createFocusQuiet({ load = () => null, save = () => {}, now = Dat
       if (!st.queue.some((x) => x.kind === key && x.id === id) && st.queue.length < MAX_QUEUE) { st.queue.push({ kind: key, id }); persist(); }
       return true;
     },
+    /** A notice's words that must wait for the end of the block (persisted; past MAX_HELD only the count is kept). false when no block runs. */
+    holdText(text) {
+      if (!active()) return false;
+      if (st.held.length < MAX_HELD) st.held.push(clip(text, 300)); else st.heldMore++;
+      persist();
+      return true;
+    },
+    /** What waited, once: { lines, more }. */
+    takeText() { const out = { lines: st.held, more: st.heldMore }; st.held = []; st.heldMore = 0; if (out.lines.length || out.more) persist(); return out; },
     end: (why = 'early') => finish(why),
     /** Time is up? → the end (once), else null. */
     tick() { return st.block && now() >= st.block.until ? finish('time') : null; },

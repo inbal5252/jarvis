@@ -2647,7 +2647,6 @@ function focusLine() {
   const b = focusBlock, left = Math.max(0, Math.round((q.until - Date.now()) / 60_000));
   return `- Focus block running${q.task ? ` (on: ${q.task})` : ''}: ${left} min left, until ${new Date(q.until).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}${b ? `; drifted ${b.drifts} time${b.drifts === 1 ? '' : 's'} so far` : ''}. Suggestions and notifications are held until it ends. Help them stay on it.\n`;
 }
-const heldSpeech = []; // scheduled notices that waited for the end of a block (said then; not kept across a restart)
 // The block's own state is focusQuiet (persisted: it holds suggestions and notifications, and the pill shows the time left); the distraction nudges
 // (focus.mjs) run on top of it only where the hands helper exists.
 function armFocus(q) {
@@ -2672,7 +2671,7 @@ function endFocus(why = 'early') {
   if (!res && !b) return null;
   logLine('focus', { stop: res?.minutes ?? 0, drifts: b?.drifts ?? 0, why });
   agentStale = true; menu();
-  const held = heldSpeech.splice(0);
+  const { lines, more } = focusQuiet.takeText(), held = [...lines, ...(more ? [`And ${more} more notice${more === 1 ? '' : 's'}.`] : [])];
   stir(); setTimeout(() => remindTick().catch(() => {}), 1500).unref?.(); // what waited is said by the desks and the reminder timer from here on
   return { ...(res ?? { minutes: 0, queue: [], line: '' }), held, drifts: b?.drifts ?? 0 };
 }
@@ -2686,6 +2685,7 @@ function stopFocus(byPanel = false) {
   const res = endFocus('early');
   if (!res) return 'No focus block is running.';
   if (byPanel) announceFocus(res);
+  else if (res.held.length) announceFocus({ line: '', held: res.held }); // the model words the rest; the scheduled notices that waited are still said
   const waited = summaryLine(res.queue);
   return `Focus block ended after ${res.minutes} minutes${HANDS_OK ? `, with ${res.drifts} drift${res.drifts === 1 ? '' : 's'}` : ''}. ${waited ? `${waited} They will be said now.` : 'Nothing came in while it ran.'}`;
 }
@@ -3901,7 +3901,7 @@ function jobRow(j) {
 const scheduler = createScheduler({
   missions, userName, notify: async (text, meta) => {
     // In a focus block a scheduled reminder or notice waits and is said when it ends.
-    if (focusQuiet.active() && focusQuiet.hold({ kind: meta?.kind === 'reminder' ? 'reminder' : 'other', id: `job:${meta?.job ?? ''}:${Date.now()}` })) { heldSpeech.push(String(text).slice(0, 300)); if (heldSpeech.length > 5) heldSpeech.shift(); return; }
+    if (focusQuiet.active() && focusQuiet.hold({ kind: meta?.kind === 'reminder' ? 'reminder' : 'other', id: `job:${meta?.job ?? ''}:${Date.now()}` }) && focusQuiet.holdText(String(text))) return;
     speakLine(String(text).slice(0, 500), 'happy'); panel();
   },
   history: { startTask, logEvent, finishTask },

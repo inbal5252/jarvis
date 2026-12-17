@@ -144,6 +144,24 @@ assert.match(body('function startFocus(', 'function stopFocus('), /focusQuiet\.s
 assert.match(body('function endFocus(', 'function announceFocus('), /focusQuiet\.end\(/);
 assert.match(body('function stopFocus(', 'async function focusTick('), /endFocus\('early'\)/);
 
+// ---- scheduled notices that waited are persisted (a restart mid-block does not lose them) and counted honestly past the cap
+{
+  t = Date.UTC(2026, 11, 17, 18, 0); mem.v = null; q = mk();
+  q.start({ minutes: 30 });
+  assert.equal(q.holdText('Reminder: water the plants'), true);
+  q = mk();
+  assert.deepEqual(q.takeText(), { lines: ['Reminder: water the plants'], more: 0 }, 'survives a restart');
+  assert.deepEqual(q.takeText(), { lines: [], more: 0 }, 'taken once');
+  for (let i = 0; i < 30; i++) q.holdText(`notice ${i}`);
+  const got = q.takeText();
+  assert.equal(got.lines.length, 20); assert.equal(got.more, 10, 'the rest are counted: "and 10 more"');
+  q.end('early');
+  assert.equal(q.holdText('outside a block'), false, 'nothing is held when no block runs');
+}
+// ---- the stop_focus tool path announces what waited, like the panel's
+assert.match(body('function stopFocus(', 'async function focusTick('), /announceFocus\(/);
+assert.doesNotMatch(side, /heldSpeech/, 'no memory-only list of held notices any more');
+assert.match(body('async function runJob(', 'const scheduler = createScheduler(') + side.slice(side.indexOf('const scheduler = createScheduler('), side.indexOf('const scheduler = createScheduler(') + 900), /focusQuiet\.holdText\(/);
 // ---- the pill: the interaction state carries the focus label
 const { createInteractionState } = await import('../interactionstate.mjs');
 const seen = [];
