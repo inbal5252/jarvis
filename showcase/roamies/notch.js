@@ -413,12 +413,12 @@
     st.hover = false;
     // A card out: it slides back up into the pill first, then the pill goes into the notch.
     if (drop() && shape === 'full' && !reduced()) {
-      st.prompt = null; st.lingerAt = 0; hot(false);
+      gone(); st.prompt = null; st.lingerAt = 0; hot(false);
       st.retractT = setTimeout(() => { st.retractT = 0; close(); }, 320);
       apply('compact');
       return;
     }
-    st.open = false; st.prompt = null; st.lingerAt = 0; st.work = null; st.shown = null;
+    st.open = false; gone(); st.prompt = null; st.lingerAt = 0; st.work = null; st.shown = null;
     pour('in');
     hot(false); el.classList.remove('hov');
     el.classList.add('closing');
@@ -761,9 +761,12 @@
   };
   const settle = () => { if (!showMission()) close(); };
   // A new turn starts clean: anything left from the last one (a reply still lingering, or one folding away) goes.
+  // A chip (suggest) that something else wiped from the capsule tells its owner (host.js), so the owner drops its state and timer.
+  const gone = () => { const g = st.prompt?.onGone; if (g) { st.prompt.onGone = null; try { g(); } catch { /* never breaks the capsule */ } } };
   const fresh = () => {
     st.work = null; st.shown = null;
     clearTimeout(announceT);
+    gone();
     st.text = ''; st.heard = ''; st.prompt = null; st.folded = false; st.lingerAt = 0; st.speech = null; st.minW = 0; st.statusW = null; st.follow = true;
     textEl.textContent = ''; choicesEl.hidden = true; choicesEl.textContent = ''; unrate(); copyEl.hidden = true; copyEl.textContent = 'Copy';
     st.layoutDirty = true;
@@ -955,9 +958,9 @@
     // The reply moved to the research card: the capsule stops showing it.
     reset() { if (st.prompt) { st.reply = ''; return; } st.text = ''; st.heard = ''; render(); },
     // Allow / Don't allow. onChoose(i): the first answers yes. The host's hidden field still takes Y, N, Tab, Enter.
-    prompt(question, choices, onChoose, { keys = true, label = 'Confirm' } = {}) {
+    prompt(question, choices, onChoose, { keys = true, label = 'Confirm', quiet = false, onGone = null } = {}) {
       if (closing()) fresh();
-      const me = { onChoose };
+      const me = { onChoose, onGone };
       st.prompt = me; st.lingerAt = 0; st.folded = false; st.work = null;
       unrate();
       st.reply = st.text; // the reply so far comes back once it's answered
@@ -985,17 +988,18 @@
           if (st.prompt !== me) return; // already answered, or the capsule went away
           st.prompt = null; choicesEl.hidden = true;
           st.text = st.reply ?? ''; st.reply = null; render();
-          if (R.notch._busy?.()) R.notch.think(); else R.notch.done({ speech: st.speech });
+          if (R.notch._busy?.()) R.notch.think();
+          else if (quiet && !st.text) settle(); // a chip's end is not a turn: no "didn't catch an answer", no announcement; the mission label or the notch comes back
+          else R.notch.done({ speech: st.speech });
         },
         set() {}, focus() {},
       };
     },
     // A proactive suggestion: the same chip as prompt(), but only when the capsule is idle (never over a turn, a reply or a question), with no key hints:
     // it takes no keyboard focus, so Y and N are not its answers. null when it declines.
-    suggest(question, choices, onChoose) {
+    suggest(question, choices, onChoose, onGone) {
       if (st.prompt || R.notch._busy?.() || (st.open && !closing() && (st.text || st.mode !== 'done'))) return null;
-      const inner = R.notch.prompt(question, choices, onChoose, { keys: false, label: 'Suggestion' });
-      return { close: () => { inner.close(); R.notch.close(); } };
+      return R.notch.prompt(question, choices, onChoose, { keys: false, label: 'Suggestion', quiet: true, onGone });
     },
     // Closing for real (Esc, hiding it, switching it off) passes force; any other close while a mission runs goes
     // back to the mission's label, so the capsule never vanishes under a running mission.

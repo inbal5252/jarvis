@@ -143,7 +143,8 @@
     const choices = Array.isArray(m.choices) ? m.choices.map(String).slice(0, 2) : [];
     const id = typeof m.id === 'string' ? m.id : '';
     if (!id || !choices.length || !capR() || ask || sug || !N().suggest) return;
-    const h = N().suggest(String(m.text ?? ''), choices, (i) => { closeSuggestion(id); send({ type: 'suggestion_answer', id, action: i === 0 ? 'accept' : 'dismiss' }); });
+    const h = N().suggest(String(m.text ?? ''), choices, (i) => { closeSuggestion(id); send({ type: 'suggestion_answer', id, action: i === 0 ? 'accept' : 'dismiss' }); },
+      () => { if (sug?.id === id) { clearTimeout(sug.t); sug = null; } }); // a turn took the capsule: nothing left to close or time out
     if (!h) return;
     sug = { id, h, t: setTimeout(() => closeSuggestion(id), 60_000) };
   };
