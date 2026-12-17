@@ -1619,9 +1619,9 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     {
       name: 'remember_commitment',
-      description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 5m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day.`,
-      parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional() }),
-      execute: async ({ text, due, kind, repeat }) => {
+      description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 5m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day. important: only if they say so; rings in focus.`,
+      parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional(), important: z.boolean().optional() }),
+      execute: async ({ text, due, kind, repeat, important }) => {
         if (isBriefingOnly(text)) throw new Error(BRIEFING_NOW);
         const ms = parseDue(due);
         if (ms === undefined) throw new Error(`Couldn't read the time "${due}". Use YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
@@ -1629,7 +1629,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (r === undefined) throw new Error(`Couldn't read the repeat "${repeat}". Use daily, weekdays, weekly, monthly, "every 2 hours" (5 minutes or more) or days like "mon,wed,fri".`);
         if (r && !ms) throw new Error('A repeating reminder needs due: the first time it should go off.');
         // A plain reminder with no time has nothing to fire, so it's kept like a commitment.
-        const c = await addCommitment(text, ms, ms ? kind : 'commitment', r?.spec);
+        const c = await addCommitment(text, ms, ms ? kind : 'commitment', r?.spec, { important: important === true });
         onCommitments(c);
         return `Saved as ${c.id}${c.due ? `, due ${fmtWhen(c.due)}` : ''}${c.repeat ? `, repeating ${repeatLabel(c.repeat)}` : ''}. I'll remind them${c.due ? ' when it is due' : ''}.`;
       },

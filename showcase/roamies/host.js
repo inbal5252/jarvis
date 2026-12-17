@@ -761,11 +761,12 @@
         stateEl.append(document.createElement('i'), document.createElement('span'));
         document.body.appendChild(stateEl);
       }
-      const color = STATE_COLOR[m.state];
+      // A focus block shows its time left (amber) whenever nothing busier is on show.
+      const color = STATE_COLOR[m.state] ?? (m.focus ? '#ffd27a' : undefined);
       stateEl.classList.toggle('on', !!color);
       stateEl.dataset.state = m.state || 'idle';
       if (color) stateEl.style.setProperty('--ix', color);
-      stateEl.lastChild.textContent = m.state === 'executing' ? String(m.label || 'Working') : '';
+      stateEl.lastChild.textContent = m.state === 'executing' ? String(m.label || 'Working') : String(m.focus || '');
     } catch { /* an indicator must never break a message */ }
   }
 

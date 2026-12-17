@@ -7,7 +7,7 @@ const STUCK_MS = 10 * 60_000;
 
 /** emit({state, label?, taskId?, agent?}) is called only when the derived state or label changes; it can never break a setter. */
 export function createInteractionState(emit, { now = Date.now, setTimer = setTimeout } = {}) {
-  let mic = false, thinking = false, speaking = false, agent = null, last = now(), armed = false, shown = { state: 'idle', label: undefined };
+  let mic = false, thinking = false, speaking = false, agent = null, focusText = '', last = now(), armed = false, shown = { state: 'idle', label: undefined };
   const tools = new Map(); // id -> label
 
   const compute = () => {
@@ -24,6 +24,7 @@ export function createInteractionState(emit, { now = Date.now, setTimer = setTim
     let taskId; try { taskId = currentTask(); } catch { /* none */ }
     if (taskId) out.taskId = taskId;
     if (agent) out.agent = agent;
+    if (focusText) out.focus = focusText; // a focus block is running: the pill says so, with the time left
     return out;
   };
   const get = () => compute();
@@ -46,7 +47,7 @@ export function createInteractionState(emit, { now = Date.now, setTimer = setTim
     if (touch) last = now();
     const cur = compute();
     if (cur.state === 'executing' || cur.state === 'thinking') arm();
-    if (shown && shown.state === cur.state && shown.label === cur.label) return;
+    if (shown && shown.state === cur.state && shown.label === cur.label && shown.focus === cur.focus) return;
     shown = cur;
     try { emit?.(cur); } catch { /* a broken listener must not break a turn */ }
   };
@@ -58,6 +59,8 @@ export function createInteractionState(emit, { now = Date.now, setTimer = setTim
     toolEnd(id) { tools.delete(String(id)); refresh(); },
     speaking(on) { speaking = !!on; refresh(); },
     agentWorking(name) { agent = name || null; refresh(); },
+    /** The focus block's label for the pill ("Focus · 30 min left"); '' when none runs. */
+    focus(text) { focusText = String(text ?? '').slice(0, 40); refresh(false); },
     // Stop ends the current turn (thinking, tools, speech); background agents keep running, so `agent` stays until it reports done.
     stop() { thinking = false; speaking = false; tools.clear(); refresh(); },
     get,

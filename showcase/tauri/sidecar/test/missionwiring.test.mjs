@@ -125,7 +125,7 @@ assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id,
 {
   assert.match(src, /if \(liveOut\) liveHeardHook\(heardLive\);\n\s+doneWriting\(\);/);
   const say = []; const answers = []; let stopped = 0;
-  const make = (missions) => runInNewContext(`${section('function liveHeardHook(heard) {', 'tools.push(...agents.tools);')}\nliveHeardHook`, { isMissionStop, proactiveByVoice: () => false, isBriefingRequest: () => false, briefNow() {}, missions, voiceAsks: { answer: (t) => answers.push(t) }, say: (t) => say.push(t) });
+  const make = (missions) => runInNewContext(`${section('function liveHeardHook(heard) {', 'tools.push(...agents.tools);')}\nliveHeardHook`, { isMissionStop, captureRoute: () => false, focusRoute: () => false, proactiveByVoice: () => false, isBriefingRequest: () => false, briefNow() {}, missions, voiceAsks: { answer: (t) => answers.push(t) }, say: (t) => say.push(t) });
   const idle = make({ stop: () => { stopped++; return false; }, awaitingApproval: () => false });
   idle('yes'); idle('stop the mission'); idle('');
   assert.deepEqual(answers, [], 'a yes is not passed on while no mission is waiting');
@@ -154,7 +154,7 @@ assert.match(src, /missions\.recover\(\)/);
 
 // ---- milestones: a second desk with its own words, NOT held during Live any more (M2: held lines were dropped, and nothing said a mission ended)
 assert.doesNotMatch(src, /live\.on \|\| onLiveModel\(\) \? \[\] : missions\.news\(\)/);
-assert.match(src, /news: \(\) => \{ try \{ return missions\.news\(\); \} catch \{ return \[\]; \} \}/);
+assert.match(src, /news: heldNews\('mission', \(\) => \{ try \{ return missions\.news\(\); \} catch \{ return \[\]; \} \}\)/); // held while a focus block runs (focusblock.test.mjs)
 assert.match(src, /signedIn: \(\) => false, userName, textOf:/, 'milestones are fixed lines, never a model turn');
 assert.match(src, /setInterval\(\(\) => \{ try \{ missions\.overdue\(\); missionDesk\.tick\(\)/);
 assert.match(src, /const missionLine = \(\) => \{ try \{ const t = missions\.liveText\(\)/);
