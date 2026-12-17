@@ -429,8 +429,8 @@ export async function clearFinished(now = Date.now()) {
 /** repeat: a rule parseRepeat understands ('daily', 'weekdays', 'every 2 hours', 'mon,wed,fri' …); it needs a due
  *  time, the first one of the series. A repeating reminder moves on to its next time each time it fires; a repeating
  *  commitment moves on when it's marked done. Dropping either ends the series. */
-export async function addCommitment(text, dueMs, kind = 'commitment', repeat = null) {
-  const c = { id: newId('c'), text: String(text).trim().slice(0, 200), due: dueMs ?? null, createdAt: Date.now(), status: 'open', remindedAt: null, kind: kind === 'reminder' ? 'reminder' : 'commitment' };
+export async function addCommitment(text, dueMs, kind = 'commitment', repeat = null, { important = false } = {}) {
+  const c = { id: newId('c'), text: String(text).trim().slice(0, 200), due: dueMs ?? null, createdAt: Date.now(), status: 'open', remindedAt: null, kind: kind === 'reminder' ? 'reminder' : 'commitment', ...(important ? { important: true } : {}) };
   const r = repeat ? parseRepeat(repeat) : null;
   if (r && c.due != null) {
     c.repeat = r.spec; c.repeatFrom = c.due;
@@ -551,7 +551,13 @@ export async function forgetFact(id) {
 
 /** Open commitments whose time has come and that haven't been reminded yet. Marks them reminded; plain
  *  reminders are done once they've fired, so they never hang around as overdue. */
-export async function takeDueReminders(now = Date.now()) {
+/** Open commitments that are due and not yet reminded, as copies; changes nothing (a focus block looks without firing them). */
+export function dueReminders(now = Date.now()) {
+  return openCommitments().filter((c) => c.due && c.due <= now && !c.remindedAt).map((c) => ({ ...c }));
+}
+
+/** only(c): when given, just these fire; the other due ones stay due (a focus block lets only the important ones ring). */
+export async function takeDueReminders(now = Date.now(), { only = null } = {}) {
   // A repeating commitment left undone past its next time: it moves on to the latest time that has come, and is
   // nudged again (marked `missed`), so skipping Monday's gym doesn't silence Tuesday's.
   const missed = new Set();
@@ -562,7 +568,7 @@ export async function takeDueReminders(now = Date.now()) {
     for (let i = 0, n; i < 10_000 && (n = nextOccurrence(r.rule, c.repeatFrom ?? c.due, t)) != null && n <= now; i++) t = n;
     c.due = t; c.remindedAt = null; missed.add(c.id);
   }
-  const due = openCommitments().filter((c) => c.due && c.due <= now && !c.remindedAt);
+  const due = openCommitments().filter((c) => c.due && c.due <= now && !c.remindedAt && (!only || only(c)));
   if (!due.length) return [];
   const fired = due.map((c) => ({ ...c }));
   for (const c of due) {

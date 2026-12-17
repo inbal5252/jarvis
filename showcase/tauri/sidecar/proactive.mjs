@@ -122,6 +122,11 @@ export function briefingFacts(context = {}, history = {}) {
  *  IANA timeZone (taken from the system). get_event needs an id and search_events has no time window, so neither is a fallback. */
 const localIso = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 export async function readTodayEvents(mcp, now = Date.now()) {
+  const d = new Date(now);
+  return readEventsBetween(mcp, new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12).getTime());
+}
+/** The same read-only list_events call for any window [from, to) in ms (the evening wrap-up asks for tomorrow). → { state, events, server } */
+export async function readEventsBetween(mcp, fromMs, toMs) {
   let server = null;
   try { server = await findCalendar(mcp); } catch { server = null; }
   if (!server) return { state: 'none', events: null, server: null };
@@ -129,8 +134,7 @@ export async function readTodayEvents(mcp, now = Date.now()) {
     const tools = await mcp.tools(server, 'events');
     const pick = tools.find((t) => t.name === 'list_events' && !(t.annotations && t.annotations.readOnlyHint === false));
     if (!pick) return { state: 'error', events: null, server };
-    const d = new Date(now), from = new Date(d.getFullYear(), d.getMonth(), d.getDate()), to = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12);
-    const args = { startTime: localIso(from.getTime()), endTime: localIso(to.getTime()), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, orderBy: 'startTime', pageSize: 50 };
+    const args = { startTime: localIso(fromMs), endTime: localIso(toMs), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, orderBy: 'startTime', pageSize: 50 };
     const t = await mcp.tool(server, pick.name);
     const out = await t.execute(args, {});
     return { state: 'ok', events: parseEvents(out), server };

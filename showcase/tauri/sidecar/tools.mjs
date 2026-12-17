@@ -13,6 +13,7 @@ import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, 
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
+import { recentDuplicate } from './capture.mjs';
 import { FACT_CAP, addCommitment, addFact, factsFor, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import * as workspaces from './workspaces.mjs';
@@ -30,6 +31,7 @@ import { packagedFileProblem, verifyWritten } from './effects.mjs';
 import { explainHandsError } from './toolerrors.mjs';
 import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, isBlankShot, isRunning, pasteInto, probeOf, macOpenArgs, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
 import { BRIEFING_NOW, isBriefingOnly } from './brief.mjs';
+import { WRAP_NOW, isWrapUpOnly } from './wrapup.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -1460,9 +1462,9 @@ card (heading, text, items, sources); note (text); clip (title, text); sources (
 photo (query: Wikipedia subject, or url; text: caption): labels [{text, x, y}] (0 to 1 from top left) only after see_photo has shown you that same picture.
 bars (bars [{label, value, tone}], unit); graph (x_range, y_range, plots [{points, tone, label}], dots [{x, y, label}]); timeline (events [{when, text}]); table (columns [headings], rows [[one cell per column]], max ${LIMITS.columns} by ${LIMITS.rows}): row names first, short cells, yes/no render as tick/cross.
 flow (nodes [{id, text, shape: box|round|diamond, tone}], links [{from, to, label, flow}], dir: down|right): max ${LIMITS.nodes} short nodes; round endpoints, diamond decisions. Moving dots: flow per link or animate: true for all.
-map (region: world, continent or comma-separated countries; shade [{name, tone}], pins [{name, lat, lon}], routes [{from, to}] between pins). Country outlines only; pin cities, states and small countries.
+map (region: world, continent or comma-separated countries; shade [{name, tone}], pins [{name, lat, lon}], routes [{from, to}] between pins). Country outlines only; pin cities and small countries.
 math (steps [{tex, note}]): working, one LaTeX line a step (\\frac{a}{b}, \\sqrt{x}, x^{2}, x_{1}, \\left( \\right), \\text{words}, Greek, \\times \\cdot \\pm \\le \\ne \\approx \\pi \\infty; no \\begin, & or \\\\ line breaks); note: what changed. geometry (vertices [{id, x, y}] y up, lines [{from, to, label, dash}], angles [{at, from, to, label}], circles [{at, r, label}]): a figure.
-molecule (smiles, label): a compound. model (title, parts [{shape: box|sphere|cylinder|cone|torus, at, size, rot [x,y,z] within -1 to 1, tone, label, motion}]): a physical thing or machine (a flow beside it only if it runs in stages); motion {do: spin|orbit|slide|pulse, axis, around, to, secs} shows it working: slide goes at → to and back, orbit circles "around", spin turns in place (a ball looks still), pulse swells.
+molecule (smiles, label): a compound. model (title, parts [{shape: box|sphere|cylinder|cone|torus, at, size, rot [x,y,z] within -1 to 1, tone, label, motion}]): a physical thing or machine; motion {do: spin|orbit|slide|pulse, axis, around, to, secs} shows it working: slide goes at → to and back, orbit circles "around", spin turns in place, pulse swells.
 quiz (questions [{text, options: 2 to 4, answer: the right option word for word, explain}], up to ${LIMITS.questions}): "test me"; their score comes to you with their next message, so say a line and stop: never ask the questions in words too, or ask them for their answers or score.
 deep: true for in-depth teaching/walkthroughs: 4 to 10 beats, one big card replacing the last each beat: overview, stages, summary.
 Actions: type (text into field at; requires actions allowed), copy (text), open (url), handoff (task), button (text, action {do: ask|open|copy, value}), emote (name: hype|wave|upset|remind|motivate), sfx (name).
@@ -1619,17 +1621,18 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     {
       name: 'remember_commitment',
-      description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 5m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day.`,
-      parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional() }),
-      execute: async ({ text, due, kind, repeat }) => {
+      description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 5m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day. important: only if they say so; rings in focus.`,
+      parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional(), important: z.boolean().optional() }),
+      execute: async ({ text, due, kind, repeat, important }) => {
         if (isBriefingOnly(text)) throw new Error(BRIEFING_NOW);
+        if (isWrapUpOnly(text)) throw new Error(WRAP_NOW);
         const ms = parseDue(due);
         if (ms === undefined) throw new Error(`Couldn't read the time "${due}". Use YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
         const r = repeat === undefined ? null : parseRepeat(repeat);
         if (r === undefined) throw new Error(`Couldn't read the repeat "${repeat}". Use daily, weekdays, weekly, monthly, "every 2 hours" (5 minutes or more) or days like "mon,wed,fri".`);
         if (r && !ms) throw new Error('A repeating reminder needs due: the first time it should go off.');
         // A plain reminder with no time has nothing to fire, so it's kept like a commitment.
-        const c = await addCommitment(text, ms, ms ? kind : 'commitment', r?.spec);
+        const c = await addCommitment(text, ms, ms ? kind : 'commitment', r?.spec, { important: important === true });
         onCommitments(c);
         return `Saved as ${c.id}${c.due ? `, due ${fmtWhen(c.due)}` : ''}${c.repeat ? `, repeating ${repeatLabel(c.repeat)}` : ''}. I'll remind them${c.due ? ' when it is due' : ''}.`;
       },
@@ -1657,6 +1660,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       execute: async ({ text }) => {
         const v = checkFact(text);
         if (v.level !== SAFE) throw new Error(v.reason);
+        if (knowledge && await recentDuplicate(knowledge, text)) return `Already noted: ${text}.`; // the note route just wrote these words
         const before = listFacts(), full = before.length >= FACT_CAP;
         const f = await addFact(text, { ws: (() => { try { return workspaces.activeId(); } catch { return 'everyday'; } })() });
         onFacts(f);
@@ -1784,6 +1788,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       }),
       execute: async (args) => {
         if (isBriefingOnly(args.title)) throw new Error(BRIEFING_NOW);
+        if (isWrapUpOnly(args.title)) throw new Error(WRAP_NOW);
         const j = await addJob(args);
         jobs.changed(j);
         return `Scheduled ${j.id} "${j.title}": first run ${fmtWhen(j.due)}${j.repeat ? `, then ${repeatLabel(j.repeat)}` : ''}. It shows on the Abilities page's Routines tab.${allowActions() ? '' : ' Agents need "Allow File Edits & Commands", which is off: tell them it won\'t run until they turn it on.'}`;
