@@ -1847,7 +1847,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       },
     }, {
       name: 'install_skill',
-      description: `Install SKILL.md only on ${userName}'s request. source: supplied GitHub repo/folder/file URL, skills.sh link, owner/repo or "npx skills add owner/repo". Given only a name, search skills.sh or GitHub. skill: if several, ask which unless specified (or "all").`,
+      description: `Install SKILL.md only on ${userName}'s request. source: supplied GitHub repo/folder/file URL, skills.sh link, owner/repo or "npx skills add owner/repo". Given only a name ("the frontend-design skill"), search the web for it on skills.sh or GitHub. skill: if several, ask which unless specified (or "all").`,
       parameters: z.object({ source: z.string().min(3).max(400), skill: z.string().max(80).optional() }),
       execute: async ({ source, skill }, ctx) => {
         const got = await (skills.fetch ?? fetchSkills)(source, { pick: skill || null });
