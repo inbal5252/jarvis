@@ -1461,9 +1461,9 @@ card (heading, text, items, sources); note (text); clip (title, text); sources (
 photo (query: Wikipedia subject, or url; text: caption): labels [{text, x, y}] (0 to 1 from top left) only after see_photo has shown you that same picture.
 bars (bars [{label, value, tone}], unit); graph (x_range, y_range, plots [{points, tone, label}], dots [{x, y, label}]); timeline (events [{when, text}]); table (columns [headings], rows [[one cell per column]], max ${LIMITS.columns} by ${LIMITS.rows}): row names first, short cells, yes/no render as tick/cross.
 flow (nodes [{id, text, shape: box|round|diamond, tone}], links [{from, to, label, flow}], dir: down|right): max ${LIMITS.nodes} short nodes; round endpoints, diamond decisions. Moving dots: flow per link or animate: true for all.
-map (region: world, continent or comma-separated countries; shade [{name, tone}], pins [{name, lat, lon}], routes [{from, to}] between pins). Country outlines only; pin cities, states and small countries.
+map (region: world, continent or comma-separated countries; shade [{name, tone}], pins [{name, lat, lon}], routes [{from, to}] between pins). Country outlines only; pin cities and small countries.
 math (steps [{tex, note}]): working, one LaTeX line a step (\\frac{a}{b}, \\sqrt{x}, x^{2}, x_{1}, \\left( \\right), \\text{words}, Greek, \\times \\cdot \\pm \\le \\ne \\approx \\pi \\infty; no \\begin, & or \\\\ line breaks); note: what changed. geometry (vertices [{id, x, y}] y up, lines [{from, to, label, dash}], angles [{at, from, to, label}], circles [{at, r, label}]): a figure.
-molecule (smiles, label): a compound. model (title, parts [{shape: box|sphere|cylinder|cone|torus, at, size, rot [x,y,z] within -1 to 1, tone, label, motion}]): a physical thing or machine (a flow beside it only if it runs in stages); motion {do: spin|orbit|slide|pulse, axis, around, to, secs} shows it working: slide goes at → to and back, orbit circles "around", spin turns in place (a ball looks still), pulse swells.
+molecule (smiles, label): a compound. model (title, parts [{shape: box|sphere|cylinder|cone|torus, at, size, rot [x,y,z] within -1 to 1, tone, label, motion}]): a physical thing or machine; motion {do: spin|orbit|slide|pulse, axis, around, to, secs} shows it working: slide goes at → to and back, orbit circles "around", spin turns in place, pulse swells.
 quiz (questions [{text, options: 2 to 4, answer: the right option word for word, explain}], up to ${LIMITS.questions}): "test me"; their score comes to you with their next message, so say a line and stop: never ask the questions in words too, or ask them for their answers or score.
 deep: true for in-depth teaching/walkthroughs: 4 to 10 beats, one big card replacing the last each beat: overview, stages, summary.
 Actions: type (text into field at; requires actions allowed), copy (text), open (url), handoff (task), button (text, action {do: ask|open|copy, value}), emote (name: hype|wave|upset|remind|motivate), sfx (name).
@@ -1847,7 +1847,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       },
     }, {
       name: 'install_skill',
-      description: `Install SKILL.md only on ${userName}'s request. source: supplied GitHub repo/folder/file URL, skills.sh link, owner/repo or "npx skills add owner/repo". Given only a name ("the frontend-design skill"), search the web for it on skills.sh or GitHub. skill: if several, ask which unless specified (or "all").`,
+      description: `Install SKILL.md only on ${userName}'s request. source: supplied GitHub repo/folder/file URL, skills.sh link, owner/repo or "npx skills add owner/repo". Given only a name, search skills.sh or GitHub. skill: if several, ask which unless specified (or "all").`,
       parameters: z.object({ source: z.string().min(3).max(400), skill: z.string().max(80).optional() }),
       execute: async ({ source, skill }, ctx) => {
         const got = await (skills.fetch ?? fetchSkills)(source, { pick: skill || null });
