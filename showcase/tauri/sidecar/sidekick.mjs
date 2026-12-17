@@ -3629,6 +3629,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'agent_folder') agents.openFolder(String(m.id), { files: m.files === true }).catch((e) => console.error('agent folder', e));
   else if (m.type === 'agent_dismiss') agents.dismiss(String(m.id));
   else if (m.type === 'home_pos') { const dx = Math.round(Number(m.dx)), dy = Math.round(Number(m.dy)); if (Number.isFinite(dx) && Number.isFinite(dy) && Math.abs(dx) < 20000 && Math.abs(dy) < 20000) { config.homePos = dx || dy ? { dx, dy } : null; saveConfig(); } }
+  else if (m.type === 'notch_copy') { const t = typeof m.text === 'string' ? m.text.slice(0, 50_000) : ''; if (t.trim()) copyText(t, shellCall).catch(() => {}); } // the capsule's Copy chip: pbcopy through stdin, the text is never logged
   else if (m.type === 'agent_copy') { const t = agents.statusText(String(m.id)); if (t) copyText(t, shellCall).catch(() => {}); }
 }).on('close', () => {
   // The app quit (or is restarting for an update): save a reply still running, let the last saves land, never hang.
