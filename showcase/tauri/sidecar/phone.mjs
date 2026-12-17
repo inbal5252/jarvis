@@ -179,6 +179,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
   const pending = new Map(); // code -> { question, display, origin, expires }
   let badCodes = [], held = [];
   const inboundAt = [], outboundAt = [], urgentAt = [], recent = new Map();
+  const clearWaiting = () => { pending.clear(); badCodes = []; }; // every approval code still waiting, and the wrong-code count
   const trim = (arr, ms = HOUR) => { const t = now(); while (arr.length && t - arr[0] > ms) arr.shift(); };
   const purge = () => { const t = now(); for (const [k, v] of pending) if (v.expires <= t) pending.delete(k); for (const [k, v] of recent) if (t - v > HOUR) recent.delete(k); };
 
@@ -277,7 +278,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
       if (++pairing.bad >= BAD_PAIR_TOTAL) { pairing = null; tell('I cancelled the phone pairing because far too many wrong codes were texted in. Say pair my phone to start again.'); note('pair_cancelled'); }
       return; // never an answer to a wrong code
     }
-    pairing = null;
+    pairing = null; clearWaiting();
     setConfig({ phoneHandle: hnd, phoneOn: true, phonePairedAt: now() });
     note('paired', { who: maskHandle(hnd) });
     tell(`Your phone (${maskHandle(hnd)}) is paired. Say stop phone texting any time to switch it off.`);
@@ -295,7 +296,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
     purge();
     if (recent.has(hashOf(text))) return; // our own reply coming back through the database
     if (/^\s*(?:stop|disable|turn off) phone (?:texting|texts|messages)\s*$/i.test(text)) {
-      setConfig({ phoneOn: false });
+      setConfig({ phoneOn: false }); clearWaiting();
       note('kill', { who: 'phone' });
       tell('Phone texting is off: you switched it off from your phone. Say start phone texting to turn it back on.');
       await out(hnd, 'Phone texting is off. Turn it back on from your Mac (say start phone texting there).');
@@ -339,14 +340,16 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
         setConfig({ phoneCursor: m.id });
       }
       const code = String(rand(0, 1_000_000)).padStart(6, '0');
+      clearWaiting();
       pairing = { code, startedAt: now(), expiresAt: now() + PAIR_TTL_MS, bad: 0, strikes: new Map() };
       note('pairing_started');
       return { ok: true, code, expiresAt: pairing.expiresAt };
     },
     cancelPairing() { const was = !!pairing; pairing = null; return was; },
-    unpair() { setConfig({ phoneHandle: undefined, phoneOn: undefined, phoneCursor: undefined }); pending.clear(); held = []; pairing = null; note('unpaired'); },
+    unpair() { setConfig({ phoneHandle: undefined, phoneOn: undefined, phoneCursor: undefined }); clearWaiting(); held = []; pairing = null; note('unpaired'); },
     /** Off at once; on again starts from the newest text, so nothing sent while it was off is ever acted on. */
     async setOn(on) {
+      clearWaiting();
       if (!on) { setConfig({ phoneOn: false }); note('kill', { who: 'mac' }); return; }
       let m = null;
       try { m = await inbox.maxRowId(); } catch { /* the next poll sets it */ }

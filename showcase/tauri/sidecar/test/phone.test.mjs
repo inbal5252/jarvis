@@ -431,6 +431,26 @@ const toOnly = (r, who) => r.sent.every((s) => s.address === who);
   r.phone.unpair(); assert.equal(r.cfg.phoneHandle, undefined);
 }
 
+// ---- M2: waiting approval codes die when texting is switched off, back on, or a new phone is paired
+for (const how of ['phone kill', 'mac off', 'mac off then on', 'new pairing']) {
+  const q = 'Text Mom (+15550100123) by iMessage: "running late"?';
+  let phoneRef, ok;
+  const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 }, runTurn: async (text, ctx) => { ok = phoneRef.approve(q, ctx); return { reply: ok ? 'Sent it.' : 'Not yet.', failed: false, ok }; } });
+  phoneRef = r.phone;
+  r.text(PAIRED, 'text mom I am running late'); await r.phone.poll(); await r.settle();
+  const code = /\b(\d{4})\b/.exec(r.sent.map((x) => x.text).join('\n'))?.[1];
+  assert.ok(code, how);
+  if (how === 'phone kill') { r.text(PAIRED, 'stop phone texting'); await r.phone.poll(); await r.settle(); await r.phone.setOn(true); }
+  if (how === 'mac off') { await r.phone.setOn(false); await r.phone.setOn(true); }
+  if (how === 'mac off then on') { await r.phone.setOn(false); await r.phone.setOn(true); }
+  if (how === 'new pairing') { await r.phone.startPairing(); }
+  r.sent.length = 0; const turnsBefore = r.turns.length;
+  r.text(PAIRED, code); await r.phone.poll(); await r.settle();
+  assert.ok(!r.sent.some((x) => /Allowed/.test(x.text)), `${how}: the old code no longer approves anything`);
+  assert.ok(!r.sent.some((x) => /Sent it/.test(x.text)), how);
+  assert.equal(r.turns.length, turnsBefore, `${how}: and starts no turn`);
+}
+
 // ---- offline: old texts are not acted on; one honest line; a fresh one after a gap says it was offline
 {
   const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100, phoneLastPoll: 1_700_000_000_000 } });
