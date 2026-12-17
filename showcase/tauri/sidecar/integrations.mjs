@@ -257,14 +257,14 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
   return [
     {
       name: 'connect_app',
-      description: `Gmail, Google Calendar or Spotify as connections (never search the web for them). No app: shows each one's status. With app: connects it (asks once to install), or signs in. Google needs a one-time Cloud client: without one it returns the setup steps; after he has it, call again with have_client true. Reports not_installed, needs_sign_in, ready or failed with the reason.`,
+      description: `Gmail, Google Calendar or Spotify (never web-search for them). No app: each one's status. With app: connects or signs in. Google without a Cloud client returns setup steps; once he has it, call with have_client true.`,
       parameters: z.object({ app: z.enum(['gmail', 'calendar', 'spotify']).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
       timeoutMs: 5 * 60_000, executionMode: 'sequential',
       execute: async (args, ctx) => { try { return await connect(args, ctx); } finally { stage(null); } },
     },
     {
       name: 'play_music',
-      description: `Control the Spotify app: play, pause, next, previous, volume (0-100), now_playing, or play_uri with a spotify: link from a search. Answers with what Spotify reports.`,
+      description: `Control the Spotify app. play_uri takes a spotify: link from a search.`,
       parameters: z.object({ action: z.enum(['play', 'pause', 'next', 'previous', 'volume', 'play_uri', 'now_playing']), uri: z.string().max(100).optional(), volume: z.number().min(0).max(100).optional() }),
       execute: async (a) => music(a),
     },

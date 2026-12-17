@@ -1897,7 +1897,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       },
     }, {
       name: 'ask_instinct',
-      description: 'Text Instinct, Inbal\'s own agent, by iMessage. It is slow (minutes) and can do real-world things like booking or buying, so say exactly what to do and what not to. Never attach screen or file contents unless he asked. Then use instinct_replies later; do not wait or resend.',
+      description: 'ONLY for Instinct, Inbal\'s own agent (never for messages to himself or other people: message_contact). Texts it by iMessage. It is slow (minutes) and can do real-world things like booking or buying, so say exactly what to do and what not to. Never attach screen or file contents unless he asked. Then use instinct_replies later; do not wait or resend.',
       parameters: z.object({ text: z.string().min(1).max(4000) }),
       execute: async ({ text }) => {
         const r = await instinct.ask(text, instinctCtx());

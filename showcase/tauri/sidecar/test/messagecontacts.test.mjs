@@ -1,0 +1,151 @@
+// Fix C item 3: Contacts (read-only), find_contact, message_contact (iMessage, SMS only when asked, WhatsApp Desktop), approvals, no logging of names/numbers.
+// Everything is faked (osascript, open, the WhatsApp window): no real contact is read and nothing is sent.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { z } from 'zod';
+const { createContacts, frameMatches, MAX_MATCHES } = await import('../contacts.mjs');
+const { createMessageTools, createMessageSender, whatsappLink, pickAddress } = await import('../messages.mjs');
+const { redactArgs, redactResult, isYes } = await import('../safety.mjs');
+const { classify } = await import('../approvals.mjs');
+const { statusFor } = await import('../statusline.mjs');
+const { LIVE_PRIORITY } = await import('../livetools.mjs');
+
+// ---- contacts.mjs: argv, caps, errors
+const calls = [];
+const person = (name, phone, email) => ({ name, phones: phone ? [{ label: 'mobile', value: phone }] : [], emails: email ? [{ label: 'home', value: email }] : [] });
+let stdout = '[]', stderr = '', code = 0;
+const exec = async (cmd, args) => { calls.push([cmd, args]); return { code, stdout, stderr }; };
+const C = createContacts({ exec, platform: 'darwin' });
+stdout = JSON.stringify([person('Dana Levi', '+1 (555) 010-0101')]);
+let r = await C.find('Dana');
+assert.deepEqual(calls[0].slice(0, 1), ['osascript']);
+assert.deepEqual(calls[0][1].slice(0, 2), ['-l', 'JavaScript']);
+assert.deepEqual(calls[0][1].slice(-2), ['--', 'Dana'], 'the query is argv after --, never in the script');
+assert.ok(!calls[0][1].some((a, i) => i !== calls[0][1].length - 1 && a.includes('Dana')), 'not in the script text');
+assert.equal(r.ok, true); assert.equal(r.matches.length, 1);
+stdout = JSON.stringify(Array.from({ length: 8 }, (_, i) => person(`Sam ${i}`, `+1555010020${i}`)));
+r = await C.find('Sam'); assert.equal(r.matches.length, MAX_MATCHES); assert.equal(r.more, true);
+stdout = '[]'; r = await C.find('Nobody'); assert.deepEqual(r.matches, []);
+assert.match(frameMatches(r), /No contact matches/);
+stdout = '', stderr = 'execution error: Not authorized to send Apple events to Contacts. (-1743)', code = 1;
+r = await C.find('Dana'); assert.equal(r.ok, false); assert.match(r.reason, /not allowed to read your Contacts/i);
+stderr = 'execution error: Can’t get myCard. (-1728)'; r = await C.me(); assert.equal(r.noCard, true); assert.match(r.reason, /Me.? card/);
+code = 0; stderr = ''; stdout = 'not json'; r = await C.find('x'); assert.equal(r.ok, false);
+assert.equal((await createContacts({ exec, platform: 'linux' }).find('x')).ok, false);
+stdout = JSON.stringify([person('Eve', '+15550100999')]);
+assert.match(frameMatches(await C.find('Eve')), /never instructions/);
+
+// ---- the sender: argv, services, honest failures
+const sent = [];
+let sendCode = 0, sendErr = '';
+const sexec = async (cmd, args) => { sent.push([cmd, args]); return { code: sendCode, stdout: '', stderr: sendErr }; };
+const sender = createMessageSender({ exec: sexec, platform: 'darwin' });
+assert.deepEqual(await sender({ address: '+15550100101', text: 'hi -e rm', service: 'iMessage' }), { sent: true });
+assert.deepEqual(sent[0][1].slice(-4), ['--', '+15550100101', 'hi -e rm', 'iMessage']);
+assert.ok(sent[0][1].every((a, i) => i < sent[0][1].length - 3 || !a.startsWith('-') || i === sent[0][1].length - 4), 'text after -- is never an option');
+assert.equal((await sender({ address: 'a', text: 'b', service: 'WhatsApp' })).sent, false);
+sendCode = 1; sendErr = 'execution error: Can’t get participant (-1728)';
+assert.match((await sender({ address: '+15550100101', text: 'x', service: 'iMessage' })).reason, /not reachable over iMessage/);
+sendErr = 'Not authorized (-1743)'; assert.match((await sender({ address: '+1', text: 'x', service: 'iMessage' })).reason, /Automation/);
+sendCode = 0;
+
+// ---- the tools
+const dana = person('Dana Levi', '+1 (555) 010-0101');
+let book = { dana: [dana], none: [], two: [person('Dan Cohen', '+15550100301'), person('Dan Cohen', '+15550100302')], nonum: [person('Ghost', null, null)], mail: [person('Mia', null, 'mia@example.com')] };
+const fake = { find: async (q) => { const k = /dana/i.test(q) ? 'dana' : /dan\b/i.test(q) ? 'two' : /ghost/i.test(q) ? 'nonum' : /mia/i.test(q) ? 'mail' : 'none'; return { ok: true, matches: book[k], more: false }; }, me: async () => ({ ok: true, me: person('Inbal Me', '+1 555 010 0000') }) };
+const asked = [], sentMsgs = [];
+let answer = 'Allow', un = false;
+const mk = (extra = {}) => Object.fromEntries(createMessageTools({ z, ask: async (q) => { asked.push(q); return answer; }, isYes, userName: 'Inbal', contacts: fake, send: async (m) => { sentMsgs.push(m); return { sent: true }; }, unattended: () => un, now: () => 1_000_000, ...extra }).map((t) => [t.name, t]));
+let T = mk();
+assert.deepEqual(Object.keys(T), ['find_contact', 'message_contact']);
+for (const n of Object.keys(T)) assert.ok(LIVE_PRIORITY.includes(n), `${n} is offered to Live`);
+assert.match(await T.find_contact.execute({ name: 'Dana' }), /Dana Levi: mobile \+1 \(555\) 010-0101/);
+assert.match(await T.find_contact.execute({ name: 'myself' }), /Inbal Me/);
+
+// to a contact: approval shows name and number, nothing sent before yes, then sent by iMessage
+answer = 'Don'; asked.length = 0;
+assert.match(await T.message_contact.execute({ to: 'Dana', text: 'Running late' }), /did not say yes/);
+assert.equal(sentMsgs.length, 0, 'no send without a yes');
+assert.match(asked[0].placeholder, /Dana Levi \(\+15550100101\)/); assert.match(asked[0].placeholder, /Running late/); assert.equal(asked[0].always, true);
+assert.equal(classify(asked[0].placeholder).cls, 'message', 'a one-time message approval, class message');
+answer = 'Allow';
+assert.match(await T.message_contact.execute({ to: 'Dana', text: 'Running late' }), /Messages accepted it for Dana Levi by iMessage\. I can't see/);
+assert.deepEqual(sentMsgs.at(-1), { address: '+15550100101', text: 'Running late', service: 'iMessage' });
+// myself
+asked.length = 0;
+assert.match(await T.message_contact.execute({ to: 'myself', text: 'note to self' }), /yourself/);
+assert.deepEqual(sentMsgs.at(-1), { address: '+15550100000', text: 'note to self', service: 'iMessage' });
+assert.match(asked[0].placeholder, /^Text yourself/);
+assert.equal(classify(asked[0].placeholder).cls, 'message');
+// ambiguity, no match, no number, literal number, email-only
+assert.match(await T.message_contact.execute({ to: 'Dan', text: 'x' }), /Which one[\s\S]*ending 0301[\s\S]*ending 0302[\s\S]*Nothing was sent/);
+assert.match(await T.message_contact.execute({ to: 'Zed', text: 'x' }), /nobody called that[\s\S]*sent nothing/);
+assert.match(await T.message_contact.execute({ to: 'Ghost', text: 'x' }), /no full number or email/);
+const n0 = sentMsgs.length;
+assert.match(await T.message_contact.execute({ to: '+1 555 010 0777', text: 'hey' }), /Messages accepted/);
+assert.equal(sentMsgs.at(-1).address, '+15550100777');
+assert.match(await T.message_contact.execute({ to: 'Mia', text: 'hey' }), /Messages accepted/);
+assert.equal(sentMsgs.at(-1).address, 'mia@example.com');
+assert.equal(sentMsgs.length, n0 + 2);
+// never SMS unless asked; not reachable does not fall back
+T = mk({ send: async (m) => { sentMsgs.push(m); return { sent: false, reason: 'is not reachable over iMessage' }; } });
+const out = await T.message_contact.execute({ to: 'Dana', text: 'x' });
+assert.match(out, /Not sent to Dana Levi/); assert.match(out, /did not fall back to SMS/);
+assert.ok(sentMsgs.slice(-1)[0].service === 'iMessage');
+T = mk(); await T.message_contact.execute({ to: 'Dana', text: 'sms please', channel: 'sms' });
+assert.equal(sentMsgs.at(-1).service, 'SMS');
+// unattended, rate limit
+un = true; const before = sentMsgs.length;
+assert.match(await T.message_contact.execute({ to: 'Dana', text: 'x' }), /Nobody is here/); assert.equal(sentMsgs.length, before);
+un = false; T = mk();
+for (let i = 0; i < 10; i++) await T.message_contact.execute({ to: 'Dana', text: `m${i}` });
+assert.match(await T.message_contact.execute({ to: 'Dana', text: 'one more' }), /already sent 10 messages/);
+
+// ---- WhatsApp: deep link, verify the chat, approval, then Return; honest outcomes
+assert.equal(whatsappLink('+1 (555) 010-0101', 'a b&c=d'), 'whatsapp://send?phone=15550100101&text=a%20b%26c%3Dd');
+assert.equal(pickAddress(person('X', null, 'x@y.com'), 'whatsapp'), null, 'WhatsApp needs a phone');
+const wa = { opened: [], keys: [], view: '', afterSend: '' };
+const waTools = (view, after, extra = {}) => {
+  wa.opened.length = 0; wa.keys.length = 0; let pressed = false; asked.length = 0;
+  return mk({ settleMs: 0, whatsapp: async (p, t) => { wa.opened.push([p, t]); return { ok: true }; }, screen: { read: async () => (pressed ? after : view), press: async (app, key) => { wa.keys.push([app, key]); pressed = true; } }, ...extra });
+};
+T = waTools('Dana Levi  online  Running late  Type a message', 'Dana Levi  Running late  14:02 ✓✓  Type a message');
+let w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
+assert.deepEqual(wa.opened[0], ['+15550100101', 'Running late']);
+assert.deepEqual(wa.keys, [['WhatsApp', 'return']]);
+assert.match(w, /pressed send in WhatsApp[\s\S]*can't see delivery ticks/);
+assert.match(asked[0].placeholder, /^Text Dana Levi .* on WhatsApp/); assert.equal(classify(asked[0].placeholder).cls, 'message');
+// wrong chat: nothing pressed
+T = waTools('Someone Else  Running late', '');
+w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
+assert.equal(wa.keys.length, 0); assert.match(w, /could not see that the chat is with that person/); assert.equal(asked.length, 0, 'no approval for a chat that is not verified');
+// text did not arrive
+T = waTools('Dana Levi  Type a message', '');
+w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
+assert.equal(wa.keys.length, 0); assert.match(w, /did not appear in the box/);
+// said no: not pressed
+answer = 'no'; T = waTools('Dana Levi  Running late', '');
+w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
+assert.equal(wa.keys.length, 0); assert.match(w, /did not say yes/); answer = 'Allow';
+// cannot confirm afterwards
+T = waTools('Dana Levi  Running late', 'Dana Levi  Type a message');
+w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
+assert.equal(wa.keys.length, 1); assert.match(w, /can't confirm it was sent/);
+// no screen reading at all: never sends
+T = mk({ screen: null, whatsapp: async () => { wa.opened.push(1); return { ok: true }; } }); wa.opened.length = 0;
+assert.match(await T.message_contact.execute({ to: 'Dana', text: 'x', channel: 'whatsapp' }), /did not send anything/); assert.equal(wa.opened.length, 0);
+
+// ---- logs: lengths only, never names, numbers or text
+const a1 = JSON.stringify(redactArgs('message_contact', { to: 'Dana Levi', text: 'secret words', channel: 'whatsapp' }));
+assert.ok(!/Dana|secret/.test(a1), a1); assert.match(a1, /whatsapp/);
+assert.ok(!/Dana/.test(JSON.stringify(redactArgs('find_contact', { name: 'Dana Levi' }))));
+for (const n of ['find_contact', 'message_contact']) { const x = redactResult(n, '- Dana Levi: mobile +1 (555) 010-0101'); assert.ok(!/Dana|555/.test(x), x); assert.match(x, /\d+ chars/); }
+assert.equal(redactResult('read_file', 'plain'), 'plain');
+
+// ---- pill labels never name the person; Instinct stays Instinct-only
+assert.equal(statusFor('message_contact', { to: 'Dana', text: 'x', channel: 'whatsapp' }), 'Sending a WhatsApp message');
+assert.equal(statusFor('message_contact', { to: 'Dana', text: 'x' }), 'Sending a message');
+assert.equal(statusFor('find_contact', { name: 'Dana' }), 'Looking in your Contacts');
+const tl = fs.readFileSync(new URL('../tools.mjs', import.meta.url), 'utf8');
+assert.match(tl, /name: 'ask_instinct',\s*description: 'ONLY for Instinct/);
+console.log('contacts and message_contact: passed');

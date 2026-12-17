@@ -119,7 +119,7 @@ assert.match(tools, /when \$\{userName\} says "remember how to do this"/, 'save_
 // Connections: add_connection's description says how to find and add a server and that keys come through the chat
 // input; the live state lists them.
 const mcpSrc = readFileSync(fileURLToPath(new URL('../mcp.mjs', import.meta.url)), 'utf8');
-assert.match(mcpSrc, /Prefer the service's own remote https address[^`]*Never ask for a key in your reply/, 'add_connection says how to connect something');
+assert.match(mcpSrc, /Prefer the service's own remote https address[^`]*Never ask for or include a key/, 'add_connection says how to connect something');
 assert.ok(!/search the web for "<service> MCP server"/.test(mcpSrc), 'add_connection no longer sends the model web-searching');
 assert.ok(!/^Connections: /m.test(side), 'no second copy of it in the prompt');
 assert.match(side, /- Connections \(connection_tools shows a server's tools, use_connection calls one\)/, 'the live state lists the connections');

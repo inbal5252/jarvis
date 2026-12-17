@@ -141,7 +141,16 @@ export function redactArgs(name, args = {}) {
   // Instinct's number is reduced to its last 4 digits and what is texted to it to its length.
   if (name === 'configure_instinct') return { ...args, address: `…${String(args.address ?? '').replace(/\D/g, '').slice(-4)}` };
   if (name === 'ask_instinct') return { ...args, text: len(args.text) };
+  // Who a message goes to and what it says: lengths only, never a name, number or the words.
+  if (name === 'message_contact') return { ...args, to: len(args.to), text: len(args.text) };
+  if (name === 'find_contact') return { ...args, name: len(args.name) };
   return args;
+}
+
+/** A tool's result as it may appear in a log: what comes back from Contacts (names, numbers) and the clipboard is never written, only its size. */
+export function redactResult(name, result) {
+  const s = typeof result === 'string' ? result : JSON.stringify(result ?? '');
+  return ['find_contact', 'message_contact', 'read_clipboard'].includes(name) ? `[${s.length} chars]` : result;
 }
 
 /** read_file / list_files / search_files. Returns { level, reason, path }. */

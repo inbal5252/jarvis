@@ -49,6 +49,8 @@ export function describe(name, args = {}) {
     }
     case 'configure_instinct': return ['Saving Instinct\'s number', 'Saved Instinct\'s number'];
     case 'ask_instinct': return ['Texting Instinct', 'Texted Instinct'];
+    case 'find_contact': return ['Looking in Contacts', 'Looked in Contacts'];
+    case 'message_contact': return ['Sending a message', 'Sent a message'];
     case 'instinct_replies': return ['Checking Instinct\'s replies', 'Checked Instinct\'s replies'];
     case 'instinct_status': return ['Checking Instinct', 'Checked Instinct'];
     default: return null;

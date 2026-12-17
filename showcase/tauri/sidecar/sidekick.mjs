@@ -16,7 +16,7 @@ import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
 import { historyFrom, liveRecorder } from './livehistory.mjs';
 import { chatMessages } from './chatfeed.mjs';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
-import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs } from './safety.mjs';
+import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs, redactResult } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
 import { agentEvents, stallWatch } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
@@ -84,6 +84,7 @@ import { aboutRoamies } from './about.mjs';
 import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
+import { createMessageTools } from './messages.mjs';
 import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
@@ -1005,6 +1006,11 @@ tools.push(...createIntegrationTools({
   z, mcp, ask, isYes, secrets, userName, openUrl: (u) => openUrl(u), allowRemote: true,
   onStage: (label) => { if (label) istate('toolStart', 'connect-stage', label); else istate('toolEnd', 'connect-stage'); },
   onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]),
+}));
+// Contacts (read-only) and messages: find_contact, message_contact (iMessage; WhatsApp Desktop is checked on screen before it sends).
+tools.push(...createMessageTools({
+  z, ask, isYes, userName, unattended: () => !!turnByApp,
+  screen: { read: (app) => tools.find((x) => x.name === 'read_window')?.execute({ target: app }), press: (app, key) => tools.find((x) => x.name === 'act_in_app')?.execute({ target: app, steps: [{ do: 'key', key }] }) },
 }));
 // Linux: the desktop in one round trip, instead of list_windows plus a few window_control calls.
 if (process.platform === 'linux' && HANDS_OK) tools.push({
@@ -2055,10 +2061,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); panel(); istate('toolEnd', e.toolCallId);
-        logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ...(e.isError ? { tool: toolNames.get(e.toolCallId), class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
-        logCurrent(e.isError ? 'error' : 'result', { tool: toolNames.get(e.toolCallId), ...(e.isError ? { class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, 400) });
+        logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ...(e.isError ? { tool: toolNames.get(e.toolCallId), class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(redactResult(toolNames.get(e.toolCallId), e.result) ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
+        logCurrent(e.isError ? 'error' : 'result', { tool: toolNames.get(e.toolCallId), ...(e.isError ? { class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(redactResult(toolNames.get(e.toolCallId), e.result) ?? '').replace(/\s+/g, ' ').slice(0, 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
-        if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
+        if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(redactResult(toolNames.get(e.toolCallId), typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? ''))).replace(/\s+/g, ' ').slice(0, 160)}`);
         ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } });
       }
       else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}), label: statusFor('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); istate('toolStart', e.id, toolLabel('web_search', {})); }
