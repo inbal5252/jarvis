@@ -85,7 +85,7 @@ export function createCapture({ knowledge, userName = 'Inbal', front = async () 
 
   async function save(text) {
     const v = checkFact(text);
-    if (v.level !== SAFE) { log('capture', { refused: true, chars: text.length }); return { handled: true, say: `I did not save that, ${userName}: it looks like a password, code, key or card number. A password manager is the right place for it.`, record: '(a note that was not saved)' }; }
+    if (v.level !== SAFE) { log('capture', { refused: true, chars: text.length }); return { handled: true, say: `I did not save that, ${userName}: it looks like a secret (a password, code, key or card number). A password manager is the right place for it.`, record: '(a note that was not saved)' }; }
     const body = redactSensitive(text), cut = body !== text;
     const app = await where(), proj = (() => { try { const p = String(project() ?? ''); return p && p !== 'everyday' ? appName(p) : ''; } catch { return ''; } })();
     const tags = [SOURCE, app && `app:${app}`, proj && `project:${proj}`].filter(Boolean);

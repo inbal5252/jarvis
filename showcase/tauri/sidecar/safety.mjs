@@ -686,7 +686,9 @@ export function checkSkill(text) {
 
 // Things never saved to memory, because memory goes into every prompt: passwords and codes, card numbers, keys and tokens.
 const FACT_SECRET = [
-  /\b(?:pass(?:word|code|phrase)|pwd|pin(?: code| number)?|cvv|cvc|security code|secret|api[ _-]?key|access[ _-]?key|auth(?:orization)? token|bearer|token|credentials?|seed phrase|recovery (?:phrase|code)|private key|2fa|one[- ]time (?:code|password)|otp|ssn|social security)\b/i,
+  /\b(?:pass(?:word|code|phrase)|pwd|api[ _-]?key|access[ _-]?key|auth(?:orization)? token|bearer|credentials?|seed phrase|recovery (?:phrase|code)|private key|one[- ]time (?:code|password)|ssn|social security)\b/i,
+  // pin, token, secret and the like are ordinary words unless a value follows them (a number, or a long unbroken string)
+  /\b(?:pin(?: code| number)?|token|secret|otp|cvv|cvc|security code|2fa(?: code)?)\b(?:\s+(?:is|are|was|equals?))?\s*[:=]?\s*[A-Za-z0-9+/_-]*\d[A-Za-z0-9+/_-]*/i, /\b(?:token|secret)\s*(?:is|=|:)\s*[A-Za-z0-9+/_-]{8,}/i,
   /\b(?:\d[ -]?){13,19}\b/, // card, account or ID numbers
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/, /\bgh[pousr]_[A-Za-z0-9]{20,}/, /\bAKIA[0-9A-Z]{12,}/, /\bxox[abprs]-[A-Za-z0-9-]{10,}/, /\bAIza[0-9A-Za-z_-]{20,}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\b[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9])/, // a long unbroken key-like string
@@ -697,7 +699,7 @@ const FACT_SECRET = [
 export function checkFact(text) {
   const t = String(text ?? '').trim();
   if (t.length < 3) return verdict(BLOCK, 'There is nothing to remember in that.');
-  if (FACT_SECRET.some((re) => re.test(t))) return verdict(BLOCK, "That looks like a password, code, key or card number, and I don't keep those in memory because it is read back into every conversation. A password manager is the right place for it.");
+  if (FACT_SECRET.some((re) => re.test(t))) return verdict(BLOCK, "That looks like a secret (a password, code, key or card number), and I don't keep those in memory because it is read back into every conversation. A password manager is the right place for it.");
   return verdict(SAFE);
 }
 
