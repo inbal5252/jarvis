@@ -77,6 +77,20 @@ const toolsFor = () => createTools({ allowActions: () => true, ui: () => {}, ask
   assert.equal(macAsked.length, 0);
 }
 
+
+// ---- I2 at the MCP seam: the question clips the arguments at 160 characters, so the full ones travel with it and the phone is shown them
+{
+  const mcp = { has: () => true, tool: async () => ({ annotations: {}, execute: async () => 'ran' }) };
+  const fresh = createPhone({ getConfig: () => ({ phoneHandle: '+15550100199' }), setConfig() {}, inbox: {}, send: async () => ({ sent: true }), runTurn: async () => ({}), tell() {}, log() {} });
+  const g = createPhoneGate({ approve: (q, c) => fresh.approve(q, c) });
+  const uc = createMcpTools({ mcp, ask: g.ask(macAsk), isYes, skipAllow: g.skip(SKIP), trusted: g.trust(() => false), userName: 'Ken', checkCall: checkMcpCall }).find((t) => t.name === 'use_connection');
+  const ctx = newCtx('send it');
+  const body = `${'a'.repeat(300)} TAIL-MARKER-ENDS-HERE`;
+  await g.run(ctx, async () => { await assert.rejects(uc.execute({ server: 'linear', tool: 'update_issue', args: JSON.stringify({ body }) }, {}), /said no/); });
+  assert.equal(ctx.challenges.length, 1);
+  assert.match(ctx.challenges[0].display, /TAIL-MARKER-ENDS-HERE/, 'the phone is shown the whole call, not the clipped one');
+}
+
 // ---- seam 3: agents.mjs. An agent started in a phone turn is marked, and its asks are never auto-yes'd or auto-trusted
 {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(TMP, 'agents-')));

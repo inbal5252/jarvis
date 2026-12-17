@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { statSync } from 'node:fs';
 import { extractAttributedText, normalizeAddress } from './instinct.mjs';
 import { runInput } from './secrets.mjs';
+import { actionClass } from './approvals.mjs';
 import { redactSensitive } from './sensitive.mjs';
 
 export const CHUNK_CHARS = 300, MAX_CHUNKS = 4;
@@ -20,6 +21,25 @@ export const PAIR_TTL_MS = 5 * 60_000, APPROVE_TTL_MS = 10 * 60_000, RATE_IN = 3
 const HOUR = 3_600_000, STALE_MS = 10 * 60_000, GAP_MS = 30 * 60_000, MAX_QUEUED = 8, BAD_PAIR_MAX = 5, BAD_CODE_MAX = 5, IN_CHARS = 1000, HOLD_MAX_MS = 4 * HOUR;
 export const FDA_REASON = 'I need Full Disk Access to read your texts. Open System Settings, then Privacy & Security, then Full Disk Access, switch on Jarvis (and Terminal, if you start Jarvis from it), then quit and reopen Jarvis.';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const MAX_SHOWN = 1000, SHOW_CHARS = 280; // an approval is shown whole: at most this long, in pieces of this size
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+/** What an approval is, exactly: the question text (with the full command and reason when the tool gave them), normalised only by Unicode form, line ends and the ends. */
+export const askText = (q) => String(q && typeof q === 'object' ? [q.question, q.command && `Command: ${q.command}`, q.reason && `Why: ${q.reason}`].filter(Boolean).join('\n') : q ?? '').normalize('NFC').replace(/\r\n?/g, '\n').trim();
+/** The binding of a code: SHA-256 over the action class and the whole text. Anything that differs, even in whitespace, is another action. */
+export const askHash = (q) => { const t = askText(q); return sha(`${actionClass(t, typeof q === 'object' ? { command: q.command, reason: q.reason } : {}) ?? 'none'}\n${t}`); };
+/** Split without losing a character: pieces of at most `max`, cut after whitespace when there is some. join('') gives the text back. */
+export function splitExact(s, max = SHOW_CHARS) {
+  const out = [];
+  let rest = String(s);
+  while (rest.length > max) {
+    let at = -1;
+    for (let i = max; i > max / 2; i--) if (/\s/.test(rest[i - 1])) { at = i; break; }
+    if (at < 0) at = max;
+    out.push(rest.slice(0, at)); rest = rest.slice(at);
+  }
+  if (rest) out.push(rest);
+  return out;
+}
 const clip = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
 /** A phone number as "+15550100199" or an email lowercased; anything else null (iMessage handles are one of those two). */
@@ -178,33 +198,43 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
   async function runItem(item) {
     const to = handle();
     if (!to || !isOn()) return;
-    const ctx = { grants: new Set((item.grants ?? []).map((g) => clip(g, 600))), challenges: [], origin: item.origin ?? item.text, via: 'phone' };
+    const ctx = { grants: new Set(item.grants ?? []), challenges: [], notes: [], origin: item.origin ?? item.text, via: 'phone' };
     let res;
     try { res = await runTurn(wrapPhoneText(item.text), ctx); } catch { res = { reply: '', failed: true }; }
     const body = res?.failed || !String(res?.reply ?? '').trim() ? "I couldn't answer that just now." : String(res.reply);
     note('reply', { chars: body.length, challenges: ctx.challenges.length });
     await reply(to, `${item.prefix ?? ''}${body}`);
-    for (const c of ctx.challenges) await out(to, `I need your OK for: ${c.display}. Reply ${c.code} within 10 minutes to allow it, once. A plain yes won't do it.`);
+    for (const n of ctx.notes) await out(to, n);
+    for (const c of ctx.challenges) {
+      await out(to, 'I need your OK for exactly this:');
+      for (let i = 0; i < c.parts.length; i++) await out(to, `(${i + 1}/${c.parts.length}) ${c.parts[i]}`);
+      await out(to, `Reply ${c.code} within 10 minutes to allow exactly that, once. A plain yes won't do it.`);
+    }
+    if (item.grants?.length && ctx.grants.size) await out(to, "I couldn't repeat exactly what you approved (what I'd do has changed), so I did nothing. Ask again if you still want it.");
   }
 
-  /** The tool's yes/no question inside a phone turn: false unless this exact question was granted by a code (once); otherwise a code is texted and false is returned. */
+  /** The tool's yes/no question inside a phone turn: false unless this exact action (same class, same whole text) was granted by a code (once). Otherwise the whole question is
+   *  texted with a code and false is returned. A question that cannot be shown in full (too long, or altered by redaction) gets no code at all. */
   function approve(question, ctx) {
     if (!ctx) return false;
     purge();
-    if (question && typeof question === 'object') question = [question.question, question.command && `Command: ${question.command}`, question.reason && `Why: ${question.reason}`].filter(Boolean).join('\n');
-    const q = clip(question, 600);
-    if (ctx.grants.has(q)) { ctx.grants.delete(q); note('granted'); return true; }
-    let code = [...pending].find(([, v]) => v.question === q && v.origin === ctx.origin)?.[0];
+    const text = askText(question), hash = askHash(question);
+    if (ctx.grants.has(hash)) { ctx.grants.delete(hash); note('granted'); return true; }
+    if (!text) return false;
+    if (text.length > MAX_SHOWN || redactSensitive(text) !== text) {
+      if (!ctx.refused) { ctx.refused = true; ctx.notes.push("I can't show you everything that would be done in a text (it is too long or has something private in it), so I won't ask for a code. Do it at your Mac."); }
+      note('too_long');
+      return false;
+    }
+    let code = [...pending].find(([, v]) => v.hash === hash && v.origin === ctx.origin)?.[0];
     if (!code) {
       if (pending.size >= MAX_PENDING) { note('approvals_full'); return false; }
       do { code = String(rand(1000, 10000)); } while (pending.has(code));
-      const display = clip(cleanReply(q), 170);
-      pending.set(code, { question: q, display, origin: ctx.origin, expires: now() + APPROVE_TTL_MS });
-      tell(`Your phone asked for your OK to: ${clip(display, 90)}. I texted it a code; nothing happens without it.`);
+      pending.set(code, { hash, question: text, origin: ctx.origin, expires: now() + APPROVE_TTL_MS });
+      tell(`Your phone asked for your OK to: ${clip(text, 160)}. I texted it the whole question and a code; nothing happens without it.`);
       note('challenge');
     }
-    const v = pending.get(code);
-    if (!ctx.challenges.some((c) => c.code === code)) ctx.challenges.push({ code, display: v.display });
+    if (!ctx.challenges.some((c) => c.code === code)) ctx.challenges.push({ code, display: text, parts: splitExact(text) });
     return false;
   }
 
@@ -228,7 +258,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
     pending.delete(code);
     note('code_ok');
     await reply(from, 'Allowed, once. Doing it now.');
-    startTurn({ text: entry.origin, origin: entry.origin, grants: [entry.question] });
+    startTurn({ text: entry.origin, origin: entry.origin, grants: [entry.hash] });
     return true;
   }
 

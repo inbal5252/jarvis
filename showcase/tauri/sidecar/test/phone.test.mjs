@@ -290,6 +290,67 @@ const toOnly = (r, who) => r.sent.every((s) => s.address === who);
   assert.ok(!r.sent.some((s) => /Allowed/.test(s.text)), 'after the lockout the waiting approvals are gone');
 }
 
+
+// ---- I2: the code is bound to the whole question (a hash), the whole question is shown, and a differing action never matches
+{
+  const head = 'Text Mom (+15550100123) by iMessage: "';
+  const base = `${head}${'x'.repeat(560)}`; // the two questions agree for the first 600 characters
+  const A = `${base} AAAA transfer one hundred"?`, B = `${base} BBBB transfer nine thousand"?`;
+  const asked = [];
+  let phoneRef, mode = 'A';
+  const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 }, runTurn: async (text, ctx) => {
+    const q = mode === 'A' ? A : B; asked.push(q);
+    return { reply: phoneRef.approve(q, ctx) ? 'DONE' : 'not yet', failed: false };
+  } });
+  phoneRef = r.phone;
+  r.text(PAIRED, 'text mom'); await r.phone.poll(); await r.settle();
+  const texts = r.sent.map((s) => s.text);
+  const shown = texts.filter((x) => /^\(\d\/\d\) /.test(x)).map((x) => x.replace(/^\(\d\/\d\) /, '')).join('');
+  assert.equal(shown, A, 'the whole question reached the phone, losslessly, in order');
+  assert.ok(texts.every((x) => x.length <= P.CHUNK_CHARS + 12));
+  const code = /Reply (\d{4}) within/.exec(texts.join('\n'))[1];
+  // the replay asks a question that differs only after character 600: the code does not carry over
+  mode = 'B'; r.sent.length = 0;
+  r.text(PAIRED, code); await r.phone.poll(); await r.settle();
+  const out2 = r.sent.map((s) => s.text).join('\n');
+  assert.ok(!/DONE/.test(out2), 'a different action is never approved by the old code');
+  assert.ok(/couldn't repeat exactly|did nothing/i.test(out2), 'and he is told nothing ran');
+  assert.ok(/BBBB transfer nine thousand/.test(out2), 'the new action got its own challenge showing what it is');
+  const code2 = /Reply (\d{4}) within/.exec(out2)?.[1];
+  assert.ok(code2 && code2 !== code, 'with a different code');
+}
+{ // whitespace and newlines count: same words, different whitespace is a different action
+  let phoneRef, q = 'Run `rm -rf build`?\nCommand: rm -rf build';
+  const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 }, runTurn: async (text, ctx) => ({ reply: phoneRef.approve(q, ctx) ? 'DONE' : 'not yet', failed: false }) });
+  phoneRef = r.phone;
+  r.text(PAIRED, 'clean'); await r.phone.poll(); await r.settle();
+  const code = /Reply (\d{4}) within/.exec(r.sent.map((s) => s.text).join('\n'))[1];
+  q = 'Run `rm -rf build`? Command: rm  -rf build'; r.sent.length = 0;
+  r.text(PAIRED, code); await r.phone.poll(); await r.settle();
+  assert.ok(!/DONE/.test(r.sent.map((s) => s.text).join(' ')));
+  // and the same question does run once with the code
+  const s = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 }, runTurn: async (text, ctx) => ({ reply: sRef.approve('Pay the electricity invoice?', ctx) ? 'DONE' : 'not yet', failed: false }) });
+  var sRef = s.phone;
+  s.text(PAIRED, 'pay it'); await s.phone.poll(); await s.settle();
+  const c = /Reply (\d{4}) within/.exec(s.sent.map((x) => x.text).join('\n'))[1]; s.sent.length = 0;
+  s.text(PAIRED, c); await s.phone.poll(); await s.settle();
+  assert.ok(/DONE/.test(s.sent.map((x) => x.text).join(' ')), 'the identical question is approved once');
+}
+{ // too long to show in full, or altered by redaction: no code is ever issued
+  for (const q of [`Text Bob: "${'long '.repeat(300)}"?`, 'Text Bob my key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789?']) {
+    let phoneRef, ok = null;
+    const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 }, runTurn: async (text, ctx) => { ok = phoneRef.approve(q, ctx); return { reply: 'asked', failed: false }; } });
+    phoneRef = r.phone;
+    r.text(PAIRED, 'text bob'); await r.phone.poll(); await r.settle();
+    assert.equal(ok, false);
+    const out = r.sent.map((s) => s.text).join('\n');
+    assert.ok(!/Reply \d{4}/.test(out), 'no code'); assert.ok(/at your Mac/i.test(out), 'he is told to do it at the Mac');
+    assert.ok(!/sk-ant/.test(out));
+    r.text(PAIRED, '1234'); await r.phone.poll(); await r.settle();
+    assert.ok(!/Allowed/.test(r.sent.map((s) => s.text).join(' ')));
+  }
+}
+
 // ---- the kill switch
 {
   const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 } });
