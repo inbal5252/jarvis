@@ -35,6 +35,30 @@ const { createTools } = await import('../tools.mjs');
 const noop = () => {};
 const { tools } = createTools({ userName: 'Inbal', workdir: TMP, allowActions: () => false, ui: noop, ask: noop, openUrl: noop, focus: null, jobs: {}, skills: {}, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '' });
 const rc = tools.find((t) => t.name === 'remember_commitment'), sj = tools.find((t) => t.name === 'schedule_job');
-await assert.rejects(rc.execute({ text: 'daily news briefing', due: '2026-12-18T08:00', kind: 'reminder', repeat: 'daily' }), /answered now[\s\S]*brief me/i);
-await assert.rejects(sj.execute({ title: 'Daily news briefing', brief: 'Give a briefing', due: '2026-12-18T08:00', repeat: 'daily' }), /answered now/i);
+await assert.rejects(rc.execute({ text: 'daily news briefing', due: '2026-12-18T08:00', kind: 'reminder', repeat: 'daily' }), /Nothing was saved[\s\S]*not a reminder or a job/i);
+await assert.rejects(sj.execute({ title: 'Daily news briefing', brief: 'Give a briefing', due: '2026-12-18T08:00', repeat: 'daily' }), /Nothing was saved/i);
 console.log('briefing now: passed');
+
+// ---- review I5: Live transcripts reach it; the on-demand note is a request from him, not the app
+{
+  const { timedBriefNote, BRIEFING_NOW } = await import('../brief.mjs');
+  const ask = timedBriefNote({ name: 'Inbal', weather: 'sunny', calendar: null, asked: true });
+  assert.doesNotMatch(ask, /System, not|morning briefing time|unprompted/i);
+  assert.match(ask, /Inbal asked for his briefing/);
+  assert.match(timedBriefNote({ name: 'Inbal', weather: 'sunny', calendar: null }), /System, not Inbal: it's Inbal's morning briefing time/, 'the timed one is unchanged');
+  assert.doesNotMatch(BRIEFING_NOW, /brief me|say /i, 'no dead-end phrase');
+  assert.match(BRIEFING_NOW, /different title/, 'and it says how to get a real job with that name');
+  assert.match(side, /timedBriefNote\(\{[^}]*asked: !timed/, 'the on-demand note is built as asked');
+  assert.match(body('async function briefNow(', '\nsetInterval(() => briefTick'), /enqueue\(await gatherBrief\(\{ timed: false \}\)/);
+  // not a "(System" turn, so it is not treated as app-initiated (unattended)
+  assert.doesNotMatch(side, /String\(text\)\.startsWith\('\(System'\)[^\n]*asked/);
+  // the Live transcript hook: runs the real function with stubs
+  const fn = body('function liveHeardHook(', 'tools.push(...agents.tools);');
+  const vm = await import('node:vm');
+  const seen = [];
+  const run = (heard) => { seen.length = 0; vm.runInNewContext(`${fn}\nliveHeardHook(${JSON.stringify(heard)});`, { isMissionStop: () => false, missions: { stop() { return false; }, awaitingApproval: () => false }, proactiveByVoice: () => false, isBriefingRequest, briefNow: (o) => { seen.push(o); }, voiceAsks: { answer() {} }, say() {} }); return JSON.parse(JSON.stringify(seen)); };
+  assert.deepEqual(run('Give me my briefing'), [{ byVoice: true }], 'a Live transcript starts the briefing');
+  assert.deepEqual(run('what is the weather'), []);
+  assert.deepEqual(run('give me my briefing every morning'), []);
+}
+console.log('briefing in Live: passed');

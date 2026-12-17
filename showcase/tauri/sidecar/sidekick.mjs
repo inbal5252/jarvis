@@ -969,6 +969,7 @@ function liveHeardHook(heard) {
     if (!h) return;
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
     if (proactiveByVoice(h)) return;
+    if (isBriefingRequest(h)) { void briefNow({ byVoice: true }); return; } // "give me my briefing" said to a Live model: its transcript is the only place the words are seen
     if (missions.awaitingApproval()) voiceAsks.answer(h);
   } catch { /* never breaks the turn */ }
 }
@@ -3727,13 +3728,13 @@ async function briefTick() {
   } finally { briefing = false; }
 }
 // The inputs of a briefing (weather, calendar, what did not finish, what waits for a yes) as the note that makes it: shared by the timed one and the one asked for.
-async function gatherBrief({ timed }) {
+async function gatherBrief({ timed }) { // timed: the app's own morning briefing; otherwise he asked for it, so the note is his request, not a system turn
   if (mcp.status().some((s) => s.enabled)) await Promise.race([mcp.ready(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
   const [weather, calendar] = await Promise.all([todaysWeather(config.homeLocation).catch(() => null), findCalendar(mcp).catch(() => null)]);
   // Read-only facts from the task log and the mission store: what did not finish yesterday, what waits for a yes.
   const facts = briefingFacts(await proactiveContext().catch(() => ({})), { dismissed: config.proactiveState?.dismissed ?? [] });
   logLine('brief', { timed, weather: !!weather, calendar: !!calendar, todoist: !!config.briefTodoist && HANDS_OK });
-  return `(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK, open: facts.open, held: facts.held })})`;
+  return `(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK, open: facts.open, held: facts.held, asked: !timed })})`;
 }
 // "Give me my briefing": answered now, from the same inputs, and never kept as a reminder. It does not touch briefDay, so the morning one still comes.
 let briefingNow = false;
