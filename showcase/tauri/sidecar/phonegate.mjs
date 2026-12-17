@@ -5,14 +5,15 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 export function createPhoneGate({ approve }) {
   const store = new AsyncLocalStorage();
-  let running = 0, current = null;
+  let running = 0;
   const gate = {
     /** Run one phone turn: fn() inside the phone's context. */
     async run(ctx, fn) {
-      running++; current = ctx;
-      try { return await store.run(ctx, fn); } finally { if (--running === 0) current = null; }
+      running++;
+      try { return await store.run(ctx, fn); } finally { running--; ctx.closed = true; }
     },
-    ctx: () => store.getStore() ?? current,
+    /** The phone turn this very piece of work belongs to (and only while that turn is still open), else null. Unrelated asks are never taken for the phone's. */
+    ctx: () => { const c = store.getStore(); return c && !c.closed ? c : null; },
     /** A phone turn is running, or this work was started by one: automatic yeses are off. Errs towards asking at the Mac. */
     suspicious: () => !!store.getStore() || running > 0,
     origin: () => (gate.suspicious() ? 'phone' : null),

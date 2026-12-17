@@ -127,6 +127,38 @@ const toolsFor = () => createTools({ allowActions: () => true, ui: () => {}, ask
   assert.match(ctx.challenges[0].display, /clean downloads/);
 }
 
+
+// ---- I1: only asks that belong to the phone turn are texted; everything else asks the Mac as normal
+{
+  const fresh = createPhone({ getConfig: () => ({ phoneHandle: '+15550100199' }), setConfig() {}, inbox: {}, send: async () => ({ sent: true }), runTurn: async () => ({}), tell() {}, log() {} });
+  const g = createPhoneGate({ approve: (q, c) => fresh.approve(q, c) });
+  const seen = [];
+  const ask = g.ask(async (o) => { seen.push(o.placeholder); return 'Allow'; });
+  const ctx = newCtx('phone request');
+  let release; const hold = new Promise((r) => { release = r; });
+  const turn = g.run(ctx, async () => { await hold; return ask({ placeholder: 'Delete the old installers?', choices: ['Allow', "Don't allow"] }); });
+  // while the phone turn is running: a Mac-started mission, a Live tool call and an agent ask (all outside its context)
+  const mission = await ask({ placeholder: 'Run `npm install`?', choices: ['Allow', "Don't allow"], always: true });
+  const live = await ask({ placeholder: 'Click "Save"?', choices: ['Allow', "Don't allow"] });
+  const typed = await ask({ prompt: 'Paste the API key', placeholder: 'key', mask: true });
+  assert.deepEqual(seen, ['Run `npm install`?', 'Click "Save"?', 'Paste the API key'].slice(0, 2).concat(['key']), 'they all reached the Mac');
+  assert.equal(mission, 'Allow'); assert.equal(live, 'Allow'); assert.equal(typed, 'Allow');
+  assert.equal(ctx.challenges.length, 0, 'and nothing was texted for them');
+  release();
+  assert.equal(await turn, false, 'the phone turn is the only one challenged');
+  assert.equal(ctx.challenges.length, 1); assert.match(ctx.challenges[0].display, /installers/);
+  assert.equal(g.ctx(), null, 'no context outside');
+  // after the turn is over, work it started (an agent, a mission) is no longer a phone question: it asks at the Mac
+  let later;
+  const kept = await g.run(newCtx('x'), async () => { later = new Promise((r) => setTimeout(() => r(ask({ placeholder: 'Run `ls`?', choices: ['Allow', "Don't allow"] })), 20)); return 1; });
+  assert.equal(kept, 1);
+  assert.equal(await later, 'Allow', 'an ask that arrives after the turn closed goes to the Mac');
+  assert.equal(seen.at(-1), 'Run `ls`?');
+  // a typed-answer question inside the turn gets nothing; and nothing is ever read as a yes from a text
+  const c2 = newCtx('typed');
+  assert.equal(await g.run(c2, () => ask({ prompt: 'Paste the key', placeholder: 'key', mask: true })), null);
+}
+
 // ---- wiring: every seam in sidekick goes through the gate
 {
   const sk = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
