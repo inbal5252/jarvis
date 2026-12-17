@@ -89,7 +89,9 @@ import { aboutRoamies } from './about.mjs';
 import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
-import { createMessageTools } from './messages.mjs';
+import { createMessageSender, createMessageTools } from './messages.mjs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createInboxReader, createPhone, parsePhoneCommand } from './phone.mjs';
 import { createSuggestions, handleSuggestionMessage, proactiveGates } from './suggest.mjs';
 import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
@@ -288,6 +290,8 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 // and `defaultPick` holds the user's default. Only the default is ever saved.
 let routed = null, defaultPick = null;
 let turnHeard = ''; // what Gemini Live heard so far this turn (a Live turn has no typed words); start_mission accepts it as the user's own words
+const phoneTurn = new AsyncLocalStorage();
+let activePhone = null; // the phone turn running now (turns run one at a time), the fallback if the async context was lost (phone.mjs, below)
 let turnByApp = false; // this turn was started by the app itself, not by Inbal
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
@@ -775,7 +779,7 @@ const instinct = createInstinct({
   approve: async (_id, question) => { const v = await ask({ placeholder: `${question} Allow?`, choices: ['Allow', "Don't allow"], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
 });
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn } = createTools({
-  knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp }),
+  knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp || !!activePhone }),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null, // the voice phrase route works without it (focusRoute)
   firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext(), poll: (o) => ctxAware.poll(o) },
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
@@ -1096,6 +1100,55 @@ function readRoute(text, opts = {}) {
     return !!k && reader.control(k);
   } catch { return false; }
 }
+// The phone text channel (phone.mjs): texts from his paired iPhone, answered by iMessage. Pairing is by a one-time code shown here; only that sender is heard; a phone turn is text-only and
+// every yes/no question inside it becomes a 4-digit code texted back (ask() above). Settings: phoneHandle, phoneOn, phoneCursor, phoneLastPoll, phoneUrgent. Never logs a text or a number.
+async function phoneRun(text, ctx) {
+  activePhone = ctx; lastReply = ''; lastFailed = false;
+  let failed = false;
+  try { await phoneTurn.run(ctx, () => prompt(text, null, '', false, null, false, true)); failed = lastFailed; } catch { failed = true; } finally { activePhone = null; }
+  try { ctx.finish?.({ reply: lastReply, failed }); } catch { /* the caller is gone */ }
+}
+const phone = createPhone({
+  getConfig: () => config, setConfig: (p) => { Object.assign(config, p); saveConfig(); },
+  inbox: createInboxReader(), send: createMessageSender(),
+  runTurn: (text, ctx) => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ reply: 'That is taking a long time; I will keep going on the Mac.', failed: false }), 15 * 60_000);
+    ctx.finish = (r) => { clearTimeout(timer); resolve(r); };
+    enqueue(text, { phone: ctx, textOnly: true });
+  }),
+  tell: (t) => say(t, 'happy'),
+  log: (k, d) => logLine(k, d),
+  focus: { hold: (item) => focusQuiet.hold(item), until: () => focusQuiet.block()?.until ?? 0 },
+});
+if (process.platform === 'darwin') setInterval(() => { if (config.onboarded && !onboarding) phone.poll().catch(() => {}); }, 5000).unref?.();
+function phoneRoute(text, opts = {}) {
+  try {
+    const c = parsePhoneCommand(text);
+    if (!c) return false;
+    const t = String(text ?? '');
+    if (process.platform !== 'darwin') { deliverLocal(t, 'Phone texting needs a Mac with the Messages app.', opts); return true; }
+    void (async () => {
+      switch (c.kind) {
+        case 'pair': {
+          const r = await phone.startPairing();
+          if (!r.ok) return deliverLocal(t, r.canRead === false ? r.reason : `I couldn't start pairing: ${r.reason}`, opts);
+          return deliverLocal(t, `Your pairing code is ${r.code.split('').join(' ')}. From your iPhone, text "pair ${r.code}" to this Mac's Messages address within five minutes. I only work while this Mac is awake and I am running.`, opts, 'Phone pairing code shown.');
+        }
+        case 'cancelPair': return deliverLocal(t, phone.cancelPairing() ? 'Pairing cancelled.' : 'No pairing was waiting.', opts);
+        case 'unpair': phone.unpair(); return deliverLocal(t, 'Done: your phone is unpaired and I will not read its texts.', opts);
+        case 'off': await phone.setOn(false); return deliverLocal(t, 'Phone texting is off.', opts);
+        case 'on': { const s = phone.status(); if (!s.paired) return deliverLocal(t, 'No phone is paired yet. Say pair my phone.', opts); await phone.setOn(true); return deliverLocal(t, 'Phone texting is on. Texts sent while it was off are not acted on.', opts); }
+        case 'urgent': { if (!phone.status().paired) return deliverLocal(t, 'No phone is paired yet. Say pair my phone first.', opts); phone.setUrgent(c.on); return deliverLocal(t, c.on ? 'Very good: I will text you your important reminders, at most five an hour.' : 'I will not text you urgent things.', opts); }
+        case 'status': {
+          const s = phone.status();
+          return deliverLocal(t, !s.paired ? (s.pairing ? 'Pairing is waiting for the code from your phone.' : 'No phone is paired. Say pair my phone.') : `Your phone ${s.masked} is paired and texting is ${s.on ? 'on' : 'off'}. Urgent texts are ${s.urgent ? 'on' : 'off'}.${s.canRead === false ? ' I cannot read your texts: Full Disk Access is missing.' : ''}`, opts);
+        }
+        default: return undefined;
+      }
+    })().catch(() => deliverLocal(t, "I couldn't do that with phone texting just now.", opts));
+    return true;
+  } catch { return false; }
+}
 // Reminders (a week before, two days before, the day): one a minute at most, through the suggestion path (chip, notification, read aloud when quiet); not in a focus block.
 async function deadlineTick() {
   if (busy || queued || loggingIn || onboarding || intro || !config.onboarded || focusQuiet.active()) return;
@@ -1182,6 +1235,7 @@ function liveHeardHook(heard) {
     if (!h) return;
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
     if (proactiveByVoice(h)) return;
+    if (phoneRoute(h, { live: true })) return; // "pair my phone" said to a Live model
     if (readRoute(h, { live: true })) return; // "read this to me" / "pause" said to a Live model
     if (deadlineRoute(h, { live: true })) return; // "my rent is due on the 1st" said to a Live model
     if (wrapRoute(h, { live: true })) return; // "wrap up my day" said to a Live model
@@ -1595,8 +1649,10 @@ let credsBaseUrl;
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
-function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false } = {}) {
-  if (!news && !note && !listenAfter && (readRoute(text, { textOnly }) || captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
+function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false, phone = null } = {}) {
+  // A text from the paired phone: no phrase route (it can't pair, unpair, switch the channel on or speak aloud), straight to the model, text only.
+  if (phone) { queued++; running = running.then(() => phoneRun(text, phone)).catch((e) => console.error('phone prompt', e)).finally(() => { if (--queued === 0) maybeCompact(); }); return running; }
+  if (!news && !note && !listenAfter && (phoneRoute(text, { textOnly }) || readRoute(text, { textOnly }) || captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
   if (!news && !note && !intro && !String(text).startsWith('(') && reader.active()) reader.pause('question'); // a question mid-reading: paused, and the model is shown what was read
   if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
@@ -2207,7 +2263,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = intro ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
-    const onScreen = [takeQuizNote(), ink.listNote(), news || intro ? '' : reader.note()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
+    const onScreen = [takeQuizNote(), ink.listNote(), news || intro || activePhone ? '' : reader.note()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
     const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
@@ -2413,6 +2469,10 @@ const pending = new Map();
 const voiceAsks = createVoiceAsks(); // which pending prompts the user's own voice may answer (voiceallow.mjs)
 let askQueued = null;
 function ask(opts, signal) {
+  // Inside a phone turn nothing is ever asked on the Mac and no yes is read from the phone: a yes/no question becomes a code texted to the paired phone (phone.mjs approve),
+  // answered only by that exact question being granted once; a question that wants typed text (a key, a name) gets nothing.
+  const pc = phoneTurn.getStore() ?? activePhone;
+  if (pc) return Promise.resolve(opts?.choices ? (phone.approve(String(opts.placeholder ?? opts.prompt ?? ''), pc) ? 'yes' : false) : null);
   askQueued ??= oneYesNoAtATime(showAsk);
   return askQueued(opts, signal);
 }
@@ -3969,6 +4029,7 @@ async function remindTick() {
   }
   const due = await takeDueReminders(Date.now(), only ? { only } : undefined);
   if (!due.length) return;
+  for (const c of due) if (c.important === true) void phone.notifyUrgent(`Reminder: ${c.text}`).catch(() => {}); // texted to his phone only when he turned that on
   const firedAt = Date.now();
   firedReminders = [...firedReminders.filter((f) => firedAt - f.at < 3600_000), ...due.map((c) => ({ id: c.id, at: firedAt }))].slice(-20);
   menu(); showList({ flash: due[0].id, seconds: 6 });
