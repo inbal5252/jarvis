@@ -369,6 +369,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
     if (cont) { if (mission) a.mission = mission; else delete a.mission; }
+    if (config.originOf?.() === 'phone') a.origin = 'phone'; // a phone text continued it: its asks are never auto-approved (it stays marked)
     a.returns = returnsOf(a);
     Object.assign(a, { hasPlan: false, doing: null, state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
     // A model that can't see images (a text-only subagent) gets the pictures as files only.
@@ -603,6 +604,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   async function steer(id, message) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a) throw new Error(`No agent ${id}. The ids are in the Agents part of the live state.`);
+    if (config.originOf?.() === 'phone') { a.origin = 'phone'; saveState(a); } // whoever steers from a phone text, its later asks are never auto-approved
     if (p && (a.state === 'working' || a.state === 'waiting')) {
       p.child.send({ t: 'steer', text: withWords(message, userName, config.userWords?.()) });
       return `Passed on to ${a.id}. It takes it into account ${a.model?.route === 'claude-code' ? 'after its current turn' : 'right away'}.`;
@@ -641,7 +643,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     {
       name: 'tell_agent', description: 'Give an agent more instructions ("make the logo bigger"). A working one takes them on board; a finished one carries on in the same folder.',
       parameters: z.object({ id: z.string().max(12), message: z.string().min(1).max(2000) }),
-      execute: async ({ id, message }) => steer(id, message),
+      execute: async ({ id, message }) => {
+        const a = agents.get(String(id));
+        if (a && !config.phoneOK?.({ question: `Tell agent ${a.id} "${a.title}": ${message}` })) throw new Error('This came from a text, so giving an agent new instructions needs your code from the phone. I texted it; nothing was passed on. Or do it at your Mac.');
+        return steer(id, message);
+      },
     },
     {
       name: 'stop_agent', description: 'Stop a working agent. What it made so far stays in its folder.',
