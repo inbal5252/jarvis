@@ -4,6 +4,7 @@ process.env.TZ = 'Europe/Berlin';
 const { evaluate, briefingFacts, createProactive, levelOf, stepLevel, parseProactiveCommand, readTodayEvents, parseEvents, DEFAULT_LEVEL, MIN_GAP_MS } = await import('../proactive.mjs');
 const { timedBriefNote } = await import('../brief.mjs');
 const { newsDesk } = await import('../agents.mjs');
+const { createSuggestions, proactiveGates } = await import('../suggest.mjs');
 
 const at = (d, h, mi = 0) => new Date(2026, 11, d, h, mi).getTime();
 const NOW = at(16, 9);
@@ -27,7 +28,7 @@ assert.ok(evaluate({ now: NOW, calendar: 'ok', events: [ev('a', 'Standup', 9, 15
 assert.match(evaluate({ now: NOW, calendar: 'ok', events: [ev('a', 'Standup', 9, 20)] }, {})[0].text, /Standup starts in 20 minutes/);
 s = evaluate({ now: NOW, reminders: [{ id: 'r1', text: 'Call the bank', due: NOW - 3 * 36e5 }, { id: 'r2', text: 'later', due: NOW + 36e5 }] }, {});
 assert.deepEqual(s.map((x) => x.id), [`reminder:r1:${NOW - 3 * 36e5}`]);
-s = evaluate({ now: NOW, jobs: [{ id: 'j1', title: 'Price check', lastError: 'the page was gone', paused: true }] }, {});
+s = evaluate({ now: NOW, jobs: [{ id: 'j1', title: 'Price check', lastError: 'the page was gone', lastRunAt: NOW - 36e5, paused: true }] }, {});
 assert.match(s[0].text, /Price check failed and is paused: the page was gone/);
 s = evaluate({ now: NOW, tasks: [{ id: 't-9', instruction: 'Scheduled check: look at the shop', status: 'done', startedAt: at(16, 6), source: 'scheduled', result: { held: [{ cls: 'payment' }] } }] }, {});
 assert.match(s[0].text, /held 1 step for your approval/); assert.equal(s[0].id, 'held:t-9');
@@ -130,7 +131,7 @@ clock += 3 * 60_000; await p.refresh(); assert.equal(p.news().length, 0, 'a rout
 import { readFileSync } from 'node:fs';
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const src = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), panelSrc = readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');
-assert.match(src, /gates: deskGates, news: \(\) => \(live\.on \|\| !config\.onboarded \? \[\] : proactive\.news\(\)\)/, 'the same quiet gates as the news desk, held during Live');
+assert.match(src, /const proactiveDesk = newsDesk\(\{\n  gates: \(\) => proactiveGates\(deskGates\(\), \{ live: live\.on, processing: voiceProcessing \}\), news: \(\) => \{ if \(!config\.onboarded\) return \[\];/, 'the same quiet gates as the news desk; Live no longer holds it (it is delivered as a chip and a notification, not spoken)');
 assert.match(src, /proactiveDesk\.tick\(\)/); assert.match(src, /id\.startsWith\('proactive:'\)/);
 assert.match(src, /!m\.area && proactiveByVoice\(m\.text\)/); assert.match(src, /if \(proactiveByVoice\(h\)\) return;/);
 assert.match(src, /open: facts\.open, held: facts\.held/, 'the timed briefing carries the unfinished work and held approvals');
@@ -152,6 +153,7 @@ assert.match(panelSrc, /act\(`proactive:\$\{x\}`\)/, 'the settings control');
     config: cfg, saveConfig() {}, mcp: { status: () => [], tools: async () => [], tool: async () => { throw new Error('none'); } },
     listTasks: async () => [yTask, { ...yTask, id: 't-b', instruction: 'Second' }, { ...yTask, id: 't-c', instruction: 'Third' }, { ...yTask, id: 't-d', instruction: 'Fourth' }],
     listItems: () => ({ today: [], later: [] }), listJobs: () => [], missions: { undelivered: () => [], overdue() {}, news: () => [], markTold() {} },
+    proactiveGates, voiceProcessing: false, createSuggestions: (o) => createSuggestions({ ...o, now: clockNow }), send() {}, ui() {}, askSeq: 0, pending: new Map(), enqueue() {},
     live: { on: false }, deskGates: () => gates, speakLine: (x) => spoken.push(x), userName: 'Inbal', missionDesk: { tick() {} },
     setInterval: mkTimer(intervals), setTimeout: mkTimer(timeouts), clearTimeout() {},
   };

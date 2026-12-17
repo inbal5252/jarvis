@@ -16,7 +16,7 @@ import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
 import { historyFrom, liveRecorder } from './livehistory.mjs';
 import { chatMessages } from './chatfeed.mjs';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
-import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs } from './safety.mjs';
+import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs, redactResult } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
 import { agentEvents, stallWatch } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
@@ -41,7 +41,7 @@ import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
 import { createConvSearch } from './convsearch.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { createProactive, levelOf, parseProactiveCommand, readTodayEvents, briefingFacts, stepLevel } from './proactive.mjs';
-import { briefDay, briefNote, briefTimeText, findCalendar, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
+import { briefDay, briefNote, briefTimeText, findCalendar, isBriefingRequest, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
 import { parseLocation, todaysWeather } from './weather.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, nudgeNow, parseDistractions, startBlock } from './focus.mjs';
 import { saveCardImage } from './cardimage.mjs';
@@ -84,6 +84,8 @@ import { aboutRoamies } from './about.mjs';
 import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
+import { createMessageTools } from './messages.mjs';
+import { createSuggestions, handleSuggestionMessage, proactiveGates } from './suggest.mjs';
 import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
@@ -967,6 +969,7 @@ function liveHeardHook(heard) {
     if (!h) return;
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
     if (proactiveByVoice(h)) return;
+    if (isBriefingRequest(h)) { void briefNow({ byVoice: true }); return; } // "give me my briefing" said to a Live model: its transcript is the only place the words are seen
     if (missions.awaitingApproval()) voiceAsks.answer(h);
   } catch { /* never breaks the turn */ }
 }
@@ -1003,7 +1006,13 @@ tools.push(...createMcpTools({
 // Gmail, Google Calendar, Spotify (presets over the connections above), music, clipboard, notifications (integrations.mjs).
 tools.push(...createIntegrationTools({
   z, mcp, ask, isYes, secrets, userName, openUrl: (u) => openUrl(u), allowRemote: true,
+  onStage: (label) => { if (label) istate('toolStart', 'connect-stage', label); else istate('toolEnd', 'connect-stage'); },
   onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]),
+}));
+// Contacts (read-only) and messages: find_contact, message_contact (iMessage; WhatsApp Desktop is checked on screen before it sends).
+tools.push(...createMessageTools({
+  z, ask, isYes, userName, unattended: () => !!turnByApp,
+  screen: { read: (app) => tools.find((x) => x.name === 'read_window')?.execute({ target: app }), press: (app, key) => tools.find((x) => x.name === 'act_in_app')?.execute({ target: app, steps: [{ do: 'key', key }] }) },
 }));
 // Linux: the desktop in one round trip, instead of list_windows plus a few window_control calls.
 if (process.platform === 'linux' && HANDS_OK) tools.push({
@@ -1147,7 +1156,7 @@ Speed: act immediately without announcing plans or asking to start. Batch indepe
 Multiple requests: do all in order (list changes in sequence); use plan_steps for 3+ parts. Continue independent work after failures. Verify each result before replying; report omissions and why. Dismiss obstructing prompts (cookies: reject or essential only, never accept), continue and mention briefly.
 Use familiar app/item names, never narrate tools or steps. Write on their behalf in their own plain style, no cheek, emoji or tags. Anything sent to others stays a draft until ${userName} sees and approves the exact text, unless dictated verbatim.
 Never invent personal details or placeholders. Use their words, memory and screen. Do what's possible, then ask once for facts only they know. Resolve minor ambiguities by likelihood; if unclear ask.
-You can see screens/windows (and, while ${userName} has the camera on, through it with look), open apps/sites/files, read/search files, search the web (web_search), read pages (web_fetch, offset to continue) and, if allowed in <live-state>, write files, run commands${HANDS_OK ? ', control apps (read_window then act_in_app)' : ''}. Offer to connect apps (add_connection), install skills (install_skill, never add_connection) or schedule agent work (schedule_job); never deny these capabilities.
+You can see screens/windows (and, while ${userName} has the camera on, through it with look), open apps/sites/files, read/search files, search the web (web_search), read pages (web_fetch, offset to continue) and, if allowed in <live-state>, write files, run commands${HANDS_OK ? ', control apps (read_window then act_in_app)' : ''}. Offer to connect apps (connect_app for Gmail, Calendar, Spotify; add_connection for others), install skills (install_skill, never add_connection) or schedule agent work (schedule_job); read their clipboard (read_clipboard); never deny these capabilities.
 Guide mode: only when ${userName} explicitly says "guide me", "walk me through" or "step by step", call guide_start with his goal, then take_screenshot and give only the next single step, pointing at it with draw. Later System-line checks: if the last step is done give the next, else call guide_wait and say nothing. "Stop"/"cancel" means guide_stop. Guide mode only looks and points: never click, type or act for him in it. Looking at, viewing, reading or describing his screen is take_screenshot, never guide_start.
 Show, don't just tell. App how-to: draw one beat per step. Locate/identify on screen: draw (ring, frame, label, point), don't describe positions. Explain, compare or teach: draw without being asked on 1 or 2 cards and say the short version. Never duplicate cards as points. Physical workings: model with moving parts (add flow only for stages); process, causes or decision: flow. Compare: table. Quantities or rankings: bars (curve or change over time: graph). Place: map. Chronology: timeline. Maths: math one step per line (angles/lengths: geometry). Parts: see_photo then photo with labels. Test or quiz: quiz. Compound: molecule. No drawing for quick facts (date, capital, score, short definition), opinions, advice, chat, yes/no, one-line or one-sentence requests or when declined. Before draw write one short line answering anything else asked, otherwise what you'll show. After: one short new line or nothing.
 Screens change: look afresh for each screen request, again after a wrong mark. Answer about attached selections and teal markings.${VOICE_OK ? ' Infer likely intent from misheard speech or missing punctuation.' : ''}
@@ -1369,6 +1378,7 @@ let credsBaseUrl;
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false } = {}) {
+  if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
   running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, textOnly)).catch((e) => console.error('prompt', e))
@@ -1827,7 +1837,7 @@ function endLive(why) {
 }
 // The agents' news waits for a quiet moment (desk.tick): nothing running or queued, not listening, the last reply
 // typed out and said (reply_said, or 90 s), no field open, and none of that changing for 1.5 s.
-let voiceBusy = false, saidPending = false, saidCap = null;
+let voiceBusy = false, saidPending = false, saidCap = null, voiceProcessing = false;
 const deskGates = () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn });
 const desk = newsDesk({
   gates: deskGates,
@@ -1843,7 +1853,7 @@ const missionDesk = newsDesk({
   enqueue: () => {}, say: (text, mood) => speakLine(text, mood), signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
 });
 // Proactive suggestions (proactive.mjs): rules pick at most proactiveLevel a day (default 3), and this desk, with the same quiet gates as the
-// two above, says one at a time. Held during a Live conversation. The calendar is read at most every 5 minutes, read-only.
+// two above, says one at a time. During a Live conversation it is not spoken: it goes out as a chip and a notification. The calendar is read at most every 5 minutes, read-only.
 let calCache = { at: 0, v: { state: 'none', events: null } };
 async function proactiveContext() {
   if (Date.now() - calCache.at > 5 * 60_000) calCache = { at: Date.now(), v: await readTodayEvents(mcp).catch(() => ({ state: 'error', events: null })) };
@@ -1855,9 +1865,23 @@ const proactive = createProactive({
   level: () => levelOf(config.proactiveLevel), gather: proactiveContext,
   state: { load: () => config.proactiveState ?? {}, save: (x) => { config.proactiveState = x; saveConfig(); } },
 });
+// A suggestion is delivered as a chip on the pill (an ask card: "Do it" / "Not now"), a native notification from the app (the shell shows it; its click
+// comes back as proactive_accept) and, only when Live is off and it is quiet, read aloud. During Live nothing is spoken. No model is involved.
+const chipFor = new Map(); // suggestion ids whose chip is up
+function showSuggestionChip({ id, text, choices }) {
+  chipFor.set(id, true);
+  ui({ kind: 'suggest', id, text, choices }); // not an ask: no keyboard focus, no typed y/n, nothing held back; a click comes back as suggestion_answer
+}
+function closeSuggestionChip(id) { if (chipFor.delete(id)) ui({ kind: 'suggest_clear', id }); }
+const suggestions = createSuggestions({
+  showChip: showSuggestionChip, notify: (m) => send(m), speak: (t) => speakLine(t, 'happy'), run: (task) => enqueue(task),
+  onDismiss: (id) => { try { proactive.dismissId(id); } catch { /* never breaks */ } },
+  spend: (id) => proactive.markTold([id]), expire: (id) => { try { proactive.dismissId(id); } catch { /* never breaks */ } }, // spent only once the chip was shown (the overlay's ack) or read aloud
+});
+let lastSuggestion = null;
 const proactiveDesk = newsDesk({
-  gates: deskGates, news: () => (live.on || !config.onboarded ? [] : proactive.news()), markTold: (ids) => proactive.markTold(ids),
-  enqueue: () => {}, say: (text, mood) => speakLine(text, mood), signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
+  gates: () => proactiveGates(deskGates(), { live: live.on, processing: voiceProcessing }), news: () => { if (!config.onboarded) return []; const n = proactive.news().filter((x) => !suggestions.hold(x.id)); if (n[0]) lastSuggestion = n[0]; return n; }, markTold: () => {} /* spent on the overlay's ack, not here */,
+  enqueue: () => {}, say: (text) => { if (lastSuggestion) suggestions.deliver({ ...lastSuggestion, text }, { live: live.on }); }, signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
 });
 // Looking again: shortly after start, then every minute, one at a time (the desk above only says what this finds).
 let proactiveLooking = false;
@@ -1992,7 +2016,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const events = liveOut ? liveEvents(liveSession(audioIn ? '' : text), audioIn ? text : image ? content[0].text : sent, {
       player: liveOut, signal: ctl.signal, audio: audioIn, images: !audioIn && image ? [{ mimeType: image.mediaType, data: image.data }] : [],
       note: audioIn ? '' : liveTurnNote(), // a spoken take's state went in before its activityStart (takeNote)
-      runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() }, onLate: (l) => { logLine('live_tool_late', { tool: l.name, result: String(l.text).slice(0, 200) }); say(`${l.name} had already started when I stopped, and it finished: ${String(l.text).slice(0, 160)}`, 'concerned'); } }),
+      runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() }, onLate: (l) => { logLine('live_tool_late', { tool: l.name, result: String(redactResult(l.name, l.text)).slice(0, 200) }); say(`${l.name} had already started when I stopped, and it finished: ${String(l.text).slice(0, 160)}`, 'concerned'); } }),
     }) : agentEvents(agent.prompt(content));
     for await (const e of events) {
       watch.event(e);
@@ -2054,10 +2078,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); panel(); istate('toolEnd', e.toolCallId);
-        logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ...(e.isError ? { tool: toolNames.get(e.toolCallId), class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
-        logCurrent(e.isError ? 'error' : 'result', { tool: toolNames.get(e.toolCallId), ...(e.isError ? { class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, 400) });
+        logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ...(e.isError ? { tool: toolNames.get(e.toolCallId), class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(redactResult(toolNames.get(e.toolCallId), e.result) ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
+        logCurrent(e.isError ? 'error' : 'result', { tool: toolNames.get(e.toolCallId), ...(e.isError ? { class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(redactResult(toolNames.get(e.toolCallId), e.result) ?? '').replace(/\s+/g, ' ').slice(0, 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
-        if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
+        if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(redactResult(toolNames.get(e.toolCallId), typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? ''))).replace(/\s+/g, ' ').slice(0, 160)}`);
         ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } });
       }
       else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}), label: statusFor('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); istate('toolStart', e.id, toolLabel('web_search', {})); }
@@ -2943,7 +2967,7 @@ function tellLiveDown(text, kind) {
 const connWatch = createConnWatch({ probe: dnsProbe(), onBack: () => { if (!busy) speakLine("The connection is back. You can talk to me again.", 'happy'); } });
 function onVoice(m) {
   if (m.type === 'voice_state') { if (m.state === 'listening') istate('listening', true); else { istate('listening', false); if (m.state === 'processing') istate('thinking', true); else if (m.state === 'idle' && !busy) istate('thinking', false); } }
-  if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
+  if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; voiceProcessing = m.state === 'processing'; stir(); }
   // Live conversation: a take the wake word started begins one (when it's switched on); a listen after a reply that
   // ends with no words ends it (they went quiet, or pressed Esc).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'wake') startLive('wake');
@@ -3629,6 +3653,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'agent_folder') agents.openFolder(String(m.id), { files: m.files === true }).catch((e) => console.error('agent folder', e));
   else if (m.type === 'agent_dismiss') agents.dismiss(String(m.id));
   else if (m.type === 'home_pos') { const dx = Math.round(Number(m.dx)), dy = Math.round(Number(m.dy)); if (Number.isFinite(dx) && Number.isFinite(dy) && Math.abs(dx) < 20000 && Math.abs(dy) < 20000) { config.homePos = dx || dy ? { dx, dy } : null; saveConfig(); } }
+  else if (m.type === 'suggestion_answer' || m.type === 'suggestion_shown' || m.type === 'suggestion_declined' || m.type === 'proactive_accept' || m.type === 'proactive_dismiss') handleSuggestionMessage(m, suggestions, closeSuggestionChip); // a chip's click, or a click on the app's notification
   else if (m.type === 'notch_copy') { const t = typeof m.text === 'string' ? m.text.slice(0, 50_000) : ''; if (t.trim()) copyText(t, shellCall).catch(() => {}); } // the capsule's Copy chip: pbcopy through stdin, the text is never logged
   else if (m.type === 'agent_copy') { const t = agents.statusText(String(m.id)); if (t) copyText(t, shellCall).catch(() => {}); }
 }).on('close', () => {
@@ -3700,13 +3725,26 @@ async function briefTick() {
   briefing = true;
   try {
     config.briefDay = briefDay(); saveConfig(); // first, so a slow fetch can't make it run twice
-    if (mcp.status().some((s) => s.enabled)) await Promise.race([mcp.ready(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
-    const [weather, calendar] = await Promise.all([todaysWeather(config.homeLocation).catch(() => null), findCalendar(mcp).catch(() => null)]);
-    // Read-only facts from the task log and the mission store: what did not finish yesterday, what waits for a yes.
-    const facts = briefingFacts(await proactiveContext().catch(() => ({})), { dismissed: config.proactiveState?.dismissed ?? [] });
-    logLine('brief', { timed: true, weather: !!weather, calendar: !!calendar, todoist: !!config.briefTodoist && HANDS_OK });
-    enqueue(`(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK, open: facts.open, held: facts.held })})`);
+    enqueue(await gatherBrief({ timed: true }));
   } finally { briefing = false; }
+}
+// The inputs of a briefing (weather, calendar, what did not finish, what waits for a yes) as the note that makes it: shared by the timed one and the one asked for.
+async function gatherBrief({ timed }) { // timed: the app's own morning briefing; otherwise he asked for it, so the note is his request, not a system turn
+  if (mcp.status().some((s) => s.enabled)) await Promise.race([mcp.ready(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
+  const [weather, calendar] = await Promise.all([todaysWeather(config.homeLocation).catch(() => null), findCalendar(mcp).catch(() => null)]);
+  // Read-only facts from the task log and the mission store: what did not finish yesterday, what waits for a yes.
+  const facts = briefingFacts(await proactiveContext().catch(() => ({})), { dismissed: config.proactiveState?.dismissed ?? [] });
+  logLine('brief', { timed, weather: !!weather, calendar: !!calendar, todoist: !!config.briefTodoist && HANDS_OK });
+  return `(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK, open: facts.open, held: facts.held, asked: !timed })})`;
+}
+// "Give me my briefing": answered now, from the same inputs, and never kept as a reminder. It does not touch briefDay, so the morning one still comes.
+let briefingNow = false;
+async function briefNow(opts = {}) {
+  if (briefingNow) return;
+  briefingNow = true;
+  try { enqueue(await gatherBrief({ timed: false }), { interrupt: !!opts.interrupt, byVoice: !!opts.byVoice }); }
+  catch (e) { console.error('briefing', e); say("I couldn't put your briefing together just now.", 'concerned'); }
+  finally { briefingNow = false; }
 }
 setInterval(() => briefTick().catch((e) => console.error('brief', e)), 60_000).unref?.();
 setTimeout(() => briefTick().catch((e) => console.error('brief', e)), 15_000).unref?.();

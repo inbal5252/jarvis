@@ -50,14 +50,16 @@ const startOfBriefDay = (now) => { const [y, m, d] = briefDay(now).split('-').ma
  * context: { now, tasks: [{id, instruction, status, startedAt, source, result}], missions: [{id, taskId, objective, status, held}],
  *            events: [{id, title, start, end}] | null, calendar: 'ok' | 'none' | 'error', reminders: [{id, text, due, done}],
  *            jobs: [{id, title, lastError, paused}] }
- * history: { spoken: {id: ms}, dismissed: [id] }  → [{ id, text, priority, interrupt }]
+ * history: { spoken: {id: ms}, dismissed: [id] }  → [{ id, text, priority, interrupt, task }]. `task` is what clicking the suggestion starts (a fixed sentence, never error text), or null for plain information.
  */
 export function evaluate(context = {}, history = {}) {
   const now = context.now ?? Date.now();
   const skip = new Set([...(history.dismissed ?? []), ...Object.keys(history.spoken ?? {})]);
   const out = [];
-  const add = (id, text, priority, interrupt = false) => { if (!skip.has(id) && !out.some((o) => o.id === id)) out.push({ id, text, priority, interrupt }); };
+  const add = (id, text, priority, interrupt = false, task = null) => { if (!skip.has(id) && !out.some((o) => o.id === id)) out.push({ id, text, priority, interrupt, task }); };
   const today = startOfBriefDay(now);
+  // One suggestion per source per day for a background job's failure: one brought up today is not followed by another job.
+  const doneToday = (family) => Object.entries(history.spoken ?? {}).some(([k, t]) => k.startsWith(`${family}:`) && t >= today);
 
   // Held approvals first: a scheduled run or a mission that stopped at a step that needed Inbal's yes.
   const heldOf = (r) => (Array.isArray(r) ? r : []);
@@ -65,15 +67,15 @@ export function evaluate(context = {}, history = {}) {
   for (const m of context.missions ?? []) {
     if (m.taskId) taskIds.add(m.taskId);
     const held = heldOf(m.held);
-    if (held.length) add(`held:${m.id}`, `A mission stopped at ${held.length === 1 ? 'a step' : `${held.length} steps`} that needed your approval: ${clip(m.objective)}. Say the word and I will go through it with you.`, 85);
-    else if (['failed', 'stopped', 'partial', 'interrupted'].includes(m.status) && (m.endedAt ?? m.startedAt ?? now) < today) add(`mission:${m.id}`, `Yesterday's mission is unfinished: ${clip(m.objective)}. Shall I pick it up again?`, 60);
+    if (held.length) add(`held:${m.id}`, `A mission stopped at ${held.length === 1 ? 'a step' : `${held.length} steps`} that needed your approval: ${clip(m.objective)}. Say the word and I will go through it with you.`, 85, false, `Walk me through what is waiting for my approval: ${clip(m.objective, 60)}.`);
+    else if (['failed', 'stopped', 'partial', 'interrupted'].includes(m.status) && (m.endedAt ?? m.startedAt ?? now) < today) add(`mission:${m.id}`, `Yesterday's mission is unfinished: ${clip(m.objective)}. Shall I pick it up again?`, 60, false, `Pick up the unfinished mission again: ${clip(m.objective, 60)}.`);
   }
   for (const t of context.tasks ?? []) {
     const held = heldOf(t.result?.held);
-    if (t.source === 'scheduled' && held.length) { add(`held:${t.id}`, `A scheduled run held ${held.length} step${held.length === 1 ? '' : 's'} for your approval: ${clip(t.instruction?.replace(/^Scheduled \w+: /, ''))}.`, 85); continue; }
+    if (t.source === 'scheduled' && held.length) { add(`held:${t.id}`, `A scheduled run held ${held.length} step${held.length === 1 ? '' : 's'} for your approval: ${clip(t.instruction?.replace(/^Scheduled \w+: /, ''))}.`, 85, false, `Walk me through what the scheduled run held for my approval: ${clip(t.instruction?.replace(/^Scheduled \w+: /, ''), 60)}.`); continue; }
     if (taskIds.has(t.id) || t.source === 'scheduled') continue;
     const old = (t.startedAt ?? now) < today && (t.startedAt ?? 0) >= today - 2 * DAY;
-    if (old && ['failed', 'stopped', 'running'].includes(t.status)) add(`task:${t.id}`, `Yesterday's task did not finish: ${clip(t.instruction)}. Shall I pick it up again?`, 60);
+    if (old && ['failed', 'stopped', 'running'].includes(t.status)) add(`task:${t.id}`, `Yesterday's task did not finish: ${clip(t.instruction)}. Shall I pick it up again?`, 60, false, `Pick up the task that did not finish: ${clip(t.instruction, 60)}.`);
   }
 
   // The calendar: an event starting soon, or two events overlapping today.
@@ -84,14 +86,23 @@ export function evaluate(context = {}, history = {}) {
   }
   const next = events.find((e) => e.start > now);
   if (next && next.start - now <= 30 * 60_000) add(`soon:${next.id}`, `${clip(next.title, 50)} starts in ${minutes(next.start - now)} minutes.`, 80, true);
-  if (context.calendar === 'none') add('calendar-none', 'Your calendar is not connected, so I cannot watch it for you. I can connect Google Calendar whenever you like.', 5);
+  if (context.calendar === 'none') add('calendar-none', 'Your calendar is not connected, so I cannot watch it for you. I can connect Google Calendar whenever you like.', 5, false, 'Connect my Google Calendar.');
   else if (context.calendar === 'error') add(`calendar-error:${briefDay(now)}`, 'I could not read your calendar just now, so I cannot warn you about clashes today.', 6);
 
   // Reminders that went by without being dealt with (the app was closed, or nobody was there).
   for (const r of context.reminders ?? []) if (!r.done && r.due && r.due < now - 10 * 60_000 && r.due > now - 2 * DAY) add(`reminder:${r.id}:${r.due}`, `A reminder is overdue: ${clip(r.text)}.`, 70);
 
-  // A scheduled job that failed or was paused after failing.
-  for (const j of context.jobs ?? []) if (j.lastError) add(`job:${j.id}:${clip(j.lastError, 30)}`, `Your scheduled job ${clip(j.title, 40)} ${j.paused ? 'failed and is paused' : 'failed on its last run'}: ${clip(j.lastError, 90)}.`, 75);
+  // A scheduled job that failed or was paused after failing: only a recent failure (within two days), identical jobs count once (the latest),
+  // and one job suggestion a day. Nothing but the job's own title and error goes into the sentence.
+  const failed = new Map();
+  for (const j of context.jobs ?? []) {
+    if (!j.lastError) continue;
+    if (!Number.isFinite(j.lastRunAt) || j.lastRunAt < now - 2 * DAY) continue; // a failure with no time cannot be shown to be recent
+    const key = String(j.title ?? '').trim().toLowerCase(), prev = failed.get(key);
+    if (!prev || (j.lastRunAt ?? 0) > (prev.lastRunAt ?? 0)) failed.set(key, j);
+  }
+  const latest = [...failed.values()].sort((a, b) => (b.lastRunAt ?? 0) - (a.lastRunAt ?? 0));
+  if (latest[0] && !doneToday('job')) { const j = latest[0]; add(`job:${j.id}:${clip(j.lastError, 30)}`, `Your scheduled job ${clip(j.title, 40)} ${j.paused ? 'failed and is paused' : 'failed on its last run'}: ${clip(j.lastError, 90)}.`, 75, false, `Look into why my scheduled job "${clip(j.title, 40)}" failed and tell me what to do.`); }
 
   return out.sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
 }
@@ -166,7 +177,7 @@ export function createProactive({ level = () => DEFAULT_LEVEL, gather, state, no
   const news = () => {
     if (!ready) return [];
     const s = read();
-    return allowed(s, ready.interrupt) ? [{ id: ready.id, text: ready.text }] : [];
+    return allowed(s, ready.interrupt) ? [{ id: ready.id, text: ready.text, task: ready.task ?? null }] : [];
   };
   const markTold = (ids = []) => {
     if (!ready || !ids.includes(ready.id)) return;
@@ -174,6 +185,15 @@ export function createProactive({ level = () => DEFAULT_LEVEL, gather, state, no
     write({ day: s.day, count: s.count + 1, lastAt: t, spoken: { ...s.spoken, [ready.id]: t }, dismissed: s.dismissed, last: { id: ready.id, at: t } });
     ready = null;
   };
+  /** One suggestion dismissed by its id (the chip's "Not now"): never repeated. → true when it was new. */
+  function dismissId(id) {
+    const k = String(id ?? '');
+    if (!k) return false;
+    const s = read();
+    if (s.dismissed.includes(k)) return false;
+    write({ ...s, dismissed: [...s.dismissed, k] });
+    return true;
+  }
   /** "Dismiss that": the last spoken suggestion (within the last hour) is never repeated. → true when there was one. */
   function dismiss() {
     const s = read();
@@ -181,5 +201,5 @@ export function createProactive({ level = () => DEFAULT_LEVEL, gather, state, no
     write({ ...s, dismissed: [...new Set([...s.dismissed, s.last.id])], last: null });
     return true;
   }
-  return { refresh, news, markTold, dismiss, today: () => read().count, pending: () => ready };
+  return { refresh, news, markTold, dismiss, dismissId, today: () => read().count, pending: () => ready };
 }

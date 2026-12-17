@@ -30,7 +30,7 @@ export const LIVE_PRIORITY = [
   // guide mode, agents and subagents, jobs, skills, connections
   'guide_start', 'guide_wait', 'guide_stop', 'send_agent', 'tell_agent', 'answer_agent', 'stop_agent', 'agent_report', 'start_mission', 'stop_mission', 'mission_status', 'check_health',
   'schedule_job', 'update_job', 'list_jobs', 'use_skill', 'install_skill', 'save_skill', 'forget_skill', 'list_capabilities', 'enable_capability', 'disable_capability',
-  'connection_tools', 'use_connection', 'add_connection', 'remove_connection', 'connect_app', 'play_music', 'read_clipboard', 'notify',
+  'connection_tools', 'use_connection', 'add_connection', 'remove_connection', 'connect_app', 'play_music', 'read_clipboard', 'notify', 'find_contact', 'message_contact',
   'about_roamies', 'pin_avatar', 'start_focus', 'stop_focus',
 ];
 export const LIVE_TOOLS = new Set(LIVE_PRIORITY); // the tools known by name (documented in docs/gemini-live.md)

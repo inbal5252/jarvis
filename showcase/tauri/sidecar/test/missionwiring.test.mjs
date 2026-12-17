@@ -125,7 +125,7 @@ assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id,
 {
   assert.match(src, /if \(liveOut\) liveHeardHook\(heardLive\);\n\s+doneWriting\(\);/);
   const say = []; const answers = []; let stopped = 0;
-  const make = (missions) => runInNewContext(`${section('function liveHeardHook(heard) {', 'tools.push(...agents.tools);')}\nliveHeardHook`, { isMissionStop, proactiveByVoice: () => false, missions, voiceAsks: { answer: (t) => answers.push(t) }, say: (t) => say.push(t) });
+  const make = (missions) => runInNewContext(`${section('function liveHeardHook(heard) {', 'tools.push(...agents.tools);')}\nliveHeardHook`, { isMissionStop, proactiveByVoice: () => false, isBriefingRequest: () => false, briefNow() {}, missions, voiceAsks: { answer: (t) => answers.push(t) }, say: (t) => say.push(t) });
   const idle = make({ stop: () => { stopped++; return false; }, awaitingApproval: () => false });
   idle('yes'); idle('stop the mission'); idle('');
   assert.deepEqual(answers, [], 'a yes is not passed on while no mission is waiting');

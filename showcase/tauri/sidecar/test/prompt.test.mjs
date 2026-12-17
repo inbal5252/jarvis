@@ -119,7 +119,8 @@ assert.match(tools, /when \$\{userName\} says "remember how to do this"/, 'save_
 // Connections: add_connection's description says how to find and add a server and that keys come through the chat
 // input; the live state lists them.
 const mcpSrc = readFileSync(fileURLToPath(new URL('../mcp.mjs', import.meta.url)), 'utf8');
-assert.match(mcpSrc, /search the web for "<service> MCP server", prefer the service's own remote https address[^`]*Never ask for a key in your reply/, 'add_connection says how to connect something');
+assert.match(mcpSrc, /Prefer the service's own remote https address[^`]*Never ask for or include a key/, 'add_connection says how to connect something');
+assert.ok(!/search the web for "<service> MCP server"/.test(mcpSrc), 'add_connection no longer sends the model web-searching');
 assert.ok(!/^Connections: /m.test(side), 'no second copy of it in the prompt');
 assert.match(side, /- Connections \(connection_tools shows a server's tools, use_connection calls one\)/, 'the live state lists the connections');
 assert.match(text, /install skills \(install_skill, never add_connection\)/, 'a skill is not a connection');
@@ -130,7 +131,7 @@ assert.ok(!/steps of a how-to/.test(side), 'the reply styles do not say it again
 // The body tags' moments are named once, not again under Personality.
 assert.ok(!/get playfully upset when they're procrastinating/.test(side), 'personality no longer repeats the body tags');
 console.log('prompt (install_skill) tests: passed');
-assert.match(text, /Offer to connect apps \(add_connection\), install skills \(install_skill, never add_connection\) or schedule agent work \(schedule_job\); never deny these capabilities/, 'the capability list names connections, skills and jobs');
+assert.match(text, /Offer to connect apps \(connect_app for Gmail, Calendar, Spotify; add_connection for others\), install skills \(install_skill, never add_connection\) or schedule agent work \(schedule_job\); read their clipboard \(read_clipboard\); never deny these capabilities/, 'the capability list names connections, skills and jobs');
 console.log('prompt (capabilities) tests: passed');
 // Speed: one paragraph, early, that the rest leans on (and the old scattered copies are gone).
 assert.match(text, /\nSpeed: act immediately[^\n]*Batch independent calls in one turn \(parallel\)[^\n]*Prefer direct links[^\n]*click_text immediately without reading or screenshots; otherwise look first[^\n]*then stop/);

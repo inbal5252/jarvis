@@ -85,6 +85,8 @@ const TABLE = {
   connect_app: (a) => (a.app && !a.status_only ? `Connecting your ${title(a.app)}` : 'Checking your connections'),
   play_music: (a) => MUSIC[String(a.action ?? '')] ?? 'Controlling Spotify',
   read_clipboard: () => 'Reading your clipboard',
+  find_contact: () => 'Looking in your Contacts',
+  message_contact: (a) => (String(a.channel) === 'whatsapp' ? 'Sending a WhatsApp message' : 'Sending a message'),
   notify: () => 'Sending you a notification',
   use_connection: (a) => {
     const who = title(a.server), tool = String(a.tool ?? '');

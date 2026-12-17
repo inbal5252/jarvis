@@ -58,13 +58,38 @@ export function explainError(server, err, { userName = 'Inbal' } = {}) {
   return null;
 }
 
+// Checked against developers.google.com/workspace/guides/configure-mcp-servers (2026-12-17): the Personal mode onboarding page pre-selects a Web application client.
+export const GOOGLE_ONBOARDING_URL = 'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true';
+export const GOOGLE_REDIRECT = `http://localhost:${GOOGLE_CALLBACK_PORT}/oauth/callback`;
 export const GOOGLE_STEPS = [
-  'Open the Google Cloud console and use "Personal mode onboarding" (quick setup for personal use). It enables Gmail and Calendar for you.',
-  'Pick or create a project, give the client a name, and choose the type "Web application".',
-  'Add this Authorized redirect URI: http://localhost:41999/oauth/callback',
-  'Keep "Use this client for an AI-powered agent" ticked, agree to the data policy, click Continue.',
-  'Copy the Client ID and the Client Secret. Jarvis asks for them once, in a hidden box, and keeps them in the secret store, never in the chat.',
+  'Open the Google Cloud console page I opened ("Personal mode onboarding"). It enables Gmail and Calendar for you.',
+  'Pick or create a project, give the client a name, and keep the type "Web application".',
+  `Under Authorized redirect URIs click Add URI and enter: ${GOOGLE_REDIRECT} (if Google refuses it, create a "Desktop app" client instead).`,
+  'Keep "Use this client for an AI-powered agent" ticked, tick the data policy box, click Continue.',
+  'Copy the Client ID and the Client Secret, then tell me "I have them". I ask for them once, in a hidden box, and keep them in the secret store, never in the chat.',
 ];
+
+/** What an OAuth, MCP or network failure means, in plain words (never the SDK's own text, never the word "protocol"). */
+export function plainOAuthError(err, title = 'the app') {
+  const m = String(err?.message ?? err ?? '');
+  if (/redirect_uri_mismatch/i.test(m)) return `Google doesn't accept the sign-in address. In the Google Cloud console, add exactly this Authorized redirect URI to the client: ${GOOGLE_REDIRECT}`;
+  if (/invalid_client|unauthorized_client|client[_ ]secret|client_id/i.test(m)) return `Google rejected the Client ID or Secret for ${title}. Check that both were copied whole, and that the client's redirect URI is ${GOOGLE_REDIRECT}.`;
+  if (/access_denied|consent|not allowed|denied/i.test(m)) return `The sign-in for ${title} was declined, or Google didn't allow this account (for a new client, add the account under Test users).`;
+  if (/invalid_grant|expired/i.test(m)) return `The saved sign-in for ${title} has expired. Sign in again.`;
+  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|ECONNRESET|fetch failed|network/i.test(m)) return `I couldn't reach ${title} over the internet (${m.replace(/\s+/g, ' ').slice(0, 80)}).`;
+  if (/timed? ?out/i.test(m)) return `${title} took too long to answer.`;
+  if (/protocol|invalid_request|unsupported|SSE|streamable|HTTP 4\d\d|HTTP 5\d\d|sdk/i.test(m)) return `${title}'s server answered in a way I couldn't work with, so I could not connect. This is the service's answer, not something you did wrong.`;
+  return `${title} didn't connect (${m.replace(/\s+/g, ' ').slice(0, 120) || 'no reason given'}).`;
+}
+
+/** The preset a name or address stands for ("gmail", "Google Calendar", the Google MCP addresses), or null. */
+export function presetFor({ name, url } = {}) {
+  const n = String(name ?? '').toLowerCase().replace(/[^a-z]/g, ''), u = String(url ?? '');
+  if (/^https:\/\/gmailmcp\.googleapis\.com\//.test(u) || ['gmail', 'googlemail'].includes(n)) return PRESETS.gmail;
+  if (/^https:\/\/calendarmcp\.googleapis\.com\//.test(u) || ['googlecalendar', 'gcal'].includes(n)) return PRESETS.calendar;
+  if (/^https:\/\/[^/]*spotify\.[a-z]+\//.test(u) || n === 'spotify') return PRESETS.spotify;
+  return null;
+}
 
 // ---------------------------------------------------------------- the Mac helpers
 
@@ -166,7 +191,7 @@ export function createClipboardReader({ read = async () => runInput('pbpaste', [
 
 /** connect_app, play_music, read_clipboard, notify. Four tools in all (the prompt budget and Live's declaration limit).
  *  The tool checks use the chat's own seams: ask (approval bubble, also answerable by voice), isYes, openUrl, the secret store. */
-export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = () => {}, userName = 'Inbal', onAdded = null, allowRemote = true,
+export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = () => {}, userName = 'Inbal', onAdded = null, allowRemote = true, onStage = () => {}, signInWaitMs = 170_000,
   music = createMusic(), notify = createNotify(), clipboard = createClipboardReader() }) {
   const GKEY = GOOGLE_CLIENT_KEYS;
   const confirmInstall = async (p, ctx) => isYes(await ask({ placeholder: `Connect ${p.name}? Connect to ${p.url}`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal));
@@ -182,48 +207,66 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     return { clientId, clientSecret };
   };
 
+  const stage = (label) => { try { onStage(label); } catch { /* the pill never breaks a connection */ } };
   async function signIn(p) {
-    try { await mcp.login(p.name, (u) => openUrl(u)); } catch (e) { return `${p.title} is saved, but its sign-in didn't finish (${String(e.message).slice(0, 160)}). Nothing was changed in your account. Ask me to connect ${p.title} again to retry.`; }
+    stage('Waiting for you to sign in');
+    // The wait is gg's own login timeout (third argument): at its end gg closes its callback port itself, so a retry finds it free and a sign-in finished afterwards cannot save anything.
+    try { await mcp.login(p.name, (u) => openUrl(u), signInWaitMs); } catch (e) {
+      if (/time[ds]? ?out|timeout|took too long/i.test(String(e?.message ?? e))) return `${p.title} is saved, but the sign-in did not finish in time, so nothing changed in your account. Ask me to connect ${p.title} again to retry.`;
+      return `${p.title} is saved, but its sign-in didn't finish: ${plainOAuthError(e, p.title)} Nothing was changed in your account. Ask me to connect ${p.title} again to retry.`;
+    }
+    stage('Checking it works');
     const s = appStatus(p.app, { mcp, userName });
     return s.state === 'ready' ? `${p.title} is connected and signed in.` : `Signed in, but ${p.title} still isn't ready: ${s.reason ?? s.state}.`;
+  }
+
+  async function connect({ app, status_only: statusOnly, have_client: haveClient }, ctx) {
+    if (!app || statusOnly) {
+      const list = app ? [app] : APPS;
+      return list.map((a) => { const s = appStatus(a, { mcp, userName }); return `- ${s.title} (${s.name}): ${s.state}${s.reason ? ` (${s.reason})` : ''}. ${s.say}`; }).join('\n');
+    }
+    const p = PRESETS[app];
+    stage(`Connecting ${p.title}`);
+    const s = appStatus(app, { mcp, userName });
+    if (s.state === 'ready' || s.state === 'unknown') return s.say;
+    if (s.state === 'needs_sign_in') return signIn(p);
+    if (s.state === 'failed' && mcp.has(p.name)) return `${s.say} I did not change anything. Remove the connection and connect it again if you want a fresh start.`;
+    if (!allowRemote) throw new Error('Connections are switched off.');
+    // Google without a saved client: say so plainly, with the steps, instead of waiting on a hidden box nobody can fill.
+    if (p.google && !haveClient && !(await secrets.get(GKEY.id).catch(() => null) && await secrets.get(GKEY.secret).catch(() => null))) {
+      stage('Need your Google client');
+      try { openUrl(GOOGLE_ONBOARDING_URL); } catch { /* the steps below still work */ }
+      return `${p.title} needs a one-time Google setup, ${userName}: I don't have a Google client for it yet, and it takes about three minutes. I opened the Google Cloud page. Steps:\n${GOOGLE_STEPS.map((t, i) => `${i + 1}. ${t}`).join('\n')}\nNothing was connected or saved. When you have the two values, say "I have them" and I will go on.`;
+    }
+    stage('Waiting for your approval');
+    if (!(await confirmInstall(p, ctx))) throw new Error(`${userName} said no, so ${p.title} wasn't connected.`);
+    stage(`Connecting ${p.title}`);
+    let client = null;
+    if (p.google) { stage('Waiting for your Google client'); client = await googleClient(ctx); stage(`Connecting ${p.title}`); }
+    else {
+      const pr = await mcp.probe({ name: p.name, url: p.url });
+      if (!pr.ok && !pr.requiresAuth) throw new Error(`Couldn't reach ${p.title}: ${plainOAuthError(pr.error ?? 'no answer', p.title)} Nothing was saved.`);
+    }
+    const r = await mcp.add({ name: p.name, url: p.url, ...(p.google ? { oauth: { clientId: client.clientId, scope: p.scope, callbackPort: GOOGLE_CALLBACK_PORT }, oauthClientSecret: client.clientSecret } : {}) });
+    try { await onAdded?.(p.name, { url: p.url }); } catch {}
+    if (r && !r.ok && !r.requiresAuth) return `${p.title} is saved but not working: ${plainOAuthError(r.error ?? 'unknown', p.title)}`;
+    const after = appStatus(app, { mcp, userName });
+    if (after.state === 'needs_sign_in') return signIn(p);
+    if (after.state === 'unknown') return `${p.title} is connected, but I can't tell whether you are signed in to it. Its tools search and manage playlists; to play, pause or skip I use the Spotify app itself (play_music). If a call fails for sign-in, I will say so.`;
+    return after.state === 'ready' ? `${p.title} is connected.` : `${p.title} is saved but ${after.reason ?? after.state}.`;
   }
 
   return [
     {
       name: 'connect_app',
-      description: `Gmail, Google Calendar or Spotify as connections. No app: shows each one's status. With app: connects it (asks once to install), or signs in. Reports not_installed, needs_sign_in, ready or failed with the reason.`,
-      parameters: z.object({ app: z.enum(['gmail', 'calendar', 'spotify']).optional(), status_only: z.boolean().optional() }),
-      timeoutMs: 6 * 60_000, executionMode: 'sequential',
-      execute: async ({ app, status_only: statusOnly }, ctx) => {
-        if (!app || statusOnly) {
-          const list = app ? [app] : APPS;
-          return list.map((a) => { const s = appStatus(a, { mcp, userName }); return `- ${s.title} (${s.name}): ${s.state}${s.reason ? ` (${s.reason})` : ''}. ${s.say}`; }).join('\n');
-        }
-        const p = PRESETS[app];
-        const s = appStatus(app, { mcp, userName });
-        if (s.state === 'ready' || s.state === 'unknown') return s.say;
-        if (s.state === 'needs_sign_in') return signIn(p);
-        if (s.state === 'failed' && mcp.has(p.name)) return `${s.say} I did not change anything. Remove the connection and connect it again if you want a fresh start.`;
-        if (!allowRemote) throw new Error('Connections are switched off.');
-        if (!(await confirmInstall(p, ctx))) throw new Error(`${userName} said no, so ${p.title} wasn't connected.`);
-        let client = null;
-        if (p.google) client = await googleClient(ctx);
-        else {
-          const pr = await mcp.probe({ name: p.name, url: p.url });
-          if (!pr.ok && !pr.requiresAuth) throw new Error(`Couldn't reach ${p.title} (${pr.error ?? 'no answer'}). Nothing was saved.`);
-        }
-        const r = await mcp.add({ name: p.name, url: p.url, ...(p.google ? { oauth: { clientId: client.clientId, scope: p.scope, callbackPort: GOOGLE_CALLBACK_PORT }, oauthClientSecret: client.clientSecret } : {}) });
-        try { await onAdded?.(p.name, { url: p.url }); } catch {}
-        if (r && !r.ok && !r.requiresAuth) return `${p.title} is saved but not working: ${r.error ?? 'unknown'}.`;
-        const after = appStatus(app, { mcp, userName });
-        if (after.state === 'needs_sign_in') return signIn(p);
-        if (after.state === 'unknown') return `${p.title} is connected, but I can't tell whether you are signed in to it. Its tools search and manage playlists; to play, pause or skip I use the Spotify app itself (play_music). If a call fails for sign-in, I will say so.`;
-        return after.state === 'ready' ? `${p.title} is connected.` : `${p.title} is saved but ${after.reason ?? after.state}.`;
-      },
+      description: `Gmail, Google Calendar or Spotify (never web-search for them). No app: each one's status. With app: connects or signs in. Google without a Cloud client returns setup steps; once he has it, call with have_client true.`,
+      parameters: z.object({ app: z.enum(['gmail', 'calendar', 'spotify']).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
+      timeoutMs: 5 * 60_000, executionMode: 'sequential',
+      execute: async (args, ctx) => { try { return await connect(args, ctx); } finally { stage(null); } },
     },
     {
       name: 'play_music',
-      description: `Control the Spotify app: play, pause, next, previous, volume (0-100), now_playing, or play_uri with a spotify: link from a search. Answers with what Spotify reports.`,
+      description: `Control the Spotify app. play_uri takes a spotify: link from a search.`,
       parameters: z.object({ action: z.enum(['play', 'pause', 'next', 'previous', 'volume', 'play_uri', 'now_playing']), uri: z.string().max(100).optional(), volume: z.number().min(0).max(100).optional() }),
       execute: async (a) => music(a),
     },
