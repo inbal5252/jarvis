@@ -3,6 +3,11 @@
 //  2. a native notification from the Jarvis app (the shell shows it; a click comes back as proactive_accept);
 //  3. the sentence read aloud, only when it is quiet and Live is off (Live is never interrupted by speech).
 // A suggestion starts its task at most once, only while it is fresh (six hours) and not dismissed. Nothing here calls a model or logs the text.
+/** The gates for the suggestion desk. In Live it says nothing (a chip and a notification only), so an open mic and the auto-listen between turns do not hold it;
+ *  Jarvis speaking, a turn, a real question and a take being processed still do. */
+export function proactiveGates(g, { live = false, processing = false } = {}) {
+  return live ? { ...g, voice: !!processing, autoListen: false } : g;
+}
 const TTL_MS = 6 * 3_600_000, KEEP = 8;
 
 export function createSuggestions({ showChip, notify = () => {}, speak = () => {}, run, onDismiss = () => {}, now = Date.now, ttlMs = TTL_MS } = {}) {

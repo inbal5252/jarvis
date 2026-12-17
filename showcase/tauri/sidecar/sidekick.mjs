@@ -85,7 +85,7 @@ import { createJarvisUpdate } from './jarvis-update.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { createMessageTools } from './messages.mjs';
-import { createSuggestions, handleSuggestionMessage } from './suggest.mjs';
+import { createSuggestions, handleSuggestionMessage, proactiveGates } from './suggest.mjs';
 import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
@@ -1836,7 +1836,7 @@ function endLive(why) {
 }
 // The agents' news waits for a quiet moment (desk.tick): nothing running or queued, not listening, the last reply
 // typed out and said (reply_said, or 90 s), no field open, and none of that changing for 1.5 s.
-let voiceBusy = false, saidPending = false, saidCap = null;
+let voiceBusy = false, saidPending = false, saidCap = null, voiceProcessing = false;
 const deskGates = () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn });
 const desk = newsDesk({
   gates: deskGates,
@@ -1878,7 +1878,7 @@ const suggestions = createSuggestions({
 });
 let lastSuggestion = null;
 const proactiveDesk = newsDesk({
-  gates: deskGates, news: () => { if (!config.onboarded) return []; const n = proactive.news(); if (n[0]) lastSuggestion = n[0]; return n; }, markTold: (ids) => proactive.markTold(ids),
+  gates: () => proactiveGates(deskGates(), { live: live.on, processing: voiceProcessing }), news: () => { if (!config.onboarded) return []; const n = proactive.news(); if (n[0]) lastSuggestion = n[0]; return n; }, markTold: (ids) => proactive.markTold(ids),
   enqueue: () => {}, say: (text) => { if (lastSuggestion) suggestions.deliver({ ...lastSuggestion, text }, { live: live.on }); }, signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
 });
 // Looking again: shortly after start, then every minute, one at a time (the desk above only says what this finds).
@@ -2965,7 +2965,7 @@ function tellLiveDown(text, kind) {
 const connWatch = createConnWatch({ probe: dnsProbe(), onBack: () => { if (!busy) speakLine("The connection is back. You can talk to me again.", 'happy'); } });
 function onVoice(m) {
   if (m.type === 'voice_state') { if (m.state === 'listening') istate('listening', true); else { istate('listening', false); if (m.state === 'processing') istate('thinking', true); else if (m.state === 'idle' && !busy) istate('thinking', false); } }
-  if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
+  if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; voiceProcessing = m.state === 'processing'; stir(); }
   // Live conversation: a take the wake word started begins one (when it's switched on); a listen after a reply that
   // ends with no words ends it (they went quiet, or pressed Esc).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'wake') startLive('wake');
