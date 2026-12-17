@@ -1589,6 +1589,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = /^[~/.]/.test(t) || /^[a-z]:[\\/]/i.test(t);
         // A missing file used to come back as "There's no app called C:\…" (#159).
         if (isPath && !(await fs.stat(expand(t)).then(() => true, () => false))) throw new Error(`There's nothing at ${t}: no such file or folder. Check the path (or make the file first).`);
+        // Was the app already up (maybe shutting down after a quit)? Then the check afterwards looks twice; a cold start needs one look.
+        const wasUp = process.platform === 'darwin' && !isUrl && !isPath && !!appName(t) ? await isRunning(t).catch(() => false) : false;
         let r;
         const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
         const revealing = !!reveal && isPath;
@@ -1606,8 +1608,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (revealing) return `Showed ${t} in ${process.platform === 'darwin' ? 'Finder' : 'the file manager'}; not verified it is on screen.`;
         // `open -a` returns as soon as the launch is requested: say "opened" only once the app is running.
         if (process.platform === 'darwin' && !isUrl && !isPath && appName(t)) {
-          if (!(await waitRunning(t, { reopen: () => run('open', ['-a', t]) }).catch(() => false))) return `Asked macOS to open ${t}, but it is not running (it did not start, or it quit again). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
-          return `Opened ${t}; it is running (checked twice, a second apart; not necessarily in front: use focus_app to bring it forward).`;
+          if (!(await waitRunning(t, { reopen: () => run('open', ['-a', t]), confirm: wasUp }).catch(() => false))) return `Asked macOS to open ${t}, but it is not running (it did not start, or it quit again). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
+          return `Opened ${t}; it is running (${wasUp ? 'checked twice, a second apart' : 'checked'}; not necessarily in front: use focus_app to bring it forward).`;
         }
         if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; not verified it loaded. ${t}`;
         // The system accepted the request; whether a window is on screen was not checked (look or list_windows to be sure).

@@ -36,7 +36,7 @@ process.env.ROAMIES_HANDS = fake;
 process.env.HYPRLAND_INSTANCE_SIGNATURE ||= 'test';
 const { createTools } = await import('../tools.mjs');
 const A = await import('../actions.mjs');
-Object.assign(A.timing, { settle: 0, quitMs: 200, focusMs: 200, launchMs: 200, every: 10, shotSettle: 5, blankRetry: 5, confirmMs: 10 });
+Object.assign(A.timing, { settle: 0, quitMs: 200, focusMs: 200, launchMs: 200, every: 10, focusEvery: 10, shotSettle: 5, blankRetry: 5, confirmMs: 10 });
 
 const state = (o = {}) => fs.writeFileSync(SF, JSON.stringify(o));
 const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -152,7 +152,12 @@ function fakeMac({ running = [], front = '', stubborn = [], frontAfter = 0, kill
   seq = [true, false]; def = false; reopened = 0;
   assert.equal(await A.waitRunning('Spotify', { reopen: async () => { reopened++; } }), false, 'a process that keeps dying is not "opened"');
   assert.equal(reopened, 1, 'only once');
+  // M4: a cold start (the app was not running when open was called) needs one look, no second wait, no reopen
+  seq = [true]; def = true; reopened = 0; checks = 0;
+  assert.equal(await A.waitRunning('Spotify', { reopen: async () => { reopened++; }, confirm: false }), true);
+  assert.equal(checks, 1); assert.equal(reopened, 0);
 }
+assert.deepEqual(A.macOpenArgs({ isUrl: false, isPath: true, reveal: false, target: '-x.md', expanded: '-x.md' }), ['-t', './-x.md'], 'a path starting with a dash is never read as an option');
 
 { // M1: exact name only: "Notes" is not "Sticky Notes"; the near match is reported and he is asked
   fakeMac({ running: ['Notes', 'Sticky Notes'], front: 'Sticky Notes', frontAfter: 9999 });
