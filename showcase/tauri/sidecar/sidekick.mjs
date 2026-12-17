@@ -953,6 +953,7 @@ const missionLine = () => { try { const t = missions.liveText(); return t ? `- $
 const focusQuiet = createFocusQuiet({ load: () => config.focusState ?? null, save: (x) => { config.focusState = x; saveConfig(); } });
 const capture = createCapture({ knowledge, userName, front: async () => (await frontData())?.app ?? null, project: () => wsId(), log: (k, v) => logLine(k, v) });
 // The exchange goes into the saved chat so the Chat tab shows it (not while a turn is running, and not for Live, which saves its own turn).
+// A reply built from mail text is never saved as Jarvis's own words (the model reads the saved chat): `record` is a neutral line saved in its place.
 function localTurn(user, reply) {
   if (!session || busy) return;
   session.messages.push({ role: 'user', content: `[${stampNow()}] ${user}`, provenance: { kind: 'local' } }, { role: 'assistant', content: [{ type: 'text', text: reply }], provenance: { kind: 'local' } });
@@ -961,9 +962,9 @@ function localTurn(user, reply) {
   panel();
 }
 // Answered here without the model: spoken (or a bubble in Live and the chat) and, outside Live, written into the saved chat so the Chat tab shows it.
-function deliverLocal(user, reply, { textOnly = false, live: inLive = false } = {}) {
+function deliverLocal(user, reply, { textOnly = false, live: inLive = false } = {}, record) {
   if (inLive || textOnly) say(reply, 'happy'); else speakLine(reply, 'happy');
-  if (!inLive) localTurn(user, reply);
+  if (!inLive) localTurn(user, record ?? reply);
 }
 function captureRoute(text, opts = {}) {
   try {
@@ -1017,7 +1018,7 @@ function deadlineRoute(text, opts = {}) {
     if (!deadlineCmd.matches(t)) return false;
     if (!parseDeadlineCommand(t) && (pending.size > 0 || missions.awaitingApproval())) return false; // a bare yes or no belongs to a waiting question first
     void deadlineCmd.handle(t).then((r) => {
-      if (r.handled) return deliverLocal(t, r.say, opts);
+      if (r.handled) return deliverLocal(t, r.say, opts, r.mail ? 'Deadline list answered.' : undefined);
       const c = r.command;
       if (c?.kind === 'scan') {
         config.deadlineScan = !!c.on; saveConfig(); panel();
@@ -1049,7 +1050,8 @@ async function deadlineScanTick() {
     config.deadlineScanAt = Date.now(); saveConfig(); // first: a failure or a crash still waits the full gap
     const r = await readBillMail(mcp);
     if (r.state !== 'ok') { logLine('deadlinescan', { state: r.state }); return; }
-    const found = extractFromMail(r.messages, Date.now()), added = found.filter((f) => deadlineStore.add({ ...f, source: 'mail', status: 'proposed' }).ok);
+    const found = extractFromMail(r.messages, Date.now()), tried = found.map((f) => deadlineStore.add({ ...f, source: 'mail', status: 'proposed' })), added = tried.filter((r) => r.ok).map((r) => r.item);
+    if (added.length) deadlineStore.announce(added[0].id); // "add it" / "ignore it" are about the one named below, for five minutes
     logLine('deadlinescan', { state: 'ok', read: r.messages.length, found: found.length, added: added.length });
     if (added.length) suggestions.deliver({ id: `deadlinefound:${Date.now()}`, text: `I found ${added.length === 1 ? 'a possible bill' : `${added.length} possible bills`} in your mail: ${added[0].title} on ${new Date(added[0].due).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}${added[0].amount ? ` (${added[0].amount})` : ''}. Say add it, or ignore it.`, task: null }, { live: live.on, quiet: !voiceBusy && !saidPending && !autoTurn });
   } catch { logLine('deadlinescan', { state: 'error' }); } finally { deadlineScanning = false; }
@@ -1071,7 +1073,7 @@ function wrapRoute(text, opts = {}) {
   try {
     if (!isWrapUpRequest(text)) return false;
     const t = String(text ?? '');
-    void wrapContext().then((c) => { const w = buildWrapUp(c); logLine('wrapup', { chars: w.text.length, timed: false }); deliverLocal(t, w.text, opts); })
+    void wrapContext().then((c) => { const w = buildWrapUp(c); logLine('wrapup', { chars: w.text.length, timed: false }); deliverLocal(t, w.text, opts, 'Evening wrap-up given.'); })
       .catch(() => { deliverLocal(t, 'I could not put your wrap-up together just now.', opts); });
     return true;
   } catch { return false; }

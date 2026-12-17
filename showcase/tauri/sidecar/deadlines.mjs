@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const MAX_ITEMS = 200, MAX_PROPOSED = 10, SCAN_GAP_MS = 6 * 36e5, REMIND_HOUR = 9, SOON_DAYS = 3;
+export const PROPOSAL_TTL_MS = 3 * 24 * 36e5, ANSWER_WINDOW_MS = 5 * 60_000, MAX_ITEMS = 200, MAX_PROPOSED = 10, SCAN_GAP_MS = 6 * 36e5, REMIND_HOUR = 9, SOON_DAYS = 3;
 const DAY = 24 * 36e5;
 const MONTHS = { january: 0, jan: 0, february: 1, feb: 1, march: 2, mar: 2, april: 3, apr: 3, may: 4, june: 5, jun: 5, july: 6, jul: 6, august: 7, aug: 7, september: 8, sept: 8, sep: 8, october: 9, oct: 9, november: 10, nov: 10, december: 11, dec: 11 };
 const MONTH_RE = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join('|');
@@ -56,6 +56,9 @@ export function parseDateText(text, now = Date.now()) {
 const LEAD = /^(?:(?:hey|ok|okay) )?(?:jarvis\s*[,.:!]?\s*)?(?:please\s*[,.:!]?\s*)?/i;
 const tidy = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().replace(/^[\s,.:!]+/, '').replace(LEAD, '').replace(LEAD, '').replace(/[,\s]+please[.!]?$/i, '').replace(/[.!]+$/, '').trim();
 const AMOUNT = /(?:^|[\s,])(?:for|of|about|its|it's|thats|that's)?\s*((?:[$€£₪]\s?\d[\d,]*(?:\.\d{1,2})?)|(?:\d[\d,]*(?:\.\d{1,2})?\s?(?:dollars?|euros?|usd|eur|nis|ils|shekels?|pounds?|gbp)))\s*$/i;
+const DATE_WORDS = new Set(['on', 'by', 'for', 'the', 'of', 'next', 'this', 'in', 'day', 'days', 'week', 'weeks', 'today', 'tomorrow', ...Object.keys(MONTHS), ...WEEKDAYS]);
+/** True when the text is nothing but a date phrase ("on March 3", "next friday", "the 1st", "in 3 days", "2027-03-20"). */
+const onlyDate = (rest) => String(rest ?? '').toLowerCase().replace(/(\d)(?:st|nd|rd|th)\b/g, '$1').split(/[\s,.]+/).filter(Boolean).every((w) => DATE_WORDS.has(w) || /^[\d/-]+$/.test(w));
 const ADD = [
   /^(?:remind me (?:that |about )?)?(?:my |the |our )?(.+?) (?:is|are|will be) due (?:on |by |for )?(.+)$/i,
   /^(?:add|track|save) (?:a |the )?(?:deadline|bill)(?: for)?:?\s*(.+?) (?:on|by|due(?: on)?) (.+)$/i,
@@ -82,12 +85,13 @@ export function parseDeadlineCommand(text, now = Date.now()) {
   let m;
   if ((m = REMOVE.exec(q))) return { kind: 'remove', title: clean(m[1], 60) };
   if (/^(?:what|when|who|where|which|how|why|is|are|do|does|did|can|could|will|would)\b/i.test(t)) return null; // a question, not a statement
-  for (const re of DONE) if ((m = re.exec(q))) return { kind: 'done', title: clean(m[1], 60), explicit: /^mark /i.test(q) };
+  for (const re of DONE) if ((m = re.exec(q))) return { kind: 'done', title: clean(m[1], 60), explicit: /^mark /i.test(q), paid: /\bpaid\b/i.test(q) };
   for (const re of ADD) {
     if (!(m = re.exec(t))) continue;
     let rest = m[2], amount = '';
     const a = AMOUNT.exec(rest);
     if (a) { amount = clean(a[1], 20); rest = rest.slice(0, a.index).trim(); }
+    if (!onlyDate(rest)) continue; // anything besides the date (and an amount) is a request for the model, not a bare deadline
     const due = parseDateText(rest, now), title = clean(m[1].replace(/^(?:my|the|our)\s+/i, ''), 60);
     if (due && title && /[\p{L}]/u.test(title)) return { kind: 'add', title, due, ...(amount ? { amount } : {}) };
   }
@@ -96,7 +100,7 @@ export function parseDeadlineCommand(text, now = Date.now()) {
 
 // ---- reminders
 const STAGES = [['d7', 7], ['d2', 2], ['d0', 0], ['late', -1]];
-const stageAt = (item, days) => startOfDay(item.due) + REMIND_HOUR * 36e5 - days * DAY;
+const stageAt = (item, days) => { const d = new Date(item.due); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - days, REMIND_HOUR).getTime(); }; // 09:00 local on that calendar day, also across a clock change
 export const daysLeft = (item, now) => Math.round((startOfDay(item.due) - startOfDay(now)) / DAY);
 const dayName = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 /** The sentence for a reminder. It states facts and how to mark it done; it never offers to pay anything. */
@@ -120,12 +124,14 @@ export function createDeadlines({ file, now = Date.now } = {}) {
   };
   const pastStages = (due, t) => Object.fromEntries(STAGES.filter(([, d]) => stageAt({ due }, d) <= t).map(([k]) => [k, true]));
   const live = (i) => i.status === 'open';
+  const stale = (i, t) => i.status === 'proposed' && (t - (i.createdAt ?? 0) > PROPOSAL_TTL_MS || t > i.due + DAY); // unanswered for three days, or past its date
+  const fresh = (i, t) => i.status === 'proposed' && !stale(i, t);
 
   function add({ title, due, amount = '', sender = '', source = 'manual', mailId = '', status = 'open' }) {
     const items = read(), t = now();
-    const open = items.filter((i) => i.status === 'open' || i.status === 'proposed');
+    const open = items.filter((i) => i.status === 'open' || fresh(i, t));
     if (!clean(title, 60) || !Number.isFinite(due)) return { ok: false, reason: 'A deadline needs a title and a date.' };
-    if (status === 'proposed' ? items.filter((i) => i.status === 'proposed').length >= MAX_PROPOSED : open.length >= MAX_ITEMS) return { ok: false, reason: status === 'proposed' ? 'Too many unanswered proposals.' : `I keep at most ${MAX_ITEMS} open deadlines.` };
+    if (status === 'proposed' ? items.filter((i) => fresh(i, t)).length >= MAX_PROPOSED : open.length >= MAX_ITEMS) return { ok: false, reason: status === 'proposed' ? 'Too many unanswered proposals.' : `I keep at most ${MAX_ITEMS} open deadlines.` };
     if (items.some((i) => i.title.toLowerCase() === clean(title, 60).toLowerCase() && i.due === due && i.status !== 'ignored')) return { ok: false, duplicate: true, reason: 'I already have that one.' };
     if (mailId && items.some((i) => i.mailId === mailId)) return { ok: false, duplicate: true, reason: 'Already seen.' };
     const item = { id: `d${randomBytes(4).toString('hex')}`, title: clean(title, 60), due, source, status, createdAt: t, sent: status === 'open' ? pastStages(due, t) : {}, ...(amount ? { amount: clean(amount, 20) } : {}), ...(sender ? { sender: clean(sender, 40) } : {}), ...(mailId ? { mailId } : {}) };
@@ -138,7 +144,10 @@ export function createDeadlines({ file, now = Date.now } = {}) {
     add,
     list: (status) => read().filter((i) => !status || i.status === status).sort((a, b) => a.due - b.due),
     open: () => read().filter(live).sort((a, b) => a.due - b.due),
-    proposals: () => read().filter((i) => i.status === 'proposed').sort((a, b) => a.createdAt - b.createdAt),
+    proposals: (t = now()) => read().filter((i) => fresh(i, t)).sort((a, b) => a.createdAt - b.createdAt),
+    /** He was told about this one (announced or listed); "add it" / "ignore it" are about it for five minutes. */
+    announce(id) { const items = read(), i = items.find((x) => x.id === id); if (!i || i.status !== 'proposed') return false; i.announcedAt = now(); write(items); return true; },
+    announced(t = now()) { return read().filter((i) => fresh(i, t) && t - (i.announcedAt ?? -Infinity) <= ANSWER_WINDOW_MS).sort((a, b) => b.announcedAt - a.announcedAt)[0] ?? null; },
     /** Open items matching a few words: [{item, score}] best first (≥ 0.6 of the asked words). */
     find(title, statuses = ['open']) {
       const q = words(title); if (!q.length) return [];
@@ -171,14 +180,14 @@ export function createDeadlineCommands({ store, now = Date.now, userName = 'Inba
   let removing = null; // { until, id }
   const fmt = (i) => `${i.title} on ${dayName(i.due)}${i.amount ? ` (${i.amount})` : ''}`;
   const live = () => { if (removing && now() > removing.until) removing = null; return removing; };
-  const hasProposals = () => { try { return store.proposals().length > 0; } catch { return false; } };
+  const hasAnnounced = () => { try { return !!store.announced(); } catch { return false; } };
 
   return {
     matches(text) {
       const c = parseDeadlineCommand(text, now());
       if (c) {
-        if (c.kind === 'accept' || c.kind === 'ignore') return hasProposals();
-        if (c.kind === 'done' && !c.explicit) { try { return store.find(c.title).length > 0; } catch { return false; } } // "the build is paid" is only ours when a deadline has that name
+        if (c.kind === 'accept' || c.kind === 'ignore') return hasAnnounced();
+        if (c.kind === 'done' && !(c.explicit && c.paid)) { try { return store.find(c.title).length > 0; } catch { return false; } } // "the build is paid" and "mark call mom as done" are only ours when a deadline has that name
         return true;
       }
       const p = tidy(text).toLowerCase().replace(/['’]/g, '');
@@ -196,16 +205,21 @@ export function createDeadlineCommands({ store, now = Date.now, userName = 'Inba
           const r = store.add({ title: c.title, due: c.due, amount: c.amount });
           if (!r.ok) return { handled: true, say: r.duplicate ? `I already have ${c.title} on my list.` : r.reason };
           log('deadline', { added: true, source: 'manual' });
-          return { handled: true, say: `Noted: ${fmt(r.item)}. I will remind you a week before, two days before and on the day. I never pay anything myself.` };
+          const left = [['d7', 'a week before'], ['d2', 'two days before'], ['d0', 'on the day']].filter(([k]) => !r.item.sent?.[k]).map(([, w]) => w);
+          const plan = !left.length ? 'It is due today and past nine, so I will not remind you again, but I have it on the list.' : left.length === 3 ? 'I will remind you a week before, two days before and on the day.' : `I will remind you ${left.join(' and ')}.`;
+          return { handled: true, say: `Noted: ${fmt(r.item)}. ${plan} I never pay anything myself.` };
         }
         if (c.kind === 'list') {
           const open = store.open();
-          if (!open.length) return { handled: true, say: 'You have no deadlines on my list.' };
-          return { handled: true, say: `You have ${open.length} deadline${open.length === 1 ? '' : 's'}: ${open.slice(0, 4).map(fmt).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.` };
+          const prop = store.proposals()[0];
+          if (prop) store.announce(prop.id);
+          const tail = prop ? ` I also found ${fmt(prop)} in your mail; say add it or ignore it.` : '';
+          if (!open.length) return { handled: true, mail: !!prop, say: `You have no deadlines on my list.${tail}` };
+          return { handled: true, mail: !!prop || open.some((i) => i.source === 'mail'), say: `You have ${open.length} deadline${open.length === 1 ? '' : 's'}: ${open.slice(0, 4).map(fmt).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.${tail}` };
         }
         if (c.kind === 'done') {
           const hits = store.find(c.title);
-          if (!hits.length) return c.explicit ? { handled: true, say: `I have no open deadline called ${c.title}.` } : { handled: false };
+          if (!hits.length) return c.explicit && c.paid ? { handled: true, say: `I have no open deadline called ${c.title}.` } : { handled: false };
           if (hits.length > 1 && hits[0].score === hits[1].score) return { handled: true, say: `Which one: ${hits.slice(0, 3).map((h) => h.item.title).join(', ')}?` };
           store.setStatus(hits[0].item.id, 'paid');
           return { handled: true, say: `Marked ${hits[0].item.title} as done. I did not pay or check anything; that is your word.` };
@@ -217,11 +231,12 @@ export function createDeadlineCommands({ store, now = Date.now, userName = 'Inba
           return { handled: true, say: `That would delete ${hits[0].item.title}. Say yes to confirm.` };
         }
         if (c.kind === 'accept' || c.kind === 'ignore') {
-          const prop = store.proposals()[0];
+          const prop = store.announced();
           if (!prop) return { handled: false };
-          if (c.kind === 'accept') { store.setStatus(prop.id, 'open'); return { handled: true, say: `Added ${fmt(prop)}. ${store.proposals().length ? `${store.proposals().length} more to look at.` : ''}`.trim() }; }
-          store.setStatus(prop.id, 'ignored');
-          return { handled: true, say: `Ignored ${prop.title}. ${store.proposals().length ? `${store.proposals().length} more to look at.` : ''}`.trim() };
+          store.setStatus(prop.id, c.kind === 'accept' ? 'open' : 'ignored');
+          const next = store.proposals()[0];
+          if (next) store.announce(next.id); // so the next "add it" is about the one just named
+          return { handled: true, mail: true, say: `${c.kind === 'accept' ? 'Added' : 'Ignored'} ${c.kind === 'accept' ? fmt(prop) : prop.title}.${next ? ` Next: ${fmt(next)}. Say add it or ignore it.` : ''}` };
         }
       } catch { return { handled: true, say: `I could not do that with your deadlines just now, ${userName}.` }; }
       return { handled: false, command: c }; // scan and scanNow belong to the caller
@@ -235,7 +250,18 @@ export const MAIL_QUERY = 'newer_than:14d (bill OR invoice OR "payment due" OR "
 const KIND = /\b(invoice|bill|renewal|subscription|statement|payment)\b/i;
 const CUE = /\b(?:due(?: date)?(?: on| by|:)?|pay by|payable by|renew(?:s|al)?(?: on| date)?|expires?(?: on)?|autopay(?: on)?)\s*:?\s*([^.;\n]{3,40})/gi;
 const MONEY = /(?:amount due|total due|balance due|total|amount|pay|payment of)[^0-9$€£₪]{0,15}([$€£₪]\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|EUR|NIS|ILS|GBP))/i;
-const senderOf = (from) => { const f = String(from ?? ''); const name = /^\s*"?([^"<]{2,}?)"?\s*</.exec(f)?.[1] ?? /@([A-Za-z0-9.-]+)/.exec(f)?.[1]?.replace(/^(?:mail|email|billing|noreply|no-reply|info)\./i, '').split('.')[0] ?? f; return clean(name, 40); };
+/** A sender name that is safe to store and say: a few plain words, never a sentence, a link or a number-laden string. Anything else becomes the sender's domain name. */
+const plainWords = (s) => /^[\p{L} &.-]{2,24}$/u.test(s) && s.split(' ').length <= 3 && !/https?|www|\.(?:com|net|org)\b/i.test(s);
+const senderOf = (from) => {
+  const f = String(from ?? ''), addr = /<?\s*[\w.+-]+@([A-Za-z0-9.-]+)\s*>?/.exec(f);
+  if (!addr) return 'Mail';
+  const name = clean(/^\s*"?([^"<]*?)"?\s*</.exec(f)?.[1] ?? '', 80);
+  if (name && plainWords(name)) return name;
+  const labels = addr[1].toLowerCase().split('.').filter(Boolean);
+  while (labels.length > 2 && /^(?:mail|email|billing|noreply|no-reply|info|accounts?|notify|send)$/.test(labels[0])) labels.shift();
+  const dom = (labels.length > 1 ? labels[0] : labels[0] ?? '').replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 24).trim();
+  return dom || 'Mail';
+};
 /** Mail messages [{ id, from, subject, text }] → proposed deadlines [{ title, due, amount?, sender, mailId }]. Only these fields are taken; the text itself is dropped. */
 export function extractFromMail(messages, now = Date.now()) {
   const out = [], seen = new Set(), today = startOfDay(now);
@@ -256,13 +282,14 @@ export function extractFromMail(messages, now = Date.now()) {
 /** What a Gmail search tool returned (JSON, or text holding JSON) → [{ id, from, subject, text }]. Anything unreadable → []. */
 export function parseMailOut(out) {
   let v = out;
+  if (v && typeof v === 'object' && !Array.isArray(v) && Array.isArray(v.content)) v = v.content.filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n');
   if (typeof v === 'object' && v && !Array.isArray(v) && typeof v.text === 'string') v = v.text;
   if (typeof v === 'string') { const i = v.search(/[[{]/); try { v = JSON.parse(i >= 0 ? v.slice(i) : v); } catch { return []; } }
   const list = Array.isArray(v) ? v : Array.isArray(v?.threads) ? v.threads : Array.isArray(v?.messages) ? v.messages : Array.isArray(v?.items) ? v.items : [];
   const hdr = (x, n) => x?.headers?.find?.((h) => String(h.name).toLowerCase() === n)?.value;
-  return list.flatMap((t) => {
-    const msgs = Array.isArray(t?.messages) && t.messages.length ? t.messages : [t];
-    return msgs.slice(0, 1).map((x) => ({ id: String(x.id ?? x.threadId ?? t.id ?? ''), from: String(x.from ?? x.sender ?? hdr(x, 'from') ?? t.from ?? ''), subject: String(x.subject ?? hdr(x, 'subject') ?? t.subject ?? ''), text: String(x.snippet ?? x.body ?? x.text ?? t.snippet ?? '') }));
+  return list.filter((t) => t && typeof t === 'object').flatMap((t) => {
+    const msgs = (Array.isArray(t.messages) ? t.messages : []).filter((x) => x && typeof x === 'object'), pick = msgs.length ? msgs : Array.isArray(t.messages) ? [] : [t];
+    return pick.slice(0, 1).map((x) => ({ id: String(x.id ?? x.threadId ?? t.id ?? ''), from: String(x.from ?? x.sender ?? hdr(x, 'from') ?? t.from ?? ''), subject: String(x.subject ?? hdr(x, 'subject') ?? t.subject ?? ''), text: String(x.snippet ?? x.body ?? x.text ?? t.snippet ?? '') }));
   }).filter((m) => m.id);
 }
 /** Reads recent bill-like mail with a READ-ONLY Gmail tool (a name that starts with search/list/get, never one marked not read-only).
