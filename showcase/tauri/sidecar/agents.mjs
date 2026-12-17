@@ -328,7 +328,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const newId = () => { for (;;) { const id = `a${Math.random().toString(36).slice(2, 5)}`; if (!agents.has(id)) return id; } };
   const actionsOff = 'File edits and commands are switched off, and agents need them. Tell the user to turn on "Allow File Edits & Commands" if they want one.';
 
-  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, scheduled = false, mission = null } = {}) {
+  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, scheduled = false, mission = null, origin: givenOrigin = null } = {}) {
     await loaded;
     // A specialist from the crew: its type, its role in front of the brief, and the model picked for it.
     const inherited = !subagent && cont ? agents.get(String(cont))?.sub : null; // a continued run stays with its specialist (if still on the crew)
@@ -369,7 +369,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
     if (cont) { if (mission) a.mission = mission; else delete a.mission; }
-    if (config.originOf?.() === 'phone') a.origin = 'phone'; // a phone text continued it: its asks are never auto-approved (it stays marked)
+    if (config.originOf?.() === 'phone' || givenOrigin === 'phone') a.origin = 'phone'; // a phone text (or a phone-started mission or job) started or continued it: its asks are never auto-approved (it stays marked)
     a.returns = returnsOf(a);
     Object.assign(a, { hasPlan: false, doing: null, state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
     // A model that can't see images (a text-only subagent) gets the pictures as files only.

@@ -66,7 +66,7 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
   // available(agentId) -> { ok, until? } } so a limited model is skipped per model and, when none is left, the mission pauses instead of failing step by step.
   const par = () => Math.max(1, Math.min(ORCH.parallel, Number(parallel()) || 1));
   /** run(objective, { missionId, taskId, signal, onProgress, budget: { plannerCalls = 3, launches, stepMs }, facts, workspace }) -> Outcome */
-  async function run(objective, { missionId = 'm-0', taskId = null, signal: outer, onProgress, budget = {}, facts = [], workspace = '' } = {}) {
+  async function run(objective, { missionId = 'm-0', taskId = null, signal: outer, onProgress, budget = {}, facts = [], workspace = '', origin = null } = {}) {
     const maxPlanner = budget.plannerCalls ?? 3;
     const maxLaunches = Math.min(ORCH.launches, budget.launches ?? ORCH.launches);
     const stepMs = budget.stepMs ?? ORCH.stepMs;
@@ -149,8 +149,8 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
           if (launches >= maxLaunches) throw new LaunchCap();
           if (now() - since > stepMs) throw new Error('No agent slot became free in time.');
           if (live.size >= par() || agents.running() >= GLOBAL_CAP) { await nextEnd(); continue; }
-          let a;
-          try { a = await agents.start(args); } catch (e) {
+          let a; // every agent of a phone-started mission is phone-origin (steps, reviewer, rework, retries)
+          try { a = await agents.start(origin === 'phone' ? { ...args, origin: 'phone' } : args); } catch (e) {
             if (BUSY.test(String(e?.message ?? e))) { await nextEnd(); continue; } // the cap, not a failure: not an attempt
             throw e;
           }

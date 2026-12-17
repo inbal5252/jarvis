@@ -943,6 +943,7 @@ function deliverMission(state) {
 }
 const tokenCarries = new Map(); // mission id -> createTokenCarry()
 const missions = createMissions({
+  originOf: () => phoneGate.origin(),
   orchestrator, approvals, startTask, logEvent, finishTask, deliver: deliverMission,
   // What the mission is doing now (step i of n, what its agent is doing) goes to the capsule and the agents' panel; its end too, in full.
   onStatus: (e) => ui({ kind: 'work', ...e }),

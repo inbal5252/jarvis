@@ -164,7 +164,7 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
 
   // unattended: a scheduled run with nobody there. It is never asked and never granted a class; whatever would have needed a
   // yes is refused and kept in held(), so it can be reported when Inbal is back. (Capped, no duplicates.)
-  const begin = (missionId, { unattended = false } = {}) => { live.set(missionId, { classes: new Map(), unattended: !!unattended, held: [] }); };
+  const begin = (missionId, { unattended = false, origin = null } = {}) => { live.set(missionId, { classes: new Map(), unattended: !!unattended, held: [], origin: origin === 'phone' ? 'phone' : null }); };
   const held = (missionId) => (live.get(missionId)?.held ?? []).map((h) => ({ ...h }));
   const hold = (st, cls, question) => {
     const q = String(question ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
@@ -207,8 +207,9 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
    *  skipAllow never turns a classed ask or an `always` ask into an automatic yes. (Two asks for the same new class at the
    *  same moment each ask; that is rare and errs towards asking.) */
   async function decide(missionId, { question = '', always = false, once = false, skipAllow = false, phone = false, command, reason } = {}, signal) {
-    if (phone) skipAllow = false; // a mission a phone text started: no automatic yes, and the user's switched-off classes below still ask
     const st = live.get(missionId);
+    if (st?.origin === 'phone') phone = true; // the mission itself was started by a phone text (recorded then), whoever asks later
+    if (phone) skipAllow = false; // a mission a phone text started: no automatic yes, and the user's switched-off classes below still ask
     if (!st || signal?.aborted) return false;
     // once: the tool itself says this is one fill (type_in_window): classless, asked every time, never a grant, whatever the text says.
     const { cls, clipped } = once ? { cls: null, clipped: false } : classify(question, { command, reason });
