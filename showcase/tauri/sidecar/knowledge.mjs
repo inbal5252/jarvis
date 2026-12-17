@@ -139,9 +139,14 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
     /** Removes the item and its embedding. */
     async forget(id) { return drop([id]) > 0; },
 
-    async search(query, { mode = 'auto', workspaceId, limit = 8 } = {}) {
-      const pool = items().filter((r) => visible(r.ws, scope(workspaceId)));
-      const hit = (r, score) => ({ id: r.id, text: r.text, source: r.source, score });
+    /** Items of one source (the quick notes are source 'note'), newest first: [{ id, text, source, tags, at }]. */
+    async list({ source, limit = 200 } = {}) {
+      return items().filter((r) => (!source || r.source === source)).sort((x, y) => y.at - x.at).slice(0, limit).map((r) => ({ id: r.id, text: r.text, source: r.source, tags: r.tags ?? [], at: r.at }));
+    },
+
+    async search(query, { mode = 'auto', workspaceId, limit = 8, source } = {}) {
+      const pool = items().filter((r) => visible(r.ws, scope(workspaceId)) && (!source || r.source === source));
+      const hit = (r, score) => ({ id: r.id, text: r.text, source: r.source, score, at: r.at });
       const byKeyword = (note) => {
         const q = wordsOf(query);
         const hits = pool.map((r) => [r, keywordScore(q, `${r.text} ${r.source} ${(r.tags ?? []).join(' ')}`)]).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1] || b[0].at - a[0].at).slice(0, limit).map(([r, s]) => hit(r, s));

@@ -38,6 +38,7 @@ import {
   touchFacts, forDisk, forProvider, isUserRequest, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, readSessions, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
+import { createCapture, parseNoteCommand } from './capture.mjs';
 import { createConvSearch } from './convsearch.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { createProactive, levelOf, parseProactiveCommand, readTodayEvents, briefingFacts, stepLevel } from './proactive.mjs';
@@ -944,6 +945,31 @@ const missions = createMissions({
   },
 });
 const missionLine = () => { try { const t = missions.liveText(); return t ? `- ${t}\n` : ''; } catch { return ''; } };
+// Quick capture (capture.mjs): "note this: ...", "what did I note about X", "list my notes", "delete that note" are answered here from the saved
+// notes, never by the model. The confirmation is spoken (or typed back in the chat); a Live session shows it as a bubble only. Never logs the words.
+const capture = createCapture({ knowledge, userName, front: async () => (await frontData())?.app ?? null, project: () => wsId(), log: (k, v) => logLine(k, v) });
+// The exchange goes into the saved chat so the Chat tab shows it (not while a turn is running, and not for Live, which saves its own turn).
+function localTurn(user, reply) {
+  if (!session || busy) return;
+  session.messages.push({ role: 'user', content: `[${stampNow()}] ${user}`, provenance: { kind: 'local' } }, { role: 'assistant', content: [{ type: 'text', text: reply }], provenance: { kind: 'local' } });
+  session.lastActiveAt = Date.now(); agent = null;
+  try { saveSession(session); } catch { /* the reply was still given */ }
+  panel();
+}
+function captureRoute(text, { textOnly = false, live: inLive = false } = {}) {
+  try {
+    const t = String(text ?? '');
+    if (!capture.matches(t)) return false;
+    // A bare yes or no belongs to a waiting question or mission approval first.
+    if (!parseNoteCommand(t) && (pending.size > 0 || missions.awaitingApproval())) return false;
+    void capture.handle(t).then((r) => {
+      if (!r.handled) return;
+      if (inLive) say(r.say, 'happy'); else if (textOnly) say(r.say, 'happy'); else speakLine(r.say, 'happy');
+      if (!inLive) localTurn(r.record ?? t, r.say);
+    }).catch(() => { say('I could not do that with your notes just now.', 'concerned'); });
+    return true;
+  } catch { return false; }
+}
 // Voice: "stop the mission" (the whole utterance) stops it; anything else carries on as normal.
 function missionStopByVoice(text) {
   try { if (isMissionStop(text) && missions.stop('voice')) { speakLine('Stopping the mission.', 'concerned'); return true; } } catch { /* fall through to the normal flow */ }
@@ -969,6 +995,7 @@ function liveHeardHook(heard) {
     if (!h) return;
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
     if (proactiveByVoice(h)) return;
+    if (captureRoute(h, { live: true })) return; // "note this: ..." said to a Live model: saved here (the Live model hears it too)
     if (isBriefingRequest(h)) { void briefNow({ byVoice: true }); return; } // "give me my briefing" said to a Live model: its transcript is the only place the words are seen
     if (missions.awaitingApproval()) voiceAsks.answer(h);
   } catch { /* never breaks the turn */ }
@@ -1378,6 +1405,7 @@ let credsBaseUrl;
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false } = {}) {
+  if (!news && !note && !listenAfter && captureRoute(text, { textOnly })) return running; // a note phrase is answered here, never by the model
   if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
