@@ -39,6 +39,7 @@ import {
 } from './store.mjs';
 import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
 import { createCapture, parseNoteCommand } from './capture.mjs';
+import { createDeadlineCommands, createDeadlines, extractFromMail, parseDeadlineCommand, readBillMail, scanDue } from './deadlines.mjs';
 import { buildWrapUp, dayKey, isWrapUpRequest, parseWrapTime, wrapTimeText, wrapUpDue } from './wrapup.mjs';
 import { createFocusQuiet, focusEventNow, parseFocusCommand, summaryLine } from './focusblock.mjs';
 import { createConvSearch } from './convsearch.mjs';
@@ -1004,7 +1005,56 @@ function focusRoute(text, opts = {}) {
 }
 // The evening wrap-up (wrapup.mjs): "wrap up my day" is answered now from read-only facts (no model call) and is never kept as a reminder or a job.
 // The timed one (default 21:00, Routines) goes out through the suggestion path: a chip and a notification, read aloud only when he is there and it is quiet.
-const wrapDeadlines = () => [];
+const deadlineStore = createDeadlines({ file: path.join(DATA_DIR, 'deadlines.json') });
+const deadlineCmd = createDeadlineCommands({ store: deadlineStore, userName, log: (k, v) => logLine(k, v) });
+const wrapDeadlines = () => deadlineStore.forWrap();
+const gmailThere = () => { try { return mcp.status().some((s) => s.enabled && /gmail/i.test(`${s.name} ${s.url ?? ''}`)); } catch { return false; } };
+// Deadlines and bills (deadlines.mjs): "my car insurance is due on March 3", "mark it paid", "add it" / "ignore it" for what a mail scan proposed. Voice only for done;
+// nothing is ever paid, sent or opened. The scan is a read-only Gmail search at most every 6 hours and only when he turned it on.
+function deadlineRoute(text, opts = {}) {
+  try {
+    const t = String(text ?? '');
+    if (!deadlineCmd.matches(t)) return false;
+    if (!parseDeadlineCommand(t) && (pending.size > 0 || missions.awaitingApproval())) return false; // a bare yes or no belongs to a waiting question first
+    void deadlineCmd.handle(t).then((r) => {
+      if (r.handled) return deliverLocal(t, r.say, opts);
+      const c = r.command;
+      if (c?.kind === 'scan') {
+        config.deadlineScan = !!c.on; saveConfig(); panel();
+        deliverLocal(t, c.on ? `Bill scanning is on. I read only recent mail in Gmail, at most every six hours, and I ask before adding anything.${gmailThere() ? '' : ' Gmail is not connected yet, so nothing is scanned until it is.'}` : 'Bill scanning is off.', opts);
+      } else if (c?.kind === 'scanNow') {
+        if (!config.deadlineScan) deliverLocal(t, 'Bill scanning is off. Say turn on bill scanning, or switch it on in the Routines settings.', opts);
+        else if (!scanDue({ on: true, lastAt: config.deadlineScanAt })) deliverLocal(t, `I looked at your mail ${Math.max(1, Math.round((Date.now() - config.deadlineScanAt) / 60_000))} minutes ago; I look at most every six hours.`, opts);
+        else { deliverLocal(t, 'Looking through your recent mail for bills.', opts); void deadlineScanTick(); }
+      }
+    }).catch(() => { say('I could not do that with your deadlines just now.', 'concerned'); });
+    return true;
+  } catch { return false; }
+}
+// Reminders (a week before, two days before, the day): one a minute at most, through the suggestion path (chip, notification, read aloud when quiet); not in a focus block.
+async function deadlineTick() {
+  if (busy || queued || loggingIn || onboarding || intro || !config.onboarded || focusQuiet.active()) return;
+  const d = deadlineStore.due(Date.now());
+  if (!d) return;
+  if (suggestions.deliver({ id: `deadline:${d.item.id}:${d.stage}`, text: d.text, task: null }, { live: live.on, quiet: !voiceBusy && !saidPending && !autoTurn })) deadlineStore.markSent(d.item.id, d.stages);
+}
+setInterval(() => deadlineTick().catch(() => {}), 60_000).unref?.();
+let deadlineScanning = false;
+async function deadlineScanTick() {
+  if (deadlineScanning || !config.onboarded || onboarding || !config.deadlineScan) return;
+  if (!scanDue({ on: config.deadlineScan, lastAt: config.deadlineScanAt })) return;
+  if (!gmailThere()) return;
+  deadlineScanning = true;
+  try {
+    config.deadlineScanAt = Date.now(); saveConfig(); // first: a failure or a crash still waits the full gap
+    const r = await readBillMail(mcp);
+    if (r.state !== 'ok') { logLine('deadlinescan', { state: r.state }); return; }
+    const found = extractFromMail(r.messages, Date.now()), added = found.filter((f) => deadlineStore.add({ ...f, source: 'mail', status: 'proposed' }).ok);
+    logLine('deadlinescan', { state: 'ok', read: r.messages.length, found: found.length, added: added.length });
+    if (added.length) suggestions.deliver({ id: `deadlinefound:${Date.now()}`, text: `I found ${added.length === 1 ? 'a possible bill' : `${added.length} possible bills`} in your mail: ${added[0].title} on ${new Date(added[0].due).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}${added[0].amount ? ` (${added[0].amount})` : ''}. Say add it, or ignore it.`, task: null }, { live: live.on, quiet: !voiceBusy && !saidPending && !autoTurn });
+  } catch { logLine('deadlinescan', { state: 'error' }); } finally { deadlineScanning = false; }
+}
+setInterval(() => deadlineScanTick().catch(() => {}), 10 * 60_000).unref?.();
 async function wrapContext() {
   const now = Date.now(), d = new Date(now);
   const tomorrow = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
@@ -1066,6 +1116,7 @@ function liveHeardHook(heard) {
     if (!h) return;
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
     if (proactiveByVoice(h)) return;
+    if (deadlineRoute(h, { live: true })) return; // "my rent is due on the 1st" said to a Live model
     if (wrapRoute(h, { live: true })) return; // "wrap up my day" said to a Live model
     if (focusRoute(h, { live: true })) return; // "focus for 45 minutes" said to a Live model
     if (captureRoute(h, { live: true })) return; // "note this: ..." said to a Live model: saved here (the Live model hears it too)
@@ -1478,7 +1529,7 @@ let credsBaseUrl;
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false } = {}) {
-  if (!news && !note && !listenAfter && (captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
+  if (!news && !note && !listenAfter && (captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
   if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
@@ -3031,7 +3082,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, approvalsOff: (Array.isArray(config.approvalsOff) ? config.approvalsOff : []).filter((c) => ACTION_CLASSES.includes(c)), missionScreen: config.missionScreen !== false, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, proactive: { level: levelOf(config.proactiveLevel) }, brief: { wrap: { on: config.wrapUp !== false, time: wrapTimeText(config.wrapTime) }, on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, approvalsOff: (Array.isArray(config.approvalsOff) ? config.approvalsOff : []).filter((c) => ACTION_CLASSES.includes(c)), missionScreen: config.missionScreen !== false, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, proactive: { level: levelOf(config.proactiveLevel) }, brief: { deadlines: { scan: !!config.deadlineScan, open: deadlineStore.open().length, proposed: deadlineStore.proposals().length }, wrap: { on: config.wrapUp !== false, time: wrapTimeText(config.wrapTime) }, on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     jarvisUpdate: jarvisUpdate.view(),
@@ -3396,6 +3447,7 @@ async function onMenu(id, via) {
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id.startsWith('proactive:') && /^\d{1,2}$/.test(id.slice(10))) { config.proactiveLevel = levelOf(id.slice(10)); saveConfig(); menu(); }
+  else if (id === 'deadlinescan') { config.deadlineScan = !config.deadlineScan; saveConfig(); menu(); if (config.deadlineScan && !gmailThere()) panelNote('Gmail is not connected yet, so nothing is scanned until it is.'); }
   else if (id === 'wrapup') { config.wrapUp = config.wrapUp === false; saveConfig(); menu(); }
   else if (id.startsWith('wraptime:') && parseWrapTime(id.slice(9)) != null) { config.wrapTime = wrapTimeText(id.slice(9)); saveConfig(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }

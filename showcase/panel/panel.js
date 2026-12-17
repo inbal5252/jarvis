@@ -1207,6 +1207,7 @@
         state.brief?.on ? briefTimeRow() : null,
         state.brief?.wrap ? toggle('Evening wrap-up', 'What got done, tomorrow, and what is due, once in the evening.', state.brief.wrap.on, () => act('wrapup'), 'wrapup') : null,
         state.brief?.wrap?.on ? wrapTimeRow() : null,
+        state.brief?.deadlines ? toggle('Find bills in my mail', `Reads recent Gmail, at most every 6 hours, and asks before adding a deadline. Nothing is paid or opened.${state.brief.deadlines.open ? ` ${state.brief.deadlines.open} on my list.` : ''}`, state.brief.deadlines.scan, () => act('deadlinescan'), 'deadlinescan') : null,
         state.brief?.on ? homeLocRow() : null,
         state.brief?.on && state.brief.canTodoist ? toggle('Include Todoist', 'I open Todoist to read tasks. Stay signed in.', state.brief.todoist, () => act('brieftodoist'), 'brieftodoist') : null,
         f ? el('div', { className: 'setting' },
