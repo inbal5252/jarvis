@@ -58,7 +58,7 @@ function rig(over = {}) {
     runTurn: over.runTurn ?? (async (text, ctx) => { turns.push({ text, ctx }); return { reply: 'Okay.', failed: false }; }),
     now: () => t, rand: (min, max) => { const v = over.rand ? over.rand(min, max) : min + (codes.length * 7919 + 1234) % (max - min); codes.push(v); return v; },
     tell: (s) => told.push(s), log: (k, d) => logs.push([k, d]),
-    focus: over.focus ?? { hold: () => false, until: () => 0 },
+    focus: over.focus ?? { hold: () => false, until: () => 0 }, minPollMs: over.minPollMs ?? 0,
   });
   const text = (from, body, extra = {}) => { inboxQ.push({ rowid: ++rowid, handle: from, text: body, at: t, ...extra }); };
   const advance = (ms) => { t += ms; };
@@ -349,6 +349,49 @@ const toOnly = (r, who) => r.sent.every((s) => s.address === who);
     r.text(PAIRED, '1234'); await r.phone.poll(); await r.settle();
     assert.ok(!/Allowed/.test(r.sent.map((s) => s.text).join(' ')));
   }
+}
+
+
+// ---- I3: outside the pairing window only the paired thread is queried; polling is rate-limited and backs off on trouble
+{
+  const calls = [];
+  const inbox = { readNew: async (o) => { calls.push(o); return { ok: true, messages: [] }; }, maxRowId: async () => ({ ok: true, id: 100 }) };
+  const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 }, inbox });
+  await r.phone.poll();
+  assert.equal(calls.at(-1).handle, PAIRED, 'a paired phone: only its own thread is read');
+  const s = await r.phone.startPairing();
+  await r.phone.poll();
+  assert.equal(calls.at(-1).handle, undefined, 'while a pairing code is live a new sender has to be seen');
+  r.phone.cancelPairing();
+  await r.phone.poll();
+  assert.equal(calls.at(-1).handle, PAIRED, 'and it goes back to the one thread when the pairing ends');
+}
+{
+  const sql = [];
+  const rd = P.createInboxReader({ exec: async (c, a, input) => { sql.push(input); return { code: 0, stdout: '[]', stderr: '' }; }, platform: 'darwin', home: '/h', stat: () => ({}) });
+  await rd.readNew({ after: 5, handle: PAIRED });
+  assert.match(sql.at(-1), /AND h\.id = '\+15550100199' /);
+  await rd.readNew({ after: 5, handle: "o'brien@example.com" });
+  assert.match(sql.at(-1), /AND h\.id = 'o''brien@example\.com' /, 'a quote is doubled');
+  const n = sql.length;
+  const bad = await rd.readNew({ after: 5, handle: "x' OR '1'='1" });
+  assert.equal(bad.ok, false); assert.equal(sql.length, n, 'a handle that is not a phone number or an email never reaches sqlite');
+  await rd.readNew({ after: 5 });
+  assert.ok(!/AND h\.id = /.test(sql.at(-1)), 'no handle asked for: the pairing-time query');
+}
+{ // throttled: back-to-back polls read once; trouble backs off 10 s, 20 s, 40 s ... up to two minutes, and clears on success
+  let reads = 0, fail = true;
+  const inbox = { readNew: async () => { reads++; return fail ? { ok: false, canRead: true, reason: 'no' } : { ok: true, messages: [] }; }, maxRowId: async () => ({ ok: true, id: 100 }) };
+  const r = rig({ cfg: { phoneHandle: PAIRED, phoneOn: true, phoneCursor: 100 }, inbox, minPollMs: 3000 });
+  await r.phone.poll(); await r.phone.poll(); assert.equal(reads, 1, 'a second poll in the same moment is skipped');
+  r.advance(5000); await r.phone.poll(); assert.equal(reads, 1, 'after a failure it waits 10 seconds');
+  r.advance(6000); await r.phone.poll(); assert.equal(reads, 2);
+  r.advance(15_000); await r.phone.poll(); assert.equal(reads, 2, 'the second failure waits 20 seconds');
+  r.advance(6000); await r.phone.poll(); assert.equal(reads, 3);
+  for (let i = 0; i < 10; i++) { r.advance(121_000); await r.phone.poll(); }
+  assert.equal(reads, 13, 'never more than two minutes apart');
+  fail = false; r.advance(121_000); await r.phone.poll(); r.advance(3001); await r.phone.poll();
+  assert.equal(reads, 15, 'back to every few seconds once it works');
 }
 
 // ---- the kill switch

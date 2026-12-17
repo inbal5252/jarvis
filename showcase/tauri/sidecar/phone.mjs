@@ -118,7 +118,7 @@ export function wrapPhoneText(text, name = 'Inbal') {
 export const isUrgentText = (t) => /^\s*(?:urgent\b|!!)/i.test(String(t ?? ''));
 
 // ---- the chat.db reader (macOS only; tests give a fake exec). Read-only; only 1:1 iMessage chats; the cursor is a checked integer.
-const SELECT = (after, limit, reactions) => `SELECT m.ROWID AS id, h.id AS handle, m.text AS text, hex(m.attributedBody) AS ab, m.date AS d FROM message m JOIN handle h ON h.ROWID = m.handle_id JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id WHERE m.ROWID > ${after} AND m.is_from_me = 0 AND h.service = 'iMessage' AND c.chat_identifier = h.id AND c.style = 45 ${reactions ? 'AND (m.associated_message_type IS NULL OR m.associated_message_type = 0) ' : ''}AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL) ORDER BY m.ROWID ASC LIMIT ${limit};\n`;
+const SELECT = (after, limit, reactions, handle) => `SELECT m.ROWID AS id, h.id AS handle, m.text AS text, hex(m.attributedBody) AS ab, m.date AS d FROM message m JOIN handle h ON h.ROWID = m.handle_id JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id WHERE m.ROWID > ${after} AND m.is_from_me = 0 AND h.service = 'iMessage' AND c.chat_identifier = h.id AND c.style = 45 ${handle ? `AND h.id = '${handle.replace(/'/g, "''")}' ` : ''}${reactions ? 'AND (m.associated_message_type IS NULL OR m.associated_message_type = 0) ' : ''}AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL) ORDER BY m.ROWID ASC LIMIT ${limit};\n`;
 const DENIED = /authorization denied|not authorized|not permitted|permission denied|unable to open/i;
 const toMs = (d) => Math.round((d > 1e12 ? d / 1e9 : d) + 978307200) * 1000;
 export function createInboxReader({ exec = runInput, platform = process.platform, home = process.env.HOME, stat = statSync } = {}) {
@@ -132,12 +132,15 @@ export function createInboxReader({ exec = runInput, platform = process.platform
     return r;
   };
   return {
-    async readNew({ after = 0, limit = 50 } = {}) {
+    /** handle: only that sender's thread (a checked phone number or email, quotes doubled); left out, every sender's (only while a pairing code is live). */
+    async readNew({ after = 0, limit = 50, handle } = {}) {
       const bad = open(); if (bad) return bad;
+      const only = handle === undefined ? null : normHandle(handle);
+      if (handle !== undefined && !only) return { ok: false, canRead: true, reason: "That isn't a phone number or an email I can read." };
       const a = Number.isSafeInteger(Number(after)) && Number(after) >= 0 ? Number(after) : 0;
       const n = Math.max(1, Math.min(50, Math.floor(Number(limit)) || 50));
-      let r = await query(SELECT(a, n, true));
-      if (r.code !== 0 && /no such column/i.test(r.stderr)) r = await query(SELECT(a, n, false)); // an older macOS without the reaction column
+      let r = await query(SELECT(a, n, true, only));
+      if (r.code !== 0 && /no such column/i.test(r.stderr)) r = await query(SELECT(a, n, false, only)); // an older macOS without the reaction column
       if (r.code !== 0) return DENIED.test(r.stderr) ? { ok: false, canRead: false, reason: FDA_REASON } : { ok: false, canRead: true, reason: "I couldn't read your texts." };
       let rows; try { rows = JSON.parse(String(r.stdout).trim() || '[]'); } catch { return { ok: false, canRead: true, reason: "I couldn't read your texts." }; }
       const messages = rows.map((x) => {
@@ -165,12 +168,13 @@ const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minu
  *   inbox: createInboxReader(); send({ address, text, service }) -> { sent }; runTurn(wrappedText, ctx) -> { reply, failed } with ctx = { grants: Set, challenges, origin }
  *   tell(text): a line for Inbal at the Mac; focus: { hold(item) -> true while a focus block holds it, until() -> ms }
  */
-export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = Date.now, rand = (a, b) => crypto.randomInt(a, b), tell = () => {}, log = () => {}, focus = { hold: () => false, until: () => 0 } }) {
+export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = Date.now, rand = (a, b) => crypto.randomInt(a, b), tell = () => {}, log = () => {}, focus = { hold: () => false, until: () => 0 }, minPollMs = 3000 }) {
   const cfg = () => getConfig() ?? {};
   const handle = () => normHandle(cfg().phoneHandle);
   const isOn = () => cfg().phoneOn !== false;
   const note = (event, data = {}) => { try { log('phone', { event, ...data }); } catch { /* logging never breaks a text */ } };
 
+  let nextPollAt = 0, fails = 0;
   let pairing = null, canRead = null, fdaTold = false, polling = false, limitNotified = false, queueNotified = false, focusNoted = 0, queued = 0, chain = Promise.resolve();
   const pending = new Map(); // code -> { question, display, origin, expires }
   let badCodes = [], held = [];
@@ -362,8 +366,9 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
     },
     /** One read of new texts; call every few seconds. Cheap when nothing is paired or pairing. */
     async poll() {
-      if (polling) return { ok: true, skipped: true };
+      if (polling || now() < nextPollAt) return { ok: true, skipped: true };
       polling = true;
+      let ok = true;
       try {
         if (pairing && now() >= pairing.expiresAt) pairing = null;
         const to = handle();
@@ -372,12 +377,13 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
         let c = cfg();
         if (c.phoneCursor == null) {
           const m = await inbox.maxRowId();
-          if (!m.ok) { if (m.canRead === false) { canRead = false; if (!fdaTold) { fdaTold = true; tell(m.reason); } } return { ok: false, canRead: m.canRead !== false, reason: m.reason }; }
+          if (!m.ok) { ok = false; if (m.canRead === false) { canRead = false; if (!fdaTold) { fdaTold = true; tell(m.reason); } } return { ok: false, canRead: m.canRead !== false, reason: m.reason }; }
           setConfig({ phoneCursor: m.id, phoneLastPoll: now() });
           return { ok: true, started: true };
         }
-        const r = await inbox.readNew({ after: c.phoneCursor });
+        const r = await inbox.readNew({ after: c.phoneCursor, ...(to && !(pairing && now() < pairing.expiresAt) ? { handle: to } : {}) });
         if (!r.ok) {
+          ok = false;
           if (r.canRead === false) { canRead = false; if (!fdaTold) { fdaTold = true; tell(r.reason); } }
           return { ok: false, canRead: r.canRead !== false, reason: r.reason };
         }
@@ -394,7 +400,7 @@ export function createPhone({ getConfig, setConfig, inbox, send, runTurn, now = 
           await out(handle(), `I was offline, back now. I didn't act on ${ctx.stale.length} older text${ctx.stale.length === 1 ? '' : 's'}${Number.isFinite(oldest) ? ` (the oldest from ${hhmm(oldest)})` : ''}, in case they're out of date. Send again if you still want ${ctx.stale.length === 1 ? 'it' : 'them'}.`);
         }
         return { ok: true, read: (r.messages ?? []).length };
-      } finally { polling = false; }
+      } finally { polling = false; fails = ok ? 0 : fails + 1; nextPollAt = now() + (ok ? minPollMs : Math.min(120_000, 10_000 * 2 ** (fails - 1))); }
     },
   };
 }
