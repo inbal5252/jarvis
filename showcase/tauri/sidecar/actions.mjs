@@ -223,8 +223,11 @@ export async function pasteInto({ read, key, text }) {
 }
 
 /** The arguments for macOS `open`: a link or path (optionally in an app, or revealed in Finder with -R), or an app by name. */
+// Text files go to the default text editor (TextEdit): plain `open` sends .md to whatever claims it, on this Mac Xcode.
+const TEXT_EXT = /\.(md|markdown|txt|json|csv|log|ya?ml|toml)$/i;
 export function macOpenArgs({ isUrl, isPath, reveal, app, target, expanded }) {
   if (reveal && isPath) return ['-R', expanded];
+  if (isPath && !app && !isUrl && TEXT_EXT.test(String(expanded))) return ['-t', expanded];
   const inApp = app && (isUrl || isPath) ? ['-a', String(app)] : [];
   return isUrl || isPath ? [...inApp, isPath ? expanded : target] : ['-a', target];
 }
@@ -237,3 +240,6 @@ export function isRetryWords(words) {
   const w = t.split(' ');
   return w.length <= 8 && w.every((x) => RETRY_WORDS.has(x));
 }
+
+/** The `open` arguments for something an agent or tile opens: a link as it is, a file by macOpenArgs (text files in the text editor). */
+export const openArgsFor = (p) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(String(p)) ? [String(p)] : macOpenArgs({ isUrl: false, isPath: true, reveal: false, target: p, expanded: String(p) }));
