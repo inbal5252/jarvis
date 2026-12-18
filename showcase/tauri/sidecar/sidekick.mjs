@@ -342,7 +342,9 @@ const BEAT_DIR = path.join(DATA_DIR, 'beats');
 // Gemini Live models (text in, their own voice out): one socket for the chat, the key read as the Gemini voice reads it.
 // While the camera is on, its frames go into the session (at most one a second, livetools/camera sample: no wake of the idle timer);
 // the owner talking over the model stops what is playing.
+let canReuseShotNow = () => false; // set once the tools exist
 const liveChat = createLiveChat({
+  canReuseShot: () => canReuseShotNow(),
   getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data),
   frames: { on: () => camera.on, frame: async () => { const i = await camera.sample(); return i ? { mimeType: i.mediaType, data: i.data } : null; } },
   onInterrupt: () => speech.stop(),
@@ -784,7 +786,7 @@ const instinct = createInstinct({
   sendIMessage: createIMessageSender(), readMessages: createChatDbReader(), history: (type, data) => logCurrent(type, data),
   approve: async (_id, question) => { const v = await ask({ placeholder: `${question} Allow?`, choices: ['Allow', "Don't allow"], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
 });
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn } = createTools({
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn, canReuseShot } = createTools({
   knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp || phoneGate.suspicious() }),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null, // the voice phrase route works without it (focusRoute)
   firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext(), poll: (o) => ctxAware.poll(o) },
@@ -821,6 +823,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink
     return c?.accessToken ? { apiKey: c.accessToken, baseUrl: c.baseUrl } : null;
   },
 });
+canReuseShotNow = canReuseShot;
 coachShotFn = coachShot; frontFn = frontData;
 // Context awareness (context.mjs): polls the front window cheaply, privately and only while the setting is on.
 const ctxAware = createContext({

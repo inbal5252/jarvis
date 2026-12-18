@@ -79,3 +79,12 @@ export function readProblem(read, windowId, turn) {
   if (read.turn !== turn) return `The read_window list: ${OLD_LOOK}`;
   return null;
 }
+
+export const SHOT_REUSE_MS = 30_000, SCREEN_SHOT_REUSE_MS = 10_000;
+/** Whether a screenshot from an earlier request may serve this one: mapped, nothing clicked since, and young. A window shot
+ *  lives 30 s (the window's bounds are re-checked when a point is mapped); a whole-screen one, with no such check, 10 s. */
+export function reusableShot(shot, now, turn) {
+  if (!shot || shot.unmapped || shot.used || !Number.isFinite(shot.at)) return false;
+  if (shot.turn === turn) return true;
+  return now - shot.at <= (shot.win != null ? SHOT_REUSE_MS : SCREEN_SHOT_REUSE_MS);
+}

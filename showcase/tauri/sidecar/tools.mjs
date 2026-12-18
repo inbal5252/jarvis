@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/gg-engine';
 import { z } from 'zod';
-import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkQuit, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
@@ -52,11 +52,17 @@ export const run = (cmd, args, { onLine, ...opts } = {}) => new Promise((res) =>
 });
 // search_files: rg, or grep when rg can't be started. Both exit 1 for no matches and 2 for an error (#208): an
 // error with nothing found is thrown with its message, so a bad pattern isn't reported as "No matches.".
-export async function searchText(pattern, dir, runner = run) {
+export const SEARCH_CAP_MS = 5000;
+export async function searchText(pattern, dir, runner = run, capMs = SEARCH_CAP_MS) {
   // -e and -- keep a pattern like "--pre=cmd" from being read as an option (rg --pre runs programs).
-  let r = await runner('rg', ['-n', '--max-count', '5', '--max-columns', '200', '-e', pattern, '--', dir]);
+  let r = await runner('rg', ['-n', '--max-count', '5', '--max-columns', '200', '-e', pattern, '--', dir], { timeout: capMs });
   // A string code is a spawn failure (ENOENT, EACCES); a number is the exit status.
-  if (typeof r.err?.code === 'string' && r.err.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') r = await runner('grep', ['-rnI', '-m', '5', '-E', '-e', pattern, '--', dir]);
+  if (typeof r.err?.code === 'string' && r.err.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') r = await runner('grep', ['-rnI', '-m', '5', '-E', '-e', pattern, '--', dir], { timeout: capMs });
+  // Stopped by the cap (killed, not an exit status): what was found so far, said plainly to be partial.
+  if (r.err?.killed || r.err?.signal === 'SIGTERM') {
+    const secs = Math.round(capMs / 1000);
+    return r.stdout ? `${r.stdout}\n(Stopped after ${secs}s, so this is partial: there may be more matches. Search a smaller folder to be sure.)` : `Stopped after ${secs}s with no matches yet, so the search is incomplete. Search a smaller folder.`;
+  }
   if (r.stdout) return r.stdout;
   if (!r.err || r.err.code === 1) return 'No matches.';
   if (r.err.code === 'ENOENT') throw new Error('Search failed: neither rg nor grep is installed here. Use run_command instead.');
@@ -378,7 +384,15 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
   let instinctReadTurn = -1; // the turn that last read Instinct's replies: its number can't be changed in that turn
   // Risky clicks the user allowed this request, as "app|kind": one Allow covers that kind in that app until the next request.
   let allowedClicks = { turn: -1, keys: new Set() };
+  // A screenshot from an earlier request is still good for this one when it is young and nothing was done since: it is taken over
+  // (its turn becomes this one's) so a click does not cost a refusal and a new picture. Window shots are re-checked against
+  // the window's bounds when they are used; whole-screen shots have no such signal, so they get a shorter life.
+  function adoptShot() {
+    if (!lastShot || lastShot.turn === turn) return;
+    if (reusableShot(lastShot, Date.now(), turn)) lastShot.turn = turn;
+  }
   async function shotPoint(x, y) {
+    adoptShot();
     const problem = shotProblem(lastShot, turn);
     if (problem) throw new Error(problem);
     if (lastShot.win != null) {
@@ -494,7 +508,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     // A picture that isn't the shape of the area it's said to show would point in the wrong place: refuse to point.
     // The model's way of pointing (pixels or a 0–1000 grid), read once per screenshot: the model can change between requests.
     const scale = pointScale();
-    lastShot = !size || !bounds ? null : shotFits(area, ...size) ? { ...shotMap(area, ...size, scale), bounds, win: res.window?.id ?? null, turn } : { unmapped: true, turn };
+    lastShot = !size || !bounds ? null : shotFits(area, ...size) ? { ...shotMap(area, ...size, scale), bounds, win: res.window?.id ?? null, turn, at: Date.now() } : { unmapped: true, turn, at: Date.now() };
     const what = res.window ? `the ${res.window.app} window${res.window.title ? ` "${res.window.title}"` : ''}` : 'the whole screen';
     const dims = lastShot?.unmapped ? ` (it doesn't line up with the window on screen, so don't point or click by its pixels; use visible words)` : size ? shotUnits(...size, scale) : '';
     const blankNote = blank ? ' The capture came back empty or flat even after a second try (the window may still be switching, or it is protected). Say it looks blank; never describe contents you cannot see.' : '';
@@ -531,7 +545,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       if (r.err) throw new Error('Screen capture failed.');
       const [pw, ph, iw, ih, sc] = r.stdout.trim().split(/\s+/).map(Number);
       const scale = pointScale();
-      lastShot = pw && iw && sc ? { ...shotMap([0, 0, pw / sc, ph / sc], iw, ih, scale), bounds: [0, 0, pw / sc, ph / sc], win: null, turn } : null;
+      lastShot = pw && iw && sc ? { ...shotMap([0, 0, pw / sc, ph / sc], iw, ih, scale), bounds: [0, 0, pw / sc, ph / sc], win: null, turn, at: Date.now() } : null;
       const data = (await fs.readFile(file)).toString('base64');
       fs.unlink(file).catch(() => {});
       return { content: [{ type: 'text', text: `Screenshot of the main display${iw ? shotUnits(iw, ih, scale, 'draw') : ''}.` }, { type: 'image', mediaType: 'image/jpeg', data }] };
@@ -544,7 +558,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     const [iw, ih] = Array.isArray(res.pixels) ? res.pixels : [];
     const b = Array.isArray(res.bounds) && res.bounds.length === 4 ? res.bounds : null;
     const scale = pointScale();
-    lastShot = iw && ih && b ? { ...shotMap(b, iw, ih, scale), bounds: b, win: null, turn } : null;
+    lastShot = iw && ih && b ? { ...shotMap(b, iw, ih, scale), bounds: b, win: null, turn, at: Date.now() } : null;
     const whole = t === 'screen' ? '' : ' (one app\'s window can\'t be captured alone on Linux, so this is the whole desktop)';
     return { content: [{ type: 'text', text: `Screenshot of the whole desktop${whole}${iw ? shotUnits(iw, ih, scale, 'draw') : ''}.` }, await imageBlock(file, 'image/jpeg')] };
   }
@@ -724,6 +738,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       // The screenshot is checked once per segment (not for every point of a traced outline).
       async pixel(x, y) {
         if (!shotOk) {
+          adoptShot();
           const problem = shotProblem(lastShot, turn);
           if (problem) throw new Error(problem);
           if (lastShot.win != null) {
@@ -1220,6 +1235,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
               const loc = await hands('locate', t === 'front' ? 'front' : spec).catch(() => null);
               targetWin = loc?.window?.id ?? null;
             }
+            adoptShot();
             const wrong = lastShot && targetWin && lastShot.win != null && String(lastShot.win) !== String(targetWin);
             if (wrong || lastShot?.used || !lastShot || lastShot.unmapped || lastShot.turn !== turn) {
               const file = path.join(os.tmpdir(), `sidekick-${Date.now()}.jpg`);
@@ -1962,7 +1978,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, coachShot, ink: inkEvents, nextTurn: () => ++turn };
+  return { tools, hands, whereNow, frontNow, frontBounds, coachShot, ink: inkEvents, nextTurn: () => ++turn, canReuseShot: () => !!lastShot && (lastShot.turn === turn || reusableShot(lastShot, Date.now(), turn)) };
 }
 
 // Mission tools (mission.mjs): start, stop and ask about the one long mission. They only call `missions`; nothing here plans or

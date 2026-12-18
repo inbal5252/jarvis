@@ -64,6 +64,7 @@ const IDLE_MS = 5 * 60_000;
 const CONNECT_MS = 12_000;
 const LOOK_MS = 15_000; // an automatic take_screenshot that has not answered by then is given up on
 const SILENCE_MS = 45_000; // nothing at all from the server during a turn
+const TOOL_SILENCE_MS = 12_000; // the same, once a tool result was already sent back this take: the model owes an answer, so waiting 45 s is dead air
 // A spoken take that gets no sign of an answer (no words heard, no audio, no text, no tool) in this long was not understood:
 // it ends as "unclear" instead of leaving "Thinking" up for the 45 s above. Any message from the server restarts it.
 const FIRST_RESPONSE_MS = 10_000;
@@ -99,6 +100,9 @@ export const SHOT_TOOLS = new Set(['take_screenshot', 'read_window', 'desktop_sn
 export const SCREEN_DEPENDENT = new Set(['draw', 'click_at', 'pointer_drag', 'act_in_app']);
 const isPoint = (o) => o && typeof o === 'object' && Number.isFinite(o.x) && Number.isFinite(o.y) && o.text == null && o.id == null;
 const hasPoint = (v) => Array.isArray(v) ? v.some(hasPoint) : v && typeof v === 'object' ? Object.entries(v).some(([k, x]) => ((k === 'at' || k === 'to' || k === 'tie') && isPoint(x)) || hasPoint(x)) : false;
+/** How long the server may stay silent: short once a tool result was already returned this take, long otherwise (speech/thinking). */
+export function silenceFor({ silenceMs, toolSilenceMs, toolReturned }) { return toolReturned ? Math.min(silenceMs, toolSilenceMs) : silenceMs; }
+
 /** True when this call places something by screen coordinates, so it needs a screenshot from this turn. Text, id and label placement does not. */
 export function needsPicture(name, args) {
   if (name === 'click_at' || name === 'pointer_drag') return true;
@@ -233,8 +237,8 @@ export class GeminiLive {
    */
   constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
-    modelPrefix = 'models/', connectMs = CONNECT_MS, connectBudgetMs = connectMs + 3000, probe = null, silenceMs = SILENCE_MS, firstResponseMs = FIRST_RESPONSE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 } }) {
-    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, connectBudgetMs, probe, silenceMs, firstResponseMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
+    modelPrefix = 'models/', connectMs = CONNECT_MS, connectBudgetMs = connectMs + 3000, probe = null, canReuseShot = null, silenceMs = SILENCE_MS, toolSilenceMs = TOOL_SILENCE_MS, firstResponseMs = FIRST_RESPONSE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 } }) {
+    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, connectBudgetMs, probe, canReuseShot, silenceMs, toolSilenceMs, firstResponseMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
     this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = ''; // failedTyped: [{ k, at }]
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
     this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0; this.takeWs = null; this.shotTurn = null;
@@ -524,13 +528,14 @@ export class GeminiLive {
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
+      let toolReturned = false, resent = false, lastResults = null, screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
       // A typing tool that failed or was cancelled: its text is remembered, so a later call can't reuse it for a different request.
       const markFailed = (c) => { if (c.blocked) return; /* refused without running: it did not fail again, so it does not renew the memory */ for (const tx of c.typed ?? []) { const k = normWords(tx); if (!k) continue; this.failedTyped = this.failedTyped.filter((f) => f.k !== k); this.failedTyped.push({ k, at: this.clock() }); } this.failedTyped = this.failedTyped.slice(-10); };
       // A screen-dependent step with no screenshot this turn: take one now (so the call is not a wasted round trip), send it, and tell the model to redo the step with it.
+      const reuse = () => { try { return !!this.canReuseShot?.(); } catch { return false; } }; // a young, unused screenshot of his screen from just before: it serves this step
       const autoShot = async (c, entry) => {
         const call = { id: `auto-shot-${c.id}`, name: 'take_screenshot', args: {} };
         this.shotTurn = shotToken;
@@ -580,14 +585,14 @@ export class GeminiLive {
         if (stale) { entry.blocked = true; self.log('live_guard', { kind: 'stale_text' }); }
         const run = bad ? Promise.resolve({ text: bad, isError: true, images: [] })
           : stale ? Promise.resolve({ text: `Not typed: "${String(stale).slice(0, 60)}" is the text of an earlier request that failed, and he did not say it this turn (he said: "${words.slice(-120)}"). Ask him what exactly to type; do not reuse the old phrase.`, isError: true, images: [] })
-          : needsPicture(c.name, c.args) && !shotDone ? autoShot(c, entry)
+          : needsPicture(c.name, c.args) && !shotDone && !reuse() ? autoShot(c, entry)
           : runTool ? runTool({ id: c.id, name: c.name, args: c.args ?? {} }, entry.ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
         run.catch((e) => ({ text: String(e?.message ?? e), isError: true, images: [] })).then((r) => inbox.push({ t: 'toolDone', id: c.id, r }));
       };
       // A group's steps that were waiting for its screenshot go when it is done; the group's results go when every call has answered.
       const settle = function* (group, inbox) {
         if (group.held.length && group.shotsDone >= group.shots) for (const h of group.held.splice(0)) yield* launch(h, inbox);
-        if (!group.sent && group.n > 0 && group.done.length >= group.n) { group.sent = true; self.sendToolResults(group.done); }
+        if (!group.sent && group.n > 0 && group.done.length >= group.n) { group.sent = true; toolReturned = true; lastResults = group.done; self.sendToolResults(group.done); }
       };
       this.turning = true;
       try {
@@ -613,7 +618,7 @@ export class GeminiLive {
         for (;;) {
           // Not understood yet: a spoken take with nothing at all from him or the model so far waits only the first-response time.
           const unheard = audio && !calls.size && !got && !called.size && !modelText && !heard.trim() && !signal?.aborted;
-          const it = await inbox.next(calls.size ? TOOL_WAIT_MS : unheard ? this.firstResponseMs : this.silenceMs, signal);
+          const it = await inbox.next(calls.size ? TOOL_WAIT_MS : unheard ? this.firstResponseMs : silenceFor({ silenceMs: this.silenceMs, toolSilenceMs: this.toolSilenceMs, toolReturned }), signal);
           if (it.t === 'abort') {
             diag.ended = 'abort';
             // A take in flight (or one that just ended) is on this socket: never cut it. A typed turn's old answer is not wanted: close.
@@ -626,6 +631,11 @@ export class GeminiLive {
           }
           if (it.t === 'silence' && unheard && this.toolAt >= t0) { diag.ended = 'tool_then_quiet'; this.log('live_guard', { kind: 'unclear_suppressed', called: [...called], ms: Date.now() - t0 }); return; } // a tool ran since his take began (this or a late earlier one): the action happened, so nothing is 'not caught'
           if (it.t === 'silence' && unheard) { diag.ended = 'unclear'; throw liveError("I didn't catch that.", { kind: 'unclear', got, called: [...called], ms: Date.now() - t0, firstResponseMs: this.firstResponseMs, toolAgoMs: this.toolAt ? Date.now() - this.toolAt : null }); } // the socket stays: the conversation goes on
+          if (it.t === 'silence' && toolReturned && !resent && lastResults?.length && this.ws?.readyState === 1) { // the answer after a tool result never came: send that result once more before giving up on the socket
+            resent = true; this.log('live_guard', { kind: 'toolresult_resent', names: lastResults.map((r) => r.name) });
+            this.sendToolResults(lastResults.map((r) => ({ ...r, images: [] })));
+            continue;
+          }
           if (it.t === 'silence') { diag.ended = 'silence'; this.closeSocket(); throw liveError('Gemini Live stopped answering. Try again.', { kind: 'silence', got }); }
           if (it.t === 'close') { diag.ended = 'close'; throw Object.assign(liveError(closeMessage(it.code, it.reason).text, { kind: closeMessage(it.code, it.reason).kind, got }), { dropped: true }); }
           if (it.t === 'error') throw liveError(this.errorLine(it), { kind: 'error', got });
@@ -640,7 +650,7 @@ export class GeminiLive {
               const ctl = new AbortController();
               signal?.addEventListener('abort', () => ctl.abort(), { once: true });
               calls.set(c.id, { ctl, name: c.name, started: Date.now(), group });
-              if (needsPicture(c.name, c.args) && !shotDone && group.shots) { group.held.push(c); continue; } // waits for the group's screenshot
+              if (needsPicture(c.name, c.args) && !shotDone && !reuse() && group.shots) { group.held.push(c); continue; } // waits for the group's screenshot
               yield* launch(c, inbox);
             }
           } else if (it.t === 'toolCancel') {

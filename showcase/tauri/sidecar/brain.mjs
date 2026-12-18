@@ -53,12 +53,23 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
  * credsFor(modelId), cwd, signal, chatThinking (the chat's level, null when off) }. Runs on the summary model, then once more on the current model if that fails (o.strong: only on the given model).
  * Resolves { text, model }.
  */
+export const PLAN_FAIL_MS = 10 * 60_000;
+const planFails = new Map(); // model → when it was last refused as "not on this plan"
+const NOT_ON_PLAN = /not (available|supported|included|enabled|allowed)[^.]{0,40}(plan|subscription|account)|(plan|subscription)[^.]{0,40}(does not|doesn't|do not) (include|support)|model[^.]{0,40}(not found|does not exist|no access)|(no|don't have) access to (the )?model|not_found_error|permission_denied/i;
+/** Test hooks: remember / forget / ask about a model a plan refused. */
+export const planFailed = (model, now = Date.now()) => now - (planFails.get(model) ?? -Infinity) < PLAN_FAIL_MS;
+export const notePlanFail = (model, now = Date.now()) => { planFails.set(model, now); };
+export const clearPlanFails = () => planFails.clear();
+export const isPlanFail = (e) => NOT_ON_PLAN.test(String(e?.message ?? e ?? ''));
+
 export async function oneShot(o) {
   const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(o.signal ? [o.signal] : [])]);
-  const first = o.strong ? o.model : summaryModelFor(o.provider, o.model); // strong: the given model, no cheaper one first
+  let first = o.strong ? o.model : summaryModelFor(o.provider, o.model); // strong: the given model, no cheaper one first
+  if (first !== o.model && planFailed(first)) first = o.model; // refused as "not on this plan" a moment ago: don't try it first again
   try {
     return { text: await (o.run ?? once)({ ...o, model: first, signal }), model: first };
   } catch (e) {
+    if (isPlanFail(e)) notePlanFail(first);
     if (first === o.model || signal.aborted) throw e;
     console.error(`[brain] ${first} failed (${String(e?.message ?? e).slice(0, 120)}); retrying on ${o.model}`);
     return { text: await (o.run ?? once)({ ...o, signal }), model: o.model };

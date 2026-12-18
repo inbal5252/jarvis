@@ -84,6 +84,10 @@ assert.doesNotMatch(r, /is connected/i); assert.match(r, /couldn't confirm|could
 T = mk({ signInWaitMs: 40 }); wait = () => new Promise(() => {});
 r = await T.connect_app.execute({ app: 'gmail' }, {});
 assert.match(r, /did not finish in time|couldn't confirm/i); assert.doesNotMatch(r, /is connected/i);
+// ---- a slow sign-in: the model gets an honest "still connecting" at replyMs, not a long silence
+T = mk({ signInWaitMs: 400, replyMs: 20 }); manage = async () => link('https://connect.composio.dev/link/x'); wait = () => new Promise((res) => setTimeout(() => res(JSON.stringify({ data: { results: { gmail: { status: 'ACTIVE' } } } })), 150));
+{ const t0 = Date.now(); r = await T.connect_app.execute({ app: 'gmail' }, {}); assert.ok(Date.now() - t0 < 120, 'answered at the reply cap');
+  assert.match(r, /Still connecting/); assert.match(r, /NOT connected yet/); assert.doesNotMatch(r, /is connected through/i); }
 // ---- the tool fails (not signed in to Composio, say): plain text, no stack, no key
 T = mk(); manage = async () => { throw new Error(`401 Unauthorized x-consumer-api-key ${KEY}`); };
 r = await T.connect_app.execute({ app: 'gmail' }, {});

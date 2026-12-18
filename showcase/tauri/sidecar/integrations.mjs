@@ -200,7 +200,7 @@ export function createClipboardReader({ read = async () => runInput('pbpaste', [
 
 /** connect_app, play_music, read_clipboard, notify. Four tools in all (the prompt budget and Live's declaration limit).
  *  The tool checks use the chat's own seams: ask (approval bubble, also answerable by voice), isYes, openUrl, the secret store. */
-export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = () => {}, userName = 'Inbal', onAdded = null, allowRemote = true, keyStore = 'secret store', onStage = () => {}, signInWaitMs = 170_000,
+export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = () => {}, replyMs = 15_000, userName = 'Inbal', onAdded = null, allowRemote = true, keyStore = 'secret store', onStage = () => {}, signInWaitMs = 170_000,
   music = createMusic(), notify = createNotify(), clipboard = createClipboardReader() }) {
   const GKEY = GOOGLE_CLIENT_KEYS;
   const confirmInstall = async (p, ctx) => isYes(await ask({ placeholder: `Connect ${p.name}? Connect to ${p.url}`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal));
@@ -261,10 +261,15 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     if (!isComposioLink(url)) return `Composio gave a sign-in link at an address I don't recognise (${(() => { try { return new URL(url).hostname; } catch { return 'unknown'; } })()}), so I did not open it. Nothing was changed in your account.`;
     try { openUrl(url); } catch { /* the wait below still tells the truth */ }
     stage('Waiting for you to sign in');
-    let timer, waited;
+    let timer, timer2, waited;
     try {
-      waited = await Promise.race([runMeta('COMPOSIO_WAIT_FOR_CONNECTIONS', { toolkits: [toolkit] }), new Promise((r) => { timer = setTimeout(() => r('timeout'), signInWaitMs); })]);
-    } catch (e) { return `I opened the ${title} sign-in, but Composio couldn't confirm it: ${cut(e)}. Nothing was changed in your account until you finish it.`; } finally { clearTimeout(timer); }
+      const waiting = runMeta('COMPOSIO_WAIT_FOR_CONNECTIONS', { toolkits: [toolkit] });
+      waiting.then((w) => { if (stateIn(w, toolkit) === 'active') noteReconnected(app); }, () => {}); // a sign-in that finishes after we answered still counts as done on our side
+      // The model gets an answer within replyMs instead of a long silence; the sign-in itself keeps waiting.
+      waited = await Promise.race([waiting, new Promise((r) => { timer = setTimeout(() => r('timeout'), signInWaitMs); }), new Promise((r) => { timer2 = setTimeout(() => r('pending'), Math.min(replyMs, signInWaitMs)); })]);
+    } catch (e) { return `I opened the ${title} sign-in, but Composio couldn't confirm it: ${cut(e)}. Nothing was changed in your account until you finish it.`; } finally { clearTimeout(timer); clearTimeout(timer2); }
+    if (waited === 'pending' && signInWaitMs > replyMs) return `Still connecting ${title}: I opened the sign-in and I'm waiting for you to finish it. It is NOT connected yet. Tell ${userName} to finish signing in, then ask me to check ${title}.`;
+    if (waited === 'pending') waited = 'timeout';
     if (waited === 'timeout') return `${title}'s sign-in did not finish in time, so nothing changed in your account. Ask me to connect ${title} again to retry.`;
     stage('Checking it works');
     const st = stateIn(waited, toolkit);
