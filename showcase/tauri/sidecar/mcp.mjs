@@ -238,7 +238,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
   return [
     {
       name: 'add_connection',
-      description: `Other services only (Gmail, Calendar, Drive, Composio and Spotify: use connect_app). Prefer the service's own remote https address. name: short id. Remote url, or local command + args. env_keys: environment names; header_keys: headers (Authorization with bearer:true). Never ask for or include a key: the tool collects secrets securely, confirms, tests and opens sign-in. import_from: "gg" or "claude-desktop" lists servers; include name to copy one.`,
+      description: `Other services only (Gmail, Calendar, Drive, Spotify: use connect_app). Prefer the service's own remote https address. name: short id. Remote url, or local command + args. env_keys: environment names; header_keys: headers (Authorization with bearer:true). Never ask for or include a key: the tool collects secrets securely, confirms, tests and opens sign-in. import_from: "gg" or "claude-desktop" lists servers; include name to copy one.`,
       parameters: z.object({
         name: z.string().max(32).optional(), url: z.string().max(500).optional(), command: z.string().max(200).optional(), args: z.array(z.string().max(500)).max(30).optional(),
         env_keys: z.array(z.string().max(60)).max(8).optional(), header_keys: z.array(z.string().max(60)).max(4).optional(), bearer: z.boolean().optional(),

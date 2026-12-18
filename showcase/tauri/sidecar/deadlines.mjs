@@ -7,6 +7,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { composioRead, serverFor } from './composio.mjs';
 
 export const PROPOSAL_TTL_MS = 3 * 24 * 36e5, ANSWER_WINDOW_MS = 5 * 60_000, MAX_ITEMS = 200, MAX_PROPOSED = 10, SCAN_GAP_MS = 6 * 36e5, REMIND_HOUR = 9, SOON_DAYS = 3;
 const DAY = 24 * 36e5;
@@ -295,9 +296,16 @@ export function parseMailOut(out) {
 /** Reads recent bill-like mail with a READ-ONLY Gmail tool (a name that starts with search/list/get, never one marked not read-only).
  *  → { state: 'ok'|'none'|'error', messages }. mcp: { status(), tools(server, q), tool(server, name) }. */
 export async function readBillMail(mcp) {
-  let server = null;
-  try { server = mcp.status().find((s) => s.enabled && /gmail/i.test(`${s.name} ${s.url ?? ''}`))?.name ?? null; } catch { server = null; }
+  const found = serverFor(mcp, 'gmail');
+  const server = found?.server ?? null;
   if (!server) return { state: 'none', messages: [] };
+  if (found.composio) { // Composio: one read-only fetch; its mail objects are renamed to the shape parseMailOut reads
+    try {
+      const d = await composioRead(mcp, 'GMAIL_FETCH_EMAILS', { query: MAIL_QUERY, max_results: 15, include_payload: false, verbose: true });
+      const list = Array.isArray(d?.messages) ? d.messages : Array.isArray(d) ? d : [];
+      return { state: 'ok', messages: parseMailOut(JSON.stringify(list.filter((m) => m && typeof m === 'object').map((m) => ({ id: m.messageId ?? m.message_id ?? m.id ?? m.threadId, from: m.sender ?? m.from, subject: m.subject, snippet: String(m.messageText ?? m.snippet ?? m.preview?.body ?? m.body ?? '').slice(0, 2000) })))) };
+    } catch { return { state: 'error', messages: [] }; }
+  }
   try {
     const tools = await mcp.tools(server, 'search threads');
     const pick = tools.find((t) => /^(?:search_threads|search_messages|list_threads|list_messages)$/.test(t.name) && !(t.annotations && t.annotations.readOnlyHint === false));

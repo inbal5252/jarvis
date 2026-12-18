@@ -73,10 +73,10 @@ const NAMED = { gmail: /gmail|google-?mail/i, calendar: /calendar|gcal/i };
  */
 export function serverFor(mcp, app) {
   let rows = [];
-  try { rows = mcp.status().filter((s) => s.enabled && s.state === 'connected'); } catch { return null; }
-  const own = rows.find((s) => s.name !== COMPOSIO_NAME && NAMED[app]?.test(`${s.name} ${s.url ?? s.where ?? ''}`));
+  try { rows = mcp.status().filter((s) => s.enabled); } catch { return null; }
+  const own = rows.find((s) => s.name !== COMPOSIO_NAME && NAMED[app]?.test(`${s.name} ${s.url ?? s.where ?? ''}`)); // as before: a name or address that says Gmail / Calendar
   if (own) return { server: own.name, composio: false };
-  return rows.some((s) => s.name === COMPOSIO_NAME) ? { server: COMPOSIO_NAME, composio: true } : null;
+  return rows.some((s) => s.name === COMPOSIO_NAME && s.state === 'connected') ? { server: COMPOSIO_NAME, composio: true } : null;
 }
 /**
  * Run ONE read-only action through Composio's COMPOSIO_MULTI_EXECUTE_TOOL (the briefing and the bill scan use this, never a write). The same

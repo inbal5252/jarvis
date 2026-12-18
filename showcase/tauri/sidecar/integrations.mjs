@@ -314,7 +314,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
   return [
     {
       name: 'connect_app',
-      description: `Gmail, Google Calendar, Google Drive or Spotify (never web-search for them). Google apps connect through Composio: the first time it asks for his Composio key in a private box, then opens a sign-in page and waits. No app: each one's status. Afterwards use them with connection_tools and use_connection on "composio" (COMPOSIO_SEARCH_TOOLS first).`,
+      description: `Gmail, Calendar, Drive (through Composio: asks his key privately, opens sign-in) or Spotify; never web-search for them. No app: status. After, use "composio" via use_connection, COMPOSIO_SEARCH_TOOLS first.`,
       parameters: z.object({ app: z.enum(CONNECT_APPS).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
       timeoutMs: 5 * 60_000, executionMode: 'sequential',
       execute: async (args, ctx) => { try { return await connect(args, ctx); } finally { stage(null); } },

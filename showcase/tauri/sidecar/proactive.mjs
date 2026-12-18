@@ -3,6 +3,7 @@
 // speaking or a turn is running. proactiveLevel is the most suggestions spoken per day (default 3, 0 = off).
 // Everything it reads is DATA (task titles, event names, job errors): it only turns them into one fixed sentence.
 import { briefDay, findCalendar } from './brief.mjs';
+import { COMPOSIO_NAME, composioRead } from './composio.mjs';
 
 export const DEFAULT_LEVEL = 3, MAX_LEVEL = 10;
 export const MIN_GAP_MS = 20 * 60_000;   // between two spoken suggestions (an urgent one may come sooner)
@@ -130,6 +131,13 @@ export async function readEventsBetween(mcp, fromMs, toMs) {
   let server = null;
   try { server = await findCalendar(mcp); } catch { server = null; }
   if (!server) return { state: 'none', events: null, server: null };
+  if (server === COMPOSIO_NAME) { // Composio: one read-only list action; the slug has had two spellings, so the second is tried when the first is unknown
+    const args = { calendarId: 'primary', timeMin: new Date(fromMs).toISOString(), timeMax: new Date(toMs).toISOString(), singleEvents: true, orderBy: 'startTime', maxResults: 50, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    for (const slug of ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_LIST_EVENTS']) {
+      try { return { state: 'ok', events: parseEvents(await composioRead(mcp, slug, args)), server }; } catch { /* the next spelling, then "error" */ }
+    }
+    return { state: 'error', events: null, server };
+  }
   try {
     const tools = await mcp.tools(server, 'events');
     const pick = tools.find((t) => t.name === 'list_events' && !(t.annotations && t.annotations.readOnlyHint === false));
