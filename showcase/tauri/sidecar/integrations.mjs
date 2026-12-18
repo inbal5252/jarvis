@@ -7,7 +7,7 @@
 import { redactSensitive } from './sensitive.mjs';
 import { checkFact } from './safety.mjs';
 import { runInput } from './secrets.mjs';
-import { APP_TITLES, COMPOSIO_KEY_HEADER, COMPOSIO_NAME, COMPOSIO_URL, TOOLKITS, composioRow, isComposioLink, linkIn, needsWriteReconnect, noToolkit, noteReconnected, resolveApp, stateIn } from './composio.mjs';
+import { APP_TITLES, COMPOSIO_KEY_HEADER, COMPOSIO_NAME, COMPOSIO_URL, TOOLKITS, capabilityOf, composioRow, isComposioLink, linkIn, needsWriteReconnect, noToolkit, noteReconnected, resolveApp, stateIn } from './composio.mjs';
 
 const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose', 'https://www.googleapis.com/auth/gmail.modify'];
 const CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar.calendarlist.readonly', 'https://www.googleapis.com/auth/calendar.events.freebusy', 'https://www.googleapis.com/auth/calendar.events.readonly', 'https://www.googleapis.com/auth/calendar.events'];
@@ -246,7 +246,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     if (!r?.ok) throw new Error(`Composio is saved but not working: ${plainOAuthError(cut(r?.error ?? 'unknown', key), 'Composio')}`);
   }
   const runMeta = async (name, args) => { const t = await mcp.tool(COMPOSIO_NAME, name); return t.execute(args, {}); };
-  async function connectViaComposio(app, ctx) {
+  async function connectViaComposio(app, ctx, { force = false } = {}) {
     const title = APP_TITLES[app], toolkit = TOOLKITS[app];
     const row = (() => { try { return mcp.status().find((x) => x.name === COMPOSIO_NAME) ?? null; } catch { return null; } })();
     if (!row) await composioSetup(ctx);
@@ -254,8 +254,8 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     else if (row.state !== 'connected') return `Composio isn't working right now (${row.state}${row.error ? `: ${cut(row.error)}` : ''}), so I can't connect ${title}. I did not change anything.`;
     stage(`Connecting ${title}`);
     let got;
-    try { got = await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [toolkit], ...(needsWriteReconnect(app) ? { reinitiate_all: true } : {}) }); } catch (e) { return `Composio couldn't start the ${title} sign-in: ${cut(e)}. Nothing was changed in your account.`; }
-    if (stateIn(got, toolkit) === 'active' && !needsWriteReconnect(app)) return `${title} is already connected through Composio.`;
+    try { got = await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [toolkit], ...(force || needsWriteReconnect(app) ? { reinitiate_all: true } : {}) }); } catch (e) { return `Composio couldn't start the ${title} sign-in: ${cut(e)}. Nothing was changed in your account.`; }
+    if (stateIn(got, toolkit) === 'active' && !force && !needsWriteReconnect(app)) return `${title} is already connected through Composio.`;
     const url = linkIn(got);
     if (!url) return `Composio didn't give a sign-in link for ${title}, so I could not connect it. Nothing was changed in your account.`;
     if (!isComposioLink(url)) return `Composio gave a sign-in link at an address I don't recognise (${(() => { try { return new URL(url).hostname; } catch { return 'unknown'; } })()}), so I did not open it. Nothing was changed in your account.`;
@@ -268,12 +268,36 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     if (waited === 'timeout') return `${title}'s sign-in did not finish in time, so nothing changed in your account. Ask me to connect ${title} again to retry.`;
     stage('Checking it works');
     const st = stateIn(waited, toolkit);
-    if (st === 'active') { noteReconnected(app); return `${title} is connected through Composio.`; }
+    if (st === 'active') { noteReconnected(app); return force ? `${title}: signed in again, write access requested, not verified (I only know it once I try a change and Google allows it).` : `${title} is connected through Composio.`; }
     if (st === 'failed') return `The ${title} sign-in did not work (Composio reported a failure). Nothing was changed in your account. Ask me to try again.`;
     return `I opened the ${title} sign-in, but I couldn't confirm that it finished. Ask me to check ${title} again once you've signed in.`;
   }
 
-  async function connect({ app: appIn, status_only: statusOnly, have_client: haveClient }, ctx) {
+  /** "Give yourself write access": list the connected Composio apps, then (after one yes) re-sign-in each, one at a time, and report each honestly.
+   *  Composio's connect tool has no scope argument (scopes come from its auth config), so a fresh sign-in is the only request I can make; it is never reported as granted. */
+  async function grantWrite(ctx) {
+    const c = (() => { try { return mcp.status().find((x) => x.name === COMPOSIO_NAME) ?? null; } catch { return null; } })();
+    if (!c) return `Composio isn't connected yet, ${userName}, so there is nothing to give write access to. Ask me to connect Gmail, Calendar or Drive first.`;
+    if (!c.enabled || c.state !== 'connected') return `Composio isn't working right now (${c.enabled ? c.state : 'switched off'}), so I changed nothing.`;
+    stage('Checking your connected apps');
+    let seen;
+    try { seen = await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: Object.values(TOOLKITS) }); } catch (e) { return `Composio couldn't list your apps: ${cut(e)}. I changed nothing.`; }
+    const apps = Object.keys(TOOLKITS).filter((a) => stateIn(seen, TOOLKITS[a]) === 'active');
+    if (!apps.length) return `No Composio apps are signed in yet, ${userName}, so there is nothing to upgrade. I changed nothing.`;
+    const label = (a) => { const m = capabilityOf(`${a}.create`); return `${APP_TITLES[a]} (${m?.status === 'read_only' ? 'known read-only' : m?.status === 'not_possible_via_api' ? 'Google refused writes' : 'connected; write access unknown'})`; };
+    if (!allowRemote) throw new Error('Connections are switched off.');
+    stage('Waiting for your approval');
+    if (!isYes(await ask({ placeholder: `Sign in again to ask for write access? Apps: ${apps.map(label).join('; ')}. Each replaces its current link, one at a time. Sending and deleting still ask you each time.`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal))) return `${userName} said no, so I changed nothing.`;
+    const lines = [];
+    for (const a of apps) {
+      let r; try { r = await connectViaComposio(a, ctx, { force: true }); } catch (e) { r = `${APP_TITLES[a]}: failed (${cut(e)}). Nothing changed.`; }
+      lines.push(`- ${r}`);
+    }
+    return `Write access, app by app (nothing here is confirmed until a real change succeeds; sending and deleting still ask first):\n${lines.join('\n')}`;
+  }
+
+  async function connect({ app: appIn, status_only: statusOnly, have_client: haveClient, write_access: writeAccess }, ctx) {
+    if (writeAccess && !appIn) { try { return await grantWrite(ctx); } finally { stage(null); } }
     let app = appIn;
     if (app) { // an exact name or a known alias; never another app's connection
       const hit = resolveApp(app);
@@ -290,7 +314,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     }
     // Gmail, Calendar and Drive: Composio, unless the user already has a Google connection of their own for that app (the old way keeps working).
     if (TOOLKITS[app] && !(PRESETS[app] && mcp.has(PRESETS[app].name)) && (!haveClient || !PRESETS[app])) { // have_client is only for the old Google flow, which Drive never had
-      try { return await connectViaComposio(app, ctx); } finally { stage(null); }
+      try { return await connectViaComposio(app, ctx, { force: !!writeAccess }); } finally { stage(null); }
     }
     const p = PRESETS[app];
     stage(`Connecting ${p.title}`);
@@ -326,8 +350,8 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
   return [
     {
       name: 'connect_app',
-      description: `Gmail, Calendar, Drive (through Composio: asks the user's key privately, opens sign-in) or Spotify; never web-search for them. No app: status. After, use "composio" via use_connection, COMPOSIO_SEARCH_TOOLS first.`,
-      parameters: z.object({ app: z.string().max(40).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
+      description: `Gmail, Calendar, Drive (through Composio: asks the user's key privately, opens sign-in) or Spotify; never web-search for them. No app: status. write_access: all, for write. After, use "composio" via use_connection, COMPOSIO_SEARCH_TOOLS first.`,
+      parameters: z.object({ app: z.string().max(40).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional(), write_access: z.boolean().optional() }),
       timeoutMs: 5 * 60_000, executionMode: 'sequential',
       execute: async (args, ctx) => { try { return await connect(args, ctx); } finally { stage(null); } },
     },
