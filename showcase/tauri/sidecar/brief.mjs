@@ -108,10 +108,11 @@ export function isBriefingRequest(text) {
   }
   return hit(t);
 }
-/** Text that is only "briefing" (a reminder or job titled that, even "Provide a briefing"): a briefing is answered now, never kept as a reminder. */
-export function isBriefingOnly(text) {
-  const t = plain(text);
-  if (/^brief (?:me|[a-z]+)$/.test(t)) return true;
-  return new RegExp(`^(?:(?:${VERB}|make|create) (?:(?:me|[a-z]+) )?(?:with )?)?${ART}${KIND}(?:briefing|brief)(?: me)?(?: (?:for|of|on) (?:my day|the day|today|this morning|me|[a-z]+))?$`).test(t) && !/\b(?:at|every|each|tomorrow|doc|document|team)\b/.test(t);
+/** Text whose whole meaning is "give him his briefing" ("Provide a briefing", "Brief me", "my daily briefing"): never kept as a reminder or job.
+ *  Anything else that merely has the word in it ("Brief Sarah", "Prepare client briefing", "Read the brief") is a real reminder. `name` is his own name. */
+export function isBriefingOnly(text, name = '') {
+  const t = plain(text), me = ['me', 'us', plain(name)].filter(Boolean).join('|');
+  if (new RegExp(`^brief (?:${me})$`).test(t)) return true;
+  return new RegExp(`^(?:(?:give|provide|deliver|get|show|tell) (?:(?:${me}) )?(?:with )?)?${ART}${KIND}(?:briefing|brief)(?: (?:${me}))?(?: (?:for|of|on) (?:my day|the day|today|this morning|(?:${me})))?$`).test(t);
 }
 export const BRIEFING_NOW = 'Nothing was saved: a briefing is not a reminder or a job. A daily one is set by its time in Settings. If he truly wants a research job with this name, give it a different title that says what to research.';

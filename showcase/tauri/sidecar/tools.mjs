@@ -1624,7 +1624,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 5m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day. important: only if they say so; rings in focus.`,
       parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional(), important: z.boolean().optional() }),
       execute: async ({ text, due, kind, repeat, important }) => {
-        if (isBriefingOnly(text)) throw new Error(BRIEFING_NOW);
+        if (isBriefingOnly(text, userName)) throw new Error(BRIEFING_NOW);
         if (isWrapUpOnly(text)) throw new Error(WRAP_NOW);
         const ms = parseDue(due);
         if (ms === undefined) throw new Error(`Couldn't read the time "${due}". Use YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
@@ -1791,7 +1791,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         type: z.enum(['maker', 'researcher', 'organizer']).optional(), returns: z.enum(['files', 'answer']).optional(), subagent: z.string().max(40).optional(),
       }),
       execute: async (args) => {
-        if (isBriefingOnly(args.title)) throw new Error(BRIEFING_NOW);
+        if (isBriefingOnly(args.title, userName)) throw new Error(BRIEFING_NOW);
         if (isWrapUpOnly(args.title)) throw new Error(WRAP_NOW);
         const j = await addJob(args);
         jobs.changed(j);
