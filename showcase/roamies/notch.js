@@ -98,7 +98,6 @@
 .nc-skin { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .3s ease .14s; }
 .nc.compact .nc-skin, .nc.full .nc-skin { opacity: 1; }
 .nc.idle { opacity: 0; transition: opacity .7s ease; pointer-events: none; }
-.nc.idle:hover { opacity: 1; }
 .nc.closing .nc-skin { opacity: 0; transition: opacity .12s ease; }
 /* Notch style: the light fills the whole outline, the flares where it meets the top edge included (the skin reaches
    over them and is cut to the outline: flares, sides, rounded bottom corners). Above the flares' own black. */
@@ -615,8 +614,8 @@
       if (talking || st.hover) st.lingerAt = now;
       else if (now - st.lingerAt > st.linger) settle();
     }
-    // Fade a step label that has had nothing new for a while; anything but a plain step label stays up.
-    if (st.open && st.mode === 'tool' && !st.prompt && !st.hover && !st.lingerAt && !st.text) {
+    // Fade a mission's step label that has had nothing new for a while (no tool of a turn running, so its seconds counter stays); anything else stays up.
+    if (st.open && st.mode === 'tool' && !st.work && st.shown === st.mission && !st.prompt && !st.hover && !st.lingerAt && !st.text) {
       if (now - (st.actAt ?? now) > IDLE_FADE_MS) el.classList.add('idle');
     } else if (el.classList.contains('idle')) el.classList.remove('idle');
     // A job that runs a while counts the seconds on its label, so it can be told from a hang.

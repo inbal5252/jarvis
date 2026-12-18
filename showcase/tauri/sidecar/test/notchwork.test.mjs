@@ -147,6 +147,13 @@ R.notch.workEnd('mission', { status: 'done', checked: true, text: 'All good.' })
 assert.ok(!capsule.classList.contains('idle'), 'the end brings it back');
 R.notch.close(true); flush(); tick(1000);
 
+// R1: a long single tool keeps its seconds counter (the hang indicator) on screen: only a mission step label between steps fades
+R.notch.close(true); flush(); tick(1000);
+R.notch.begin(); R.notch.tool('Compiling');
+tick(30_000); frames(); assert.ok(!capsule.classList.contains('idle'), 'a running tool never fades');
+assert.match(label.textContent, /^Compiling · 30s$/);
+R.notch.close(true); flush(); tick(1000);
+
 // the end, honestly worded
 const end = (o) => { R.notch.workEnd('mission', o); flush(); };
 end({ status: 'failed', text: 'The mission "write an essay" did not work out. Got stuck (nothing happened for 3 minutes) so I stopped.' });
