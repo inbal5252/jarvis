@@ -205,6 +205,21 @@ console.log('"let me type it now" after another tool ran: nudge');
   assert.ok(!/wasn't able to do that/.test(texts(ev)));
   s.close();
 }
+// R1: after the message outcome was corrected once, a promise about some OTHER action in the same turn is still nudged
+{
+  let step = 0;
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete && !isNote(m)) return calls(sock, ['m1', 'message_contact', { to: 'Asher', text: 'Hi' }]);
+    if (m.toolResponse) return say(sock, 'Okay. I will send him a message that says Hi.');
+    if (isNote(m)) { step++; return say(sock, step === 1 ? 'It was sent. Now let me type it into the document.' : 'I could not type it, sorry.'); }
+  });
+  const s = mk(WS);
+  await collect(s.turn('message Asher hi and type it', { runTool: async () => ({ text: 'Outcome: SENT. Messages accepted it.' }) }));
+  const notes = WS.made[0].sent.filter(isNote).map(noteOf);
+  assert.ok(notes.some((n) => /you said you would do something/.test(n)), 'the second promise is nudged');
+  s.close();
+}
 console.log('a promise cut off by an interruption is remembered');
 // ---- a promise cut off by an interruption is remembered and said at the next text turn ----
 {

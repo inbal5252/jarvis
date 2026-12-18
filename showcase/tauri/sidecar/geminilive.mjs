@@ -698,9 +698,9 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
               // A message tool already answered with its one outcome: "I will send him a message" after it is narration, not a broken promise.
               // He is told the outcome once; nothing here adds an apology of its own (E7: "I wasn't able to do that" after a message that was sent).
               if (msgOutcome && !msgNoted && promisesAction(tail, { scheduled })) {
-                msgNoted = true;
-                this.log('live_guard', { kind: 'message_outcome', outcome: msgOutcome });
-                sendNote(`[system note: the message tool already answered: ${msgOutcome}. Say only that, in one short sentence. Do not promise to send it, do not apologise for anything else.]`);
+                msgNoted = true; const said1 = msgOutcome; msgOutcome = null; tailStart = held.length + transcript.length + modelText.length + 2; // told once; later promises are judged normally, not the narration just corrected
+                this.log('live_guard', { kind: 'message_outcome', outcome: said1 });
+                sendNote(`[system note: the message tool already answered: ${said1}. Say only that, in one short sentence. Do not promise to send it, do not apologise for anything else.]`);
                 continue;
               }
               if (nudges < 2 && !msgOutcome && promisesAction(tail, { scheduled })) {
