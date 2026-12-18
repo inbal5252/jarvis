@@ -45,11 +45,11 @@ assert.equal(jobs.getJob(jm.id).origin, 'phone');
   const started = [];
   const missions = { current: () => null, start: (objective, o) => { started.push(o); return { id: 'm', status: 'planning' }; } };
   const sch = createScheduler({ missions, userName: 'Ken', notify: async () => {}, history: { startTask: () => 't', logEvent: async () => {}, finishTask: async () => {} } });
-  const id = await gate.run(ctx(), () => sch.schedule({ when: new Date(Date.now() + 2000).toISOString().slice(0, 19), instruction: 'Research the best backup tools and install one', kind: 'research' }));
+  const id = await gate.run(ctx(), () => sch.schedule({ when: new Date(Date.now() + 2000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19), instruction: 'Research the best backup tools and install one', kind: 'research' }));
   assert.equal(jobs.getJob(id).origin, 'phone');
   await sch.run(jobs.getJob(id));
   assert.equal(started.at(-1)?.origin, 'phone', 'the mission a phone-written job starts later is phone-origin (read from the job, not from any context)');
-  const macId = await sch.schedule({ when: new Date(Date.now() + 2000).toISOString().slice(0, 19), instruction: 'Research the best backup tools please', kind: 'research' });
+  const macId = await sch.schedule({ when: new Date(Date.now() + 2000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19), instruction: 'Research the best backup tools please', kind: 'research' });
   await sch.run(jobs.getJob(macId));
   assert.ok(!started.at(-1)?.origin, 'a Mac job starts a Mac mission');
 }
