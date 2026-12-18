@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+// The deliberate fixtures below (a corrupt file, a memory.json from a newer app, pruning) make the store log "[store] ..." notices. They are
+// expected, not errors: collect them here (E12: they looked like real failures in the Mac build output) and check the important one was said.
+const storeNotes = []; const realError = console.error;
+console.error = (...a) => { if (typeof a[0] === 'string' && a[0].startsWith('[store]')) storeNotes.push(a[0]); else realError(...a); };
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-store-test-'));
 process.env.HOME = TMP; process.env.USERPROFILE = TMP;
 const STORE = new URL('../store.mjs', import.meta.url).href;
@@ -336,3 +340,7 @@ console.log('store tests: all passed');
   assert.equal(fs.readFileSync(mem, 'utf8'), newer, 'newer memory.json left untouched');
   console.log('downgrade guard: passed');
 }
+console.error = realError;
+assert.ok(storeNotes.some((n) => /memory\.json is version 2, newer than this app; not saving memory this run/.test(n)), 'the downgrade guard said so');
+assert.ok(storeNotes.some((n) => /was unreadable; kept it as .*\.corrupt-/.test(n)), 'a corrupt file was set aside and said so');
+console.log(`store tests: ${storeNotes.length} expected [store] notices came from the deliberate fixtures (newer-version, corrupt, pruning), not from real data`);
