@@ -245,7 +245,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     const row = (() => { try { return mcp.status().find((x) => x.name === COMPOSIO_NAME) ?? null; } catch { return null; } })();
     if (!row) await composioSetup(ctx);
     else if (!row.enabled) return `Composio is switched off in the Connections tab, ${userName}, so I can't connect ${title}.`;
-    else if (row.state !== 'connected') return `Composio isn't working right now (${row.state}${row.error ? `: ${String(row.error).slice(0, 120)}` : ''}), so I can't connect ${title}. I did not change anything.`;
+    else if (row.state !== 'connected') return `Composio isn't working right now (${row.state}${row.error ? `: ${cut(row.error)}` : ''}), so I can't connect ${title}. I did not change anything.`;
     stage(`Connecting ${title}`);
     let got;
     try { got = await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [toolkit] }); } catch (e) { return `Composio couldn't start the ${title} sign-in: ${cut(e)}. Nothing was changed in your account.`; }
@@ -277,7 +277,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
       return lines.join('\n');
     }
     // Gmail, Calendar and Drive: Composio, unless the user already has a Google connection of their own for that app (the old way keeps working).
-    if (TOOLKITS[app] && !(PRESETS[app] && mcp.has(PRESETS[app].name)) && !haveClient) {
+    if (TOOLKITS[app] && !(PRESETS[app] && mcp.has(PRESETS[app].name)) && (!haveClient || !PRESETS[app])) { // have_client is only for the old Google flow, which Drive never had
       try { return await connectViaComposio(app, ctx); } finally { stage(null); }
     }
     const p = PRESETS[app];
@@ -314,7 +314,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
   return [
     {
       name: 'connect_app',
-      description: `Gmail, Calendar, Drive (through Composio: asks his key privately, opens sign-in) or Spotify; never web-search for them. No app: status. After, use "composio" via use_connection, COMPOSIO_SEARCH_TOOLS first.`,
+      description: `Gmail, Calendar, Drive (through Composio: asks the user's key privately, opens sign-in) or Spotify; never web-search for them. No app: status. After, use "composio" via use_connection, COMPOSIO_SEARCH_TOOLS first.`,
       parameters: z.object({ app: z.enum(CONNECT_APPS).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
       timeoutMs: 5 * 60_000, executionMode: 'sequential',
       execute: async (args, ctx) => { try { return await connect(args, ctx); } finally { stage(null); } },

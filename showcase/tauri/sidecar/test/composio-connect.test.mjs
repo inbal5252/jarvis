@@ -120,4 +120,11 @@ assert.equal(asked.length, 0); assert.equal(mcp.has('composio'), false);
 // ---- the tool says what it does now
 const D = mk().connect_app.description;
 assert.match(D, /Composio/); assert.match(D, /Drive/); assert.doesNotMatch(D, /Cloud client/i);
+// ---- review minors: drive has no old flow (have_client must not crash), a Composio error in the reply is scrubbed, "the user's key"
+{
+  const T4 = Object.fromEntries(createIntegrationTools({ z, mcp: { ...mcp, status: () => [{ name: 'composio', enabled: true, state: 'error', error: `HTTP 401 bad ${KEY}` }] }, ask, isYes, secrets, userName: 'Inbal', openUrl: () => {} }).map((t) => [t.name, t]));
+  const rr = await T4.connect_app.execute({ app: 'drive', have_client: true }, {});
+  assert.match(rr, /Composio isn't working/); assert.ok(!rr.includes(KEY), 'row.error is scrubbed');
+}
+assert.doesNotMatch(D, /\bhis\b/); assert.match(D, /the user's key/);
 console.log('composio connect ok');
