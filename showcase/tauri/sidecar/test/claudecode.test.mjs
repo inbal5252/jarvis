@@ -260,7 +260,10 @@ assert.equal(stopped.getMessages().at(-1).content[0].isError, true, 'the open to
   assert.deepEqual(listed.map(schema), eager.map(schema));
   const core = listed.filter(t => t._meta['anthropic/alwaysLoad']).map(t => t.name);
   assert.ok(core.includes('read_file') && core.includes('web_search'));
-  assert.ok(core.length <= 8);
+  // Mac adds hands tools (act_in_app, read_window, take_screenshot, read_clipboard), so the cap is the CHAT_TOOLS list, not a platform-dependent count.
+  const { CHAT_TOOLS } = await import('../chat.mjs');
+  assert.ok(core.every(n => CHAT_TOOLS.has(n)), 'only the chat set is always loaded');
+  assert.ok(core.length <= Math.min(CHAT_TOOLS.size, 10));
   for (const name of ['list_jobs', 'draw', 'add_connection', 'send_agent']) assert.ok(!core.includes(name));
 }
 
