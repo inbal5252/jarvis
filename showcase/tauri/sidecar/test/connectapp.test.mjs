@@ -52,21 +52,22 @@ assert.match(plainOAuthError('access_denied', 'Gmail'), /declined|didn't allow|d
 assert.match(plainOAuthError('getaddrinfo ENOTFOUND x', 'Gmail'), /internet|reach/i);
 assert.equal(typeof plainOAuthError('weird', 'Gmail'), 'string');
 
-// ---- connect_app: no client saved: one sentence plus steps, no hidden box, nothing saved
+// ---- connect_app for a Google app now goes to Composio (the full flow is in composio-connect.test.mjs): no Google client is asked for, no Google console page is opened
 const mk = (extra = {}) => Object.fromEntries(createIntegrationTools({ z, mcp, ask, isYes, secrets, userName: 'Inbal', openUrl: (u) => opened.push(u), onStage: (l) => stages.push(l), ...extra }).map((t) => [t.name, t]));
 let T = mk();
 asked.length = 0;
-const guide = await T.connect_app.execute({ app: 'gmail' }, {});
-assert.match(guide, /one-time Google setup/);
-assert.match(guide, /1\. .*\n2\. /s, 'a numbered list');
-assert.ok(GOOGLE_STEPS.length >= 5);
-assert.equal(asked.filter((q) => q.mask).length, 0, 'no hidden box before he says he has the client');
+const viaComposio = await T.connect_app.execute({ app: 'gmail' }, {});
+assert.doesNotMatch(viaComposio, /one-time Google setup|Client ID/i);
+assert.ok(asked.some((q) => q.mask && /Composio/.test(q.prompt)), 'the hidden box is for the Composio key');
+assert.equal(asked.filter((q) => /Google/.test(`${q.prompt}`)).length, 0, 'no Google client box');
 assert.equal(mcp.has('gmail'), false);
-assert.ok(opened.some((u) => /console\.cloud\.google\.com/.test(u)), 'the console page is opened');
-assert.ok(stages.some((s) => /Google client|Google setup/i.test(s)), `stage shown: ${stages}`);
+assert.ok(!opened.some((u) => /console\.cloud\.google\.com/.test(u)), 'the Google console page is not opened');
 assert.equal(stages.at(-1), null, 'the stage is cleared at the end');
+assert.ok(GOOGLE_STEPS.length >= 5, 'the old steps are still there for the old flow (have_client)');
+await mcp.remove('composio');
+stages.length = 0;
 
-// ---- with the client: stages, sign-in
+// ---- the old flow (a Google client of his own, have_client) still works
 stages.length = 0;
 const ok = await T.connect_app.execute({ app: 'gmail', have_client: true }, {});
 assert.match(ok, /connected/i);

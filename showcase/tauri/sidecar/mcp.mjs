@@ -9,12 +9,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { MCPClientManager, McpOAuthStore } from '@kenkaiiii/gg-engine';
-import { BLOCK, MCP_NAME, appOf, checkMcpServer } from './safety.mjs';
+import { BLOCK, COMPOSIO_SERVER, COMPOSIO_TOOLS, MCP_NAME, appOf, checkMcpServer, isComposioCall } from './safety.mjs';
 import { DIR, readJson, writeJson } from './store.mjs';
 import { plainOAuthError, presetFor } from './integrations.mjs';
+import { looksLikeComposio } from './composio.mjs';
 
 export const SECRET_MARK = '@roamies-secret'; // an env or header value kept in the secret store
 const PREFIX = (server) => `mcp__${server}__`;
+// Composio lists about a dozen tools; only its five meta tools are ever shown or run (the workbench, remote shell, raw-request proxy and skill tools can act without safety.mjs seeing the action).
+const isComposio = (server) => String(server ?? '').toLowerCase() === COMPOSIO_SERVER;
+const bareName = (server, name) => (String(name).startsWith(PREFIX(server)) ? String(name).slice(PREFIX(server).length) : String(name));
+const shown = (server, list) => (isComposio(server) ? list.filter((t) => COMPOSIO_TOOLS.has(bareName(server, t.name))) : list);
 
 /** Where other apps keep their MCP lists: GG Coder's, and Claude Desktop's. */
 export function importPaths({ home = os.homedir(), platform = process.platform, env = process.env } = {}) {
@@ -157,7 +162,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     return Object.entries(read().mcpServers).map(([name, e]) => {
       const l = live.get(name), on = e.enabled !== false;
       const state = !on ? 'off' : !l ? (started ? 'connecting' : 'idle') : l.ok ? (l.needsLogin ? 'needs-login' : 'connected') : l.needsKey ? 'needs-key' : l.requiresAuth ? 'needs-login' : 'error';
-      return { name, remote: !!e.url, where: whereOf(e), enabled: on, state, toolCount: l?.ok && !l.needsLogin ? l.tools.length : 0, error: l && !l.ok ? l.error : null };
+      return { name, remote: !!e.url, where: whereOf(e), enabled: on, state, toolCount: l?.ok && !l.needsLogin ? shown(name, l.tools).length : 0, error: l && !l.ok ? l.error : null };
     });
   }
   /** One line per enabled server for the live state ('' when there are none). */
@@ -173,7 +178,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     if (!read().mcpServers[server]) throw new Error(`No connection called ${server}.`);
     if (!l?.ok) throw new Error(`${server} isn't connected${l?.error ? `: ${l.error}` : ''}.`);
     const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
-    return l.tools.map((t) => ({ name: t.name.startsWith(PREFIX(server)) ? t.name.slice(PREFIX(server).length) : t.name, description: t.description ?? '', schema: t.rawInputSchema ?? null, annotations: t.annotations ?? null }))
+    return shown(server, l.tools).map((t) => ({ name: bareName(server, t.name), description: t.description ?? '', schema: t.rawInputSchema ?? null, annotations: t.annotations ?? null }))
       .filter((t) => !words.length || words.some((w) => `${t.name} ${t.description}`.toLowerCase().includes(w)));
   }
   /** The live tool to call, or an Error saying what's wrong. */
@@ -182,7 +187,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     const l = live.get(server);
     if (!l?.ok) throw new Error(`${server} isn't connected${l?.error ? `: ${l.error}` : ''}.`);
     if (l.needsLogin) throw new Error(`${server} needs you to sign in first (the Abilities page's Connections tab, or ask me to connect it).`);
-    const t = l.tools.find((x) => x.name === `${PREFIX(server)}${name}` || x.name === name);
+    const t = shown(server, l.tools).find((x) => x.name === `${PREFIX(server)}${name}` || x.name === name);
     if (!t) throw new Error(`${server} has no tool called ${name}. Call connection_tools to see its tools.`);
     return t;
   }
@@ -233,7 +238,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
   return [
     {
       name: 'add_connection',
-      description: `Other services only (Gmail, Google Calendar and Spotify: use connect_app). Prefer the service's own remote https address. name: short id. Remote url, or local command + args. env_keys: environment names; header_keys: headers (Authorization with bearer:true). Never ask for or include a key: the tool collects secrets securely, confirms, tests and opens sign-in. import_from: "gg" or "claude-desktop" lists servers; include name to copy one.`,
+      description: `Other services only (Gmail, Calendar, Drive, Spotify: use connect_app). Prefer the service's own remote https address. name: short id. Remote url, or local command + args. env_keys: environment names; header_keys: headers (Authorization with bearer:true). Never ask for or include a key: the tool collects secrets securely, confirms, tests and opens sign-in. import_from: "gg" or "claude-desktop" lists servers; include name to copy one.`,
       parameters: z.object({
         name: z.string().max(32).optional(), url: z.string().max(500).optional(), command: z.string().max(200).optional(), args: z.array(z.string().max(500)).max(30).optional(),
         env_keys: z.array(z.string().max(60)).max(8).optional(), header_keys: z.array(z.string().max(60)).max(4).optional(), bearer: z.boolean().optional(),
@@ -253,6 +258,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
           for (const [k, v] of Object.entries(s.entry.env ?? {})) secretEnv[k] = String(v);
           for (const [k, v] of Object.entries(s.entry.headers ?? {})) secretHeaders[k] = String(v);
         }
+        if (looksLikeComposio({ name, url })) return 'Composio is connected with connect_app (app gmail, calendar or drive), not add_connection: it asks for the key in a private box. Call connect_app now.';
         { const pre = presetFor({ name, url }); if (pre) return `${pre.title} is connected with connect_app (app "${pre.app}"), not add_connection. Call connect_app now.`; }
         if (!name) throw new Error('Give the connection a name.');
         if (mcp.has(name)) throw new Error(`There's already a connection called ${name}. Remove it first, or pick another name.`);
@@ -314,7 +320,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         let out;
         try { out = await t.execute(parsed, ctx); } catch (e) { const why = explainError?.(server, e); if (why) throw new Error(why); throw e; }
         // What mail, a calendar or a playlist says is data about them. It is said so, in the result, every time.
-        if (appOf(server)) out = withDataNote(out, server);
+        if (appOf(server) || isComposioCall({ server, name: tool })) out = withDataNote(out, server);
         return out;
       },
     },

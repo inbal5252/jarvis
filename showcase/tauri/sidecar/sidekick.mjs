@@ -95,6 +95,7 @@ import { createPhoneGate } from './phonegate.mjs';
 import { createSuggestions, handleSuggestionMessage, proactiveGates } from './suggest.mjs';
 import { createNotices } from './notices.mjs';
 import { createReminderDelivery } from './reminderdelivery.mjs';
+import { serverFor as connectionFor } from './composio.mjs';
 import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
@@ -1025,7 +1026,7 @@ function focusRoute(text, opts = {}) {
 const deadlineStore = createDeadlines({ file: path.join(DATA_DIR, 'deadlines.json') });
 const deadlineCmd = createDeadlineCommands({ store: deadlineStore, userName, log: (k, v) => logLine(k, v) });
 const wrapDeadlines = () => deadlineStore.forWrap();
-const gmailThere = () => { try { return mcp.status().some((s) => s.enabled && /gmail/i.test(`${s.name} ${s.url ?? ''}`)); } catch { return false; } };
+const gmailThere = () => !!connectionFor(mcp, 'gmail'); // a Gmail connection of its own, or Composio (composio.mjs)
 // Deadlines and bills (deadlines.mjs): "my car insurance is due on March 3", "mark it paid", "add it" / "ignore it" for what a mail scan proposed. Voice only for done;
 // nothing is ever paid, sent or opened. The scan is a read-only Gmail search at most every 6 hours and only when he turned it on.
 function deadlineRoute(text, opts = {}) {
@@ -1038,7 +1039,7 @@ function deadlineRoute(text, opts = {}) {
       const c = r.command;
       if (c?.kind === 'scan') {
         config.deadlineScan = !!c.on; saveConfig(); panel();
-        deliverLocal(t, c.on ? `Bill scanning is on. I read only recent mail in Gmail, at most every six hours, and I ask before adding anything.${gmailThere() ? '' : ' Gmail is not connected yet, so nothing is scanned until it is.'}` : 'Bill scanning is off.', opts);
+        deliverLocal(t, c.on ? `Bill scanning is on. I read only recent mail in Gmail, at most every six hours, and I ask before adding anything.${gmailThere() ? '' : ' Gmail is not connected yet (say "connect Gmail"; it sets up Composio first), so nothing is scanned until it is.'}` : 'Bill scanning is off.', opts);
       } else if (c?.kind === 'scanNow') {
         if (!config.deadlineScan) deliverLocal(t, 'Bill scanning is off. Say turn on bill scanning, or switch it on in the Routines settings.', opts);
         else if (!scanDue({ on: true, lastAt: config.deadlineScanAt })) deliverLocal(t, `I looked at your mail ${Math.max(1, Math.round((Date.now() - config.deadlineScanAt) / 60_000))} minutes ago; I look at most every six hours.`, opts);
@@ -1291,7 +1292,7 @@ tools.push(...createMcpTools({
 }));
 // Gmail, Google Calendar, Spotify (presets over the connections above), music, clipboard, notifications (integrations.mjs).
 tools.push(...createIntegrationTools({
-  z, mcp, ask, isYes, secrets, userName, openUrl: (u) => openUrl(u), allowRemote: true,
+  z, mcp, ask, isYes, secrets, userName, openUrl: (u) => openUrl(u), allowRemote: true, keyStore: MAC ? 'Roamies settings folder' : LINUX ? 'keyring' : 'Windows key store',
   onStage: (label) => { if (label) istate('toolStart', 'connect-stage', label); else istate('toolEnd', 'connect-stage'); },
   onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]),
 }));
@@ -3615,7 +3616,7 @@ async function onMenu(id, via) {
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id.startsWith('proactive:') && /^\d{1,2}$/.test(id.slice(10))) { config.proactiveLevel = levelOf(id.slice(10)); saveConfig(); menu(); }
-  else if (id === 'deadlinescan') { config.deadlineScan = !config.deadlineScan; saveConfig(); menu(); if (config.deadlineScan && !gmailThere()) panelNote('Gmail is not connected yet, so nothing is scanned until it is.'); }
+  else if (id === 'deadlinescan') { config.deadlineScan = !config.deadlineScan; saveConfig(); menu(); if (config.deadlineScan && !gmailThere()) panelNote('Gmail is not connected yet (ask me to connect Gmail; it sets up Composio first), so nothing is scanned until it is.'); }
   else if (id === 'wrapup') { config.wrapUp = config.wrapUp === false; saveConfig(); menu(); }
   else if (id.startsWith('wraptime:') && parseWrapTime(id.slice(9)) != null) { config.wrapTime = wrapTimeText(id.slice(9)); saveConfig(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }

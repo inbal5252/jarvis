@@ -50,7 +50,7 @@ for (const n of Object.keys(T)) assert.ok(LIVE_PRIORITY.includes(n), `${n} is of
 assert.ok(LIVE_PRIORITY.length <= MAX_DECLARATIONS);
 
 const all = await T.connect_app.execute({});
-assert.match(all, /Gmail \(gmail\): not_installed/); assert.match(all, /Spotify \(spotify\): not_installed/);
+assert.match(all, /Composio[^\n]*not connected/); assert.match(all, /Spotify \(spotify\): not_installed/);
 
 // Said no: nothing saved, and it was asked as an install.
 answers = [null];
@@ -78,7 +78,7 @@ assert.match(await T.connect_app.execute({ app: 'gmail' }), /already|connected a
 
 // The second Google app reuses the saved client: no new boxes. Not signed in until it is: honest, and tool calls say so.
 asked.length = 0; answers = ['yes']; signInFails = true;
-const cal = await T.connect_app.execute({ app: 'calendar' });
+const cal = await T.connect_app.execute({ app: 'calendar', have_client: true });
 assert.match(cal, /Google Calendar is saved, but its sign-in didn't finish: .*declined/);
 assert.equal(asked.length, 1, 'only the install question');
 assert.equal(appStatus('calendar', { mcp }).state, 'needs_sign_in');
