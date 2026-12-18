@@ -26,6 +26,21 @@ const ON_SCREEN = [
 ];
 export const onScreenDestination = (text) => { const t = String(text ?? ''); return !!t && ON_SCREEN.some((re) => re.test(t)); };
 
+// A refused on-screen request must not come back as a file job a moment later: the model dropped "in Google Docs" from its brief and the
+// writer agent saved a .md instead (log 2026-12-17 15:50). For a few minutes after a refusal, a plain write-the-text job with no file asked for
+// is refused too. `texts` are the brief/objective and the user's own words; nothing is stored but the time.
+export const SCREEN_TELL = 'Not started: this goes into an app or site on the screen, and a background agent or mission can only save a file instead. Write the text yourself and use write_in_docs (Google Docs), or act_in_app for another app. If it truly cannot be done there, say so plainly now; do not save a file as a stand-in.';
+const FILE_ASKED = /\b(?:files?|folders?|markdown|pdf|\.(?:md|txt|docx?|pdf)|save (?:it )?(?:as|to|in|into)|download)\b/i;
+const PROSE = /\b(?:write|writing|draft|compose|essay|letter|article|report|story|summary|poem|text)\b/i;
+let lastScreenAsk = 0;
+export function screenBlock(texts, now = Date.now()) {
+  const all = (Array.isArray(texts) ? texts : [texts]).map((t) => String(t ?? ''));
+  if (all.some(onScreenDestination)) { lastScreenAsk = now; return SCREEN_TELL; }
+  if (lastScreenAsk && now - lastScreenAsk < 5 * 60_000 && all.some((t) => PROSE.test(t)) && !all.some((t) => FILE_ASKED.test(t))) return SCREEN_TELL;
+  return null;
+}
+export const resetScreenBlock = () => { lastScreenAsk = 0; };
+
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**

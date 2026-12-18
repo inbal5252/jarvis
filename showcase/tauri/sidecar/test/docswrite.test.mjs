@@ -129,3 +129,17 @@ const DOC = 'Untitled document - Google Docs - Google Chrome';
   await assert.rejects(() => send.execute({ type: 'maker', title: 'Landing page', brief: 'Build a one page site.' }), (e) => !/write_in_docs/.test(e.message), 'a normal agent request is not blocked');
 }
 console.log('docswrite ok');
+
+// E4: a refused on-screen request is not allowed back as a file job (the dodge: the brief drops "in Google Docs").
+{
+  const { screenBlock, resetScreenBlock, SCREEN_TELL } = await import('../docs.mjs');
+  resetScreenBlock();
+  const t0 = 1_000_000;
+  assert.equal(screenBlock(['Write a short essay about the Titanic.', 'write an essay about the Titanic'], t0), null, 'nothing asked for the screen yet: a file job is fine');
+  assert.equal(screenBlock(['Write a short essay in Google Docs.', ''], t0), SCREEN_TELL, 'the on-screen request is refused');
+  assert.equal(screenBlock(['Write a short essay about the Titanic.', 'the Titanic one please'], t0 + 60_000), SCREEN_TELL, 'the dodged retry is refused too');
+  assert.equal(screenBlock(['Write a short essay about the Titanic and save it as a file.', ''], t0 + 61_000), null, 'asking for a file explicitly is fine');
+  assert.equal(screenBlock(['Research three facts about the Eiffel Tower.', ''], t0 + 62_000), null, 'not a writing job');
+  assert.equal(screenBlock(['Write a short essay about the Titanic.', ''], t0 + 6 * 60_000), null, 'it wears off after five minutes');
+  resetScreenBlock();
+}

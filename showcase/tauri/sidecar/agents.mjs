@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { onScreenDestination } from './docs.mjs';
+import { screenBlock } from './docs.mjs';
 import { quotaFrom, redactQuota } from './limits.mjs';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
 import { readJson, roamiesRoot, writeJson } from './store.mjs';
@@ -644,7 +644,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       }),
       execute: async (args) => {
         // A request for an app or site on the screen (Google Docs, Pages, Word, Notes) is not agent work: the agent could only save a file.
-        if (onScreenDestination(`${args?.title ?? ''}. ${args?.brief ?? ''}`) || onScreenDestination(config.userWords?.() ?? '')) throw new Error('Not started: this goes into an app or site on the screen, and a background agent can only save a file instead. Write the text yourself and use write_in_docs (Google Docs), or act_in_app for another app. Do not save a file as a stand-in.');
+        const blocked = screenBlock([`${args?.title ?? ''}. ${args?.brief ?? ''}`, config.userWords?.() ?? '']);
+        if (blocked) throw new Error(blocked);
         let a;
         try { a = await start(args); }
         catch (e) { throw new Error(`${e.message} The launch failed, so there is no agent: say so right away in one short sentence and what you will do instead (do it yourself if you can), and never go quiet.`); }

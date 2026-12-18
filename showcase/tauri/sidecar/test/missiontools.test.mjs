@@ -22,6 +22,21 @@ const run = (tools, name, args = {}) => tools.find((t) => t.name === name).execu
   assert.equal(tools[0].parameters.safeParse({ objective: BIG }).success, true);
 }
 
+// E4: a mission for text on the screen is refused before any planner or writer agent runs; the dodge (dropping "in Google Docs") is refused too.
+{
+  const { resetScreenBlock } = await import('../docs.mjs');
+  resetScreenBlock();
+  let started = 0;
+  const missions = { current: () => null, start: () => { started++; return { id: 'm-1' }; }, stop: () => false };
+  const mk = (words) => createMissionTools({ missions, allowActions: () => true, words: () => words, crew: () => [], userName: 'Alex' });
+  const ask = 'open Google Docs and write an essay about the Titanic, then research its sources and check the facts for mistakes';
+  let r = await run(mk(ask), 'start_mission', { objective: 'Write an essay about the Titanic in Google Docs, with checked facts' });
+  assert.match(r, /^Not started: .*write_in_docs/); assert.equal(started, 0, 'the planner never runs');
+  r = await run(mk('write the essay about the Titanic and research its sources, then check the facts for mistakes'), 'start_mission', { objective: 'Write an essay about the Titanic with checked facts' });
+  assert.match(r, /^Not started: .*write_in_docs/); assert.equal(started, 0, 'the dodged retry is refused');
+  resetScreenBlock();
+}
+
 // refusals with a fake missions object: start() is never called
 {
   const calls = [];

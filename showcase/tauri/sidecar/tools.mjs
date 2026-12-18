@@ -23,7 +23,7 @@ import { teamWorthy } from './plan.mjs';
 import { isPrivateFront } from './context.mjs';
 import { annotatedName, annotatePdf, SUPPORTED as ANNOTATABLE } from './annotate.mjs';
 import { hasSensitiveNumber } from './sensitive.mjs';
-import { docsTarget, writeInDocs } from './docs.mjs';
+import { docsTarget, screenBlock, writeInDocs } from './docs.mjs';
 import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -1988,6 +1988,8 @@ export function createMissionTools({ missions, allowActions = () => false, words
           // Only the user's own words this turn decide. A system turn (agent news, a mission's delivery, a retry) has none,
           // and the model's own objective must never start a mission by itself.
           const said = String(words() ?? '').trim();
+          const onScreen = screenBlock([objective, said]);
+          if (onScreen) return onScreen;
           if (!said) return 'Not started: a mission starts only when the user asks for one in their own words.';
           if (!teamWorthy(said, { crew: crew() })) return 'Not started: this looks small enough to do right now without a team of agents. Do it yourself or answer directly.';
           const r = missions.start(String(objective), { workspaceId: wsId() });
