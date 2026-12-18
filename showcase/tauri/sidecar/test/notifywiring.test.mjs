@@ -37,5 +37,8 @@ assert.match(sk, /reminders\.chipAnswered\(/);
 assert.match(sk, /unread: i\.unread/, 'the list card gets the mark'); assert.match(ink, /not read/, 'the card says so');
 assert.match(sk, /i\.done && !i\.unread/, 'unread ones are not "done today" in the model memory');
 assert.match(tools, /unreadText/, 'list_commitments reads the unread ones'); assert.match(tools, /went off unread/);
+assert.match(sk, /reminders\.present\(\{ attended:/, 'the tool does not mark');
+assert.doesNotMatch(body(/unreadText: async \(\) => \{[\s\S]*?\n  \},/, 'unreadText'), /markRead/);
+assert.match(sk, /reminders\.commitPresented\(\)/, 'marked when the reply was given'); assert.match(sk, /reminders\.dropPresented\(\);/);
 assert.match(panel, /Not yet read/, 'the panel list marks them');
 console.log('notify wiring tests: passed');

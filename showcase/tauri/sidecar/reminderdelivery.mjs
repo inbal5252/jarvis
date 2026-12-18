@@ -46,5 +46,15 @@ export function createReminderDelivery({ notices, chip = () => {}, speak = () =>
     if (typeof id !== 'string' || !id.startsWith('rem:')) return false;
     await mark(id.slice(4)); safe(changed); return true;
   }
-  return { fired, notice, again, open, chipAnswered };
+  // The tool path ("what are my reminders"): the unread ones are handed to the model WITHOUT marking them; they are marked read only when the
+  // turn's reply was actually given (commitPresented), never when it failed, was interrupted, or the caller is an agent / unattended (attended:false).
+  let shown = [];
+  function present({ attended = true } = {}) {
+    const list = store.unread();
+    shown = attended ? list.map((c) => c.id) : [];
+    return list;
+  }
+  async function commitPresented() { const ids = shown; shown = []; for (const id of ids) await mark(id); if (ids.length) safe(changed); return ids.length; }
+  const dropPresented = () => { shown = []; };
+  return { fired, notice, again, open, chipAnswered, present, commitPresented, dropPresented };
 }

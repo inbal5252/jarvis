@@ -65,4 +65,11 @@ const fire = async (text) => { const c = await S.addCommitment(text, now - 5, 'r
 // a notification that fired during a focus block is delivered after it, from the record; a read one is not sent again
 { const { D, log } = rig(); const rec = await S.addFiredNotice('held one'); await D.again(rec.id); assert.equal(log.sent.length, 1);
   await D.open(rec.id); await D.again(rec.id); assert.equal(log.sent.length, 1); }
+// "what are my reminders" via the tool: handed over WITHOUT marking; marked only once the turn's reply was actually given
+{ const { D, log } = rig(); const f = await fire('presented one'); await D.fired([f]);
+  const got = D.present(); assert.deepEqual(got.map((c) => c.text), ['presented one']); assert.equal(S.unreadReminders().length, 1, 'not marked by looking');
+  D.dropPresented(); await D.commitPresented(); assert.equal(S.unreadReminders().length, 1, 'a failed/interrupted turn loses nothing');
+  D.present(); assert.equal(await D.commitPresented(), 1); assert.equal(S.unreadReminders().length, 0, 'marked once presented'); assert.equal(await D.commitPresented(), 0, 'once');
+  const g = await fire('background one'); await D.fired([g]);
+  D.present({ attended: false }); await D.commitPresented(); assert.equal(S.unreadReminders().length, 1, 'an agent / unattended caller never marks'); await D.open('*'); }
 console.log('reminder delivery tests: passed');

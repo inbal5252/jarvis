@@ -1779,7 +1779,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       },
     },
     {
-      name: 'list_commitments', description: "List open commitments and reminders that went off unread (marks those read: say them).",
+      name: 'list_commitments', description: "List open commitments and reminders that went off unread (say them).",
       parameters: z.object({}),
       execute: async () => [commitmentsText(), await unreadText()].filter(Boolean).join('\n') || 'Nothing open.',
     },
