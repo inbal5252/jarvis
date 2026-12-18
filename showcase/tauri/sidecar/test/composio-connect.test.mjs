@@ -128,3 +128,16 @@ assert.match(D, /Composio/); assert.match(D, /Drive/); assert.doesNotMatch(D, /C
 }
 assert.doesNotMatch(D, /\bhis\b/); assert.match(D, /the user's key/);
 console.log('composio connect ok');
+
+// ---- Phase 3: the exact app, never another's; an unknown name connects nothing
+{
+  const before = seen.length;
+  const T3 = mk();
+  const none = await T3.connect_app.execute({ app: 'TikTok' }, {});
+  assert.match(none, /no toolkit for it/); assert.equal(seen.length, before, 'nothing was called for an unknown app');
+  manage = async () => link('https://connect.composio.dev/link/lk_yt'); wait = async (a) => activeFor(a.toolkits[0]);
+  const yt = await T3.connect_app.execute({ app: 'YouTube' }, {});
+  assert.match(yt, /YouTube is connected/);
+  const asked3 = seen.slice(before).filter(([n]) => n === 'COMPOSIO_MANAGE_CONNECTIONS').map(([, a]) => a.toolkits[0]);
+  assert.deepEqual(asked3, ['youtube']);
+}

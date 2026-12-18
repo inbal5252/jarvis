@@ -7,7 +7,7 @@
 import { redactSensitive } from './sensitive.mjs';
 import { checkFact } from './safety.mjs';
 import { runInput } from './secrets.mjs';
-import { APP_TITLES, COMPOSIO_KEY_HEADER, COMPOSIO_NAME, COMPOSIO_URL, TOOLKITS, composioRow, isComposioLink, linkIn, stateIn } from './composio.mjs';
+import { APP_TITLES, COMPOSIO_KEY_HEADER, COMPOSIO_NAME, COMPOSIO_URL, TOOLKITS, composioRow, isComposioLink, linkIn, needsWriteReconnect, noToolkit, noteReconnected, resolveApp, stateIn } from './composio.mjs';
 
 const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose', 'https://www.googleapis.com/auth/gmail.modify'];
 const CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar.calendarlist.readonly', 'https://www.googleapis.com/auth/calendar.events.freebusy', 'https://www.googleapis.com/auth/calendar.events.readonly', 'https://www.googleapis.com/auth/calendar.events'];
@@ -157,15 +157,21 @@ export function createMusic({ exec = runInput, platform = process.platform, slee
 }
 
 /** A notification in macOS Notification Center. Title and text go in as argv. Only that it was handed over can be confirmed: Focus mode may hide it. */
-export function createNotify({ exec = runInput, platform = process.platform } = {}) {
+let nativeHook = null;
+/** The app's own notification (set once by the sidecar): ({ title, body }) → an id, or null when it is unavailable. */
+export const setNativeNotify = (f) => { nativeHook = typeof f === 'function' ? f : null; };
+export function createNotify({ exec = runInput, platform = process.platform, native = null } = {}) {
   const SCRIPT = ['on run argv', 'display notification (item 2 of argv) with title (item 1 of argv)', 'end run'].flatMap((l) => ['-e', l]);
   return async function notify({ title, text } = {}) {
     if (!mac(platform)) return 'Notifications need a Mac; this computer is not one, so nothing was shown.';
     const dash = (x) => x.replace(/^-+/, (m) => '\u2013'.repeat(m.length)); // a leading dash is never sent as a dash (a second defence next to `--`)
     const t = dash(clean(title, 80).trim()) || 'Jarvis', body = dash(clean(text, 240).trim());
     if (!body) throw new Error('There is no text to show.');
+    // The app's own notification first (clickable, shown as Jarvis). Only when that is unavailable does the osascript fallback run.
+    let id = null; try { id = (native ?? nativeHook)?.({ title: t, body }) ?? null; } catch { id = null; }
+    if (id) return 'Sent as a Jarvis notification. If you did not see it, check Notifications in System Settings (or Focus mode).';
     const r = await exec('osascript', [...SCRIPT, '--', t, body], '', 10_000); // after `--` neither value can be read as an option
-    return r.code === 0 ? 'Handed to macOS Notification Center. (If Focus mode is on, it may not show.)' : `The notification didn't show: ${clean(r.stderr, 120).trim() || `exit ${r.code}`}.`;
+    return r.code === 0 ? "Shown through the macOS fallback, not the Jarvis app's own notifications: it appears under Script Editor and can't be clicked. Tell the user that, and offer to read it aloud or open the panel instead. (If Focus mode is on, it may not show.)" : `The notification didn't show: ${clean(r.stderr, 120).trim() || `exit ${r.code}`}.`;
   };
 }
 
@@ -248,8 +254,8 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     else if (row.state !== 'connected') return `Composio isn't working right now (${row.state}${row.error ? `: ${cut(row.error)}` : ''}), so I can't connect ${title}. I did not change anything.`;
     stage(`Connecting ${title}`);
     let got;
-    try { got = await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [toolkit] }); } catch (e) { return `Composio couldn't start the ${title} sign-in: ${cut(e)}. Nothing was changed in your account.`; }
-    if (stateIn(got, toolkit) === 'active') return `${title} is already connected through Composio.`;
+    try { got = await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [toolkit], ...(needsWriteReconnect(app) ? { reinitiate_all: true } : {}) }); } catch (e) { return `Composio couldn't start the ${title} sign-in: ${cut(e)}. Nothing was changed in your account.`; }
+    if (stateIn(got, toolkit) === 'active' && !needsWriteReconnect(app)) return `${title} is already connected through Composio.`;
     const url = linkIn(got);
     if (!url) return `Composio didn't give a sign-in link for ${title}, so I could not connect it. Nothing was changed in your account.`;
     if (!isComposioLink(url)) return `Composio gave a sign-in link at an address I don't recognise (${(() => { try { return new URL(url).hostname; } catch { return 'unknown'; } })()}), so I did not open it. Nothing was changed in your account.`;
@@ -262,12 +268,18 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     if (waited === 'timeout') return `${title}'s sign-in did not finish in time, so nothing changed in your account. Ask me to connect ${title} again to retry.`;
     stage('Checking it works');
     const st = stateIn(waited, toolkit);
-    if (st === 'active') return `${title} is connected through Composio.`;
+    if (st === 'active') { noteReconnected(app); return `${title} is connected through Composio.`; }
     if (st === 'failed') return `The ${title} sign-in did not work (Composio reported a failure). Nothing was changed in your account. Ask me to try again.`;
     return `I opened the ${title} sign-in, but I couldn't confirm that it finished. Ask me to check ${title} again once you've signed in.`;
   }
 
-  async function connect({ app, status_only: statusOnly, have_client: haveClient }, ctx) {
+  async function connect({ app: appIn, status_only: statusOnly, have_client: haveClient }, ctx) {
+    let app = appIn;
+    if (app) { // an exact name or a known alias; never another app's connection
+      const hit = resolveApp(app);
+      if (!hit) return noToolkit(app);
+      app = hit.app;
+    }
     if (!app || statusOnly) {
       const list = app ? [app] : CONNECT_APPS;
       const c = (() => { try { return mcp.status().find((x) => x.name === COMPOSIO_NAME) ?? null; } catch { return null; } })();
@@ -315,7 +327,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     {
       name: 'connect_app',
       description: `Gmail, Calendar, Drive (through Composio: asks the user's key privately, opens sign-in) or Spotify; never web-search for them. No app: status. After, use "composio" via use_connection, COMPOSIO_SEARCH_TOOLS first.`,
-      parameters: z.object({ app: z.enum(CONNECT_APPS).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
+      parameters: z.object({ app: z.string().max(40).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
       timeoutMs: 5 * 60_000, executionMode: 'sequential',
       execute: async (args, ctx) => { try { return await connect(args, ctx); } finally { stage(null); } },
     },

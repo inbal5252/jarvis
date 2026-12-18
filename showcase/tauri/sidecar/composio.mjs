@@ -7,8 +7,56 @@ export const COMPOSIO_NAME = COMPOSIO_SERVER;
 export const COMPOSIO_URL = 'https://connect.composio.dev/mcp';
 export const COMPOSIO_KEY_HEADER = 'x-consumer-api-key';
 /** App (as connect_app names it) → Composio toolkit. */
-export const TOOLKITS = { gmail: 'gmail', calendar: 'googlecalendar', drive: 'googledrive' };
-export const APP_TITLES = { gmail: 'Gmail', calendar: 'Google Calendar', drive: 'Google Drive' };
+export const TOOLKITS = { gmail: 'gmail', calendar: 'googlecalendar', drive: 'googledrive', youtube: 'youtube', notion: 'notion', slack: 'slack' };
+export const APP_TITLES = { gmail: 'Gmail', calendar: 'Google Calendar', drive: 'Google Drive', youtube: 'YouTube', notion: 'Notion', slack: 'Slack' };
+// What people say → the app key. An exact name (after trimming) or one of these; there is NO fuzzy or fallback match, so "YouTube" can never become Drive.
+const ALIASES = {
+  gmail: 'gmail', 'google mail': 'gmail', email: 'gmail', mail: 'gmail',
+  calendar: 'calendar', 'google calendar': 'calendar', gcal: 'calendar',
+  drive: 'drive', 'google drive': 'drive', gdrive: 'drive',
+  youtube: 'youtube', 'you tube': 'youtube', yt: 'youtube',
+  notion: 'notion', slack: 'slack', spotify: 'spotify',
+};
+/** The app a spoken name means: { app, title } or null (no toolkit for it). Never another app's. */
+export function resolveApp(name) {
+  const k = String(name ?? '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const app = Object.prototype.hasOwnProperty.call(ALIASES, k) ? ALIASES[k] : null;
+  return app ? { app, title: app === 'spotify' ? 'Spotify' : APP_TITLES[app] } : null;
+}
+/** The plain answer when a name has no toolkit. Nothing is connected. */
+export const noToolkit = (name) => `I don't have a connection for "${String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)}": there is no toolkit for it here, so I connected nothing. I can connect Gmail, Google Calendar, Google Drive, YouTube, Notion, Slack or Spotify.`;
+
+// Calendar write access. A Composio write that fails for want of access is reported plainly, once as "read-only" (offer a reconnect that asks for write access),
+// and, if it fails again after a reconnect, as 'not_possible_via_api' (the screen fallback may be offered later: Phase 6; nothing here builds it).
+const caps = new Map();
+export const capabilityOf = (key) => caps.get(key) ?? null;
+export const resetCapabilities = () => caps.clear();
+/** Remember that the user re-signed in to this app (so a repeated refusal is final). */
+export function noteReconnected(app) { const c = caps.get(`${app}.create`); if (c) caps.set(`${app}.create`, { ...c, reconnected: true }); }
+/** Does a read-only mark stand for this app (so connect_app must start a fresh sign-in even though the app looks active)? */
+export const needsWriteReconnect = (app) => caps.get(`${app}.create`)?.status === 'read_only';
+const WRITE_SLUG = /CALENDAR[A-Z_]*(CREATE|INSERT|UPDATE|PATCH|DELETE|QUICK_?ADD)|(CREATE|INSERT|UPDATE|QUICK_?ADD)[A-Z_]*(EVENT)/i;
+const REFUSED = /insufficient|scope|forbidden|\b403\b|permission|access[_ ]denied|not authori[sz]ed|read[- ]?only|unauthori[sz]ed/i;
+/**
+ * Judge the result of a use_connection call on Composio. Returns null when there is nothing to say, else
+ * { status: 'read_only' | 'not_possible_via_api', screenFallback: boolean, say }. Records the mark.
+ */
+export function calendarWriteVerdict(out, args) {
+  const slugs = (Array.isArray(args?.tools) ? args.tools : []).map((t) => String(t?.tool_slug ?? ''));
+  if (!slugs.some((x) => WRITE_SLUG.test(x))) return null;
+  const j = jsonOf(out);
+  let failed = j && (j.successful === false || !!j.error), why = String(j?.error ?? '');
+  walk(j, (o) => { if (o.successful === false || (o.error && typeof o.error === 'string')) { failed = true; why += ` ${o.error ?? ''} ${o.message ?? ''}`; } });
+  if (!failed) { if (j) caps.delete('calendar.create'); return null; }
+  if (!REFUSED.test(why || textOf(out))) return null;
+  const prev = caps.get('calendar.create');
+  if (prev?.reconnected) {
+    caps.set('calendar.create', { status: 'not_possible_via_api', screenFallback: true, reconnected: true });
+    return { status: 'not_possible_via_api', screenFallback: true, say: "Google still refuses to let me create events, even after reconnecting, so it isn't possible through the Calendar connection. I can try doing it on the screen in the Calendar app or website instead, if you'd like." };
+  }
+  caps.set('calendar.create', { status: 'read_only', screenFallback: false, reconnected: false });
+  return { status: 'read_only', screenFallback: false, say: "Calendar is connected read-only: I can read your events but Google didn't allow me to create one. Want me to reconnect Google Calendar and ask for write access?" };
+}
 const LINK_HOST = /(^|\.)composio\.(dev|io)$/i;
 
 /** Is this a link Composio itself serves (https, its own domain)? Only these are ever opened: a result is data, and may be forged. */

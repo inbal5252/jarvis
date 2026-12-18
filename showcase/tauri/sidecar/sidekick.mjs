@@ -97,7 +97,7 @@ import { createSuggestions, handleSuggestionMessage, proactiveGates } from './su
 import { createNotices } from './notices.mjs';
 import { createReminderDelivery } from './reminderdelivery.mjs';
 import { serverFor as connectionFor } from './composio.mjs';
-import { createIntegrationTools, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
+import { createIntegrationTools, setNativeNotify, googleClientCleanup, explainError as explainIntegrationError } from './integrations.mjs';
 import { createCapabilities, createCapabilityTools, fingerprintOf } from './capabilities.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillForAgent, skillIndex } from './skills.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, updateJob } from './jobs.mjs';
@@ -4191,6 +4191,7 @@ const scheduler = createScheduler({
   },
   history: { startTask, logEvent, finishTask },
 });
+setNativeNotify(({ title, body }) => notices.post({ kind: 'note', ref: 'note', title, body })); // the notify tool uses the app's own notification first; osascript (Script Editor, not clickable) is the labelled fallback
 async function jobTick() {
   if (onboarding) return;
   await scheduler.tick((j) => runJob(j)); // jobs made before kinds existed still start a background agent

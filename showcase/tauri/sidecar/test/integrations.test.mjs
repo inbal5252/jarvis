@@ -171,7 +171,7 @@ assert.equal(explainError('linear', new Error('401')), null);
 {
   const calls = [];
   const n = createNotify({ exec: async (c, a) => { calls.push([c, a]); return { code: 0, stdout: '', stderr: '' }; }, platform: 'darwin' });
-  assert.match(await n({ title: 'Tea', text: 'It is ready, Inbal' }), /Notification Center/);
+  assert.match(await n({ title: 'Tea', text: 'It is ready, Inbal' }), /macOS fallback/);
   assert.deepEqual(calls[0][1].slice(-2), ['Tea', 'It is ready, Inbal']); assert.equal(calls[0][1].at(-3), '--');
   assert.ok(!calls[0][1].slice(0, -2).join(' ').includes('Tea'), 'the text is an argument, not part of the script');
   // option injection: everything the model supplies comes after `--`, and a leading dash is neutralised, so `-e` can never turn the text into a script line

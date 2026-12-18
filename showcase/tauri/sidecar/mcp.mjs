@@ -12,7 +12,7 @@ import { MCPClientManager, McpOAuthStore } from '@kenkaiiii/gg-engine';
 import { BLOCK, COMPOSIO_SERVER, COMPOSIO_TOOLS, MCP_NAME, appOf, checkMcpServer, isComposioCall } from './safety.mjs';
 import { DIR, readJson, writeJson } from './store.mjs';
 import { plainOAuthError, presetFor } from './integrations.mjs';
-import { looksLikeComposio } from './composio.mjs';
+import { calendarWriteVerdict, looksLikeComposio } from './composio.mjs';
 
 export const SECRET_MARK = '@roamies-secret'; // an env or header value kept in the secret store
 const PREFIX = (server) => `mcp__${server}__`;
@@ -321,6 +321,8 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         try { out = await t.execute(parsed, ctx); } catch (e) { const why = explainError?.(server, e); if (why) throw new Error(why); throw e; }
         // What mail, a calendar or a playlist says is data about them. It is said so, in the result, every time.
         if (appOf(server) || isComposioCall({ server, name: tool })) out = withDataNote(out, server);
+        // A refused calendar write is said plainly (read-only, or not possible through the connection), never as a vague error.
+        if (isComposioCall({ server, name: tool })) { const cv = calendarWriteVerdict(out, parsed); if (cv) throw new Error(`${cv.say} (capability calendar.create: ${cv.status})`); }
         return out;
       },
     },
