@@ -409,8 +409,9 @@ export const startOfDay = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 
  *  overdue, and things finished today; Later = due after today, or no time. Soonest first, undated last. */
 export function listItems(now = Date.now()) {
   const today = startOfDay(now), tomorrow = startOfDay(today + 36 * 36e5);
-  const shown = loadMemory().commitments.filter((c) => c.status === 'open' || (c.status === 'done' && (c.doneAt ?? 0) >= today));
-  const item = (c) => ({ id: c.id, text: c.text, due: c.due, done: c.status === 'done', overdue: c.status === 'open' && !!c.due && c.due < now, kind: c.kind ?? 'commitment', repeat: c.repeat ?? null });
+  // A reminder that went off and was not read yet stays on the list (marked unread) whatever the day.
+  const shown = loadMemory().commitments.filter((c) => c.status === 'open' || (c.status === 'done' && ((c.doneAt ?? 0) >= today || c.unread === true)));
+  const item = (c) => ({ id: c.id, text: c.text, due: c.due, done: c.status === 'done', unread: c.unread === true, overdue: c.status === 'open' && !!c.due && c.due < now, kind: c.kind ?? 'commitment', repeat: c.repeat ?? null });
   const order = (a, b) => ((a.status === 'done') - (b.status === 'done')) || ((a.due ?? Infinity) - (b.due ?? Infinity)) || a.createdAt - b.createdAt;
   const isToday = (c) => (c.status === 'done' ? (c.due == null || c.due < tomorrow) : c.due != null && c.due < tomorrow);
   return {
@@ -420,10 +421,13 @@ export function listItems(now = Date.now()) {
 }
 
 /** Deletes finished (done or dropped) entries from before today. Open ones are never touched. Returns how many went. */
+const UNREAD_MAX_MS = 30 * 864e5;
 export async function clearFinished(now = Date.now()) {
   const today = startOfDay(now), m = loadMemory(), before = m.commitments.length;
-  m.commitments = m.commitments.filter((c) => c.status === 'open' || (c.doneAt ?? c.createdAt) >= today);
-  if (m.commitments.length === before) return 0;
+  let aged = false;
+  for (const c of m.commitments) if (c.unread === true && now - (c.firedAt ?? c.doneAt ?? c.createdAt) > UNREAD_MAX_MS) { delete c.unread; aged = true; } // ignored for 30 days: not 'not yet read' any more
+  m.commitments = m.commitments.filter((c) => c.status === 'open' || c.unread === true || (c.doneAt ?? c.createdAt) >= today);
+  if (m.commitments.length === before) { if (aged) await saveMemory(); return 0; }
   await saveMemory();
   return before - m.commitments.length;
 }
@@ -443,7 +447,7 @@ export async function addCommitment(text, dueMs, kind = 'commitment', repeat = n
   }
   loadMemory().commitments.push(c);
   // Cap the file: the oldest finished entries go first; open ones are never dropped.
-  const done = memory.commitments.filter((x) => x.status !== 'open');
+  const done = memory.commitments.filter((x) => x.status !== 'open' && x.unread !== true);
   if (memory.commitments.length > 200) {
     const drop = new Set(done.sort((a, b) => (a.doneAt ?? a.createdAt) - (b.doneAt ?? b.createdAt)).slice(0, memory.commitments.length - 200).map((x) => x.id));
     memory.commitments = memory.commitments.filter((x) => !drop.has(x.id));
@@ -459,6 +463,7 @@ export async function updateCommitment(id, { status, dueMs, repeat, keepSeries =
   if (!c) return null;
   // A new time moves a repeating series to it, unless keepSeries: then only this time moves (a snooze), and after it
   // goes off the series carries on at its usual times.
+  if (dueMs !== undefined || status) delete c.unread; // he saw it: snoozed, ticked or dropped
   if (dueMs !== undefined) { c.due = dueMs; c.remindedAt = null; if (c.repeat && !keepSeries) c.repeatFrom = dueMs; }
   if (repeat !== undefined) {
     const r = repeat ? parseRepeat(repeat) : null;
@@ -576,11 +581,36 @@ export async function takeDueReminders(now = Date.now(), { only = null } = {}) {
   if (!due.length) return [];
   const fired = due.map((c) => ({ ...c }));
   for (const c of due) {
-    c.remindedAt = now;
+    c.remindedAt = now; c.unread = true; c.firedAt = now; // 'not yet read' until he asks for it, opens it or answers it
     // A repeating reminder moves on to its next time; times missed while the computer slept are skipped, not stacked.
     if (c.kind === 'reminder' && c.repeat && advance(c, now)) continue;
     if (c.kind === 'reminder') { c.status = 'done'; c.doneAt = now; }
   }
   await saveMemory();
   return fired.map((c, i) => ({ ...c, missed: missed.has(c.id), next: due[i].repeat && due[i].status === 'open' && due[i].due !== c.due ? due[i].due : null }));
+}
+
+/** Reminders that went off and were not read or opened yet (copies, oldest first). */
+export const unreadReminders = () => loadMemory().commitments.filter((c) => c.unread === true).sort((a, b) => (a.firedAt ?? 0) - (b.firedAt ?? 0)).map((c) => ({ ...c }));
+
+/** Marks one fired reminder read (opened from its notification, read out, or looked at). → a copy, or null when there is no such one. */
+export async function markRead(id, now = Date.now()) {
+  const c = loadMemory().commitments.find((x) => x.id === id);
+  if (!c) return null;
+  if (c.unread) { delete c.unread; c.updatedAt = now; await saveMemory(); } // updatedAt: a synced copy that is still unread loses to this one
+  return { ...c };
+}
+
+/** A reminder that is not a commitment of the store's own (a scheduled reminder, a bill deadline) went off: it is kept on the list as done and
+ *  'not yet read', so it is there until he opens or asks for it. → the record. */
+export async function addFiredNotice(text, now = Date.now()) {
+  const c = { id: newId('c'), text: String(text).replace(/\s+/g, ' ').trim().slice(0, 200), due: now, createdAt: now, status: 'done', doneAt: now, remindedAt: now, kind: 'reminder', unread: true, firedAt: now };
+  loadMemory().commitments.push(c);
+  const old = memory.commitments.filter((x) => x.status !== 'open' && x.unread !== true);
+  if (memory.commitments.length > 200) {
+    const drop = new Set(old.sort((a, b) => (a.doneAt ?? a.createdAt) - (b.doneAt ?? b.createdAt)).slice(0, memory.commitments.length - 200).map((x) => x.id));
+    memory.commitments = memory.commitments.filter((x) => !drop.has(x.id));
+  }
+  await saveMemory();
+  return { ...c };
 }

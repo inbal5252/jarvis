@@ -1,6 +1,6 @@
 // How a proactive suggestion reaches Inbal and what a click does. Three channels, none of them a model:
 //  1. a chip in the capsule (host.js kind 'suggest': click only, no keyboard focus, never over a reply or a question): works in Live too;
-//  2. a native notification from the Jarvis app (the shell shows it; a click comes back as proactive_accept);
+//  2. a native notification from the Jarvis app (the shell shows it; a click comes back as notify_click, which sidekick maps to proactive_accept);
 //  3. the sentence read aloud, only when it is quiet and Live is off (Live is never interrupted by speech).
 // A suggestion starts its task at most once, only while it is fresh (six hours) and not dismissed. Nothing here calls a model or logs the text.
 /** The gates for the suggestion desk. In Live it says nothing (a chip and a notification only), so an open mic and the auto-listen between turns do not hold it;
@@ -36,15 +36,16 @@ export function createSuggestions({ showChip, notify = () => {}, speak = () => {
     try { onDismiss(id); } catch { /* never breaks */ }
     return true;
   }
-  /** item: { id, text, task }. opts.live: Live is on (no speech). opts.quiet (default true): nothing else is being said. */
-  function deliver(item, { live = false, quiet = true } = {}) {
+  /** item: { id, text, task, kind?, ref? } (kind/ref ride on the notification so a click can be mapped). opts.live: Live is on (no speech). opts.quiet (default true): nothing else is being said.
+   *  opts.aloud (default true): false never reads it out (reminders: only when asked). opts.native (default true): false leaves the notification out (switched off, or the shell cannot show one). */
+  function deliver(item, { live = false, quiet = true, aloud: mayRead = true, native = true } = {}) {
     if (!item?.id || !item.text) return false;
     const again = offers.get(item.id);
     if (again?.state === 'expired') return false;
     items.set(item.id, { text: item.text, task: item.task ?? null, at: items.get(item.id)?.at ?? now(), state: 'open' });
     while (items.size > KEEP) items.delete(items.keys().next().value);
-    if (!again) { try { notify({ type: 'notify_native', id: item.id, title: 'Jarvis', body: String(item.text).slice(0, 240) }); } catch { /* the chip still shows */ } }
-    const aloud = !again && !live && quiet;
+    if (!again && native) { try { notify({ type: 'notify_native', id: item.id, title: 'Jarvis', body: String(item.text).slice(0, 240), ...(item.kind ? { kind: item.kind } : {}), ...(item.ref ? { ref: item.ref } : {}) }); } catch { /* the chip still shows */ } }
+    const aloud = !again && !live && quiet && mayRead;
     if (aloud) { try { speak(item.text); } catch { /* the text is already on screen */ } }
     if (aloud) { offers.delete(item.id); try { spend(item.id); } catch { /* never breaks */ } } // read aloud: delivered
     else offers.set(item.id, { first: again?.first ?? now(), sentAt: now(), tries: again?.tries ?? 0, nextAt: Infinity, state: 'sent' });

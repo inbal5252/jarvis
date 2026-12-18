@@ -71,7 +71,7 @@ export function createScheduler({
   async function runReminder(j) {
     const late = j.lateBy > 0, taskId = logStart(j, late);
     try {
-      await notify(`${userName}, a reminder${lateNote(j)}: ${j.brief}`, { job: j.id, kind: 'reminder', late });
+      await notify(`${userName}, a reminder${lateNote(j)}: ${j.brief}`, { job: j.id, kind: 'reminder', late, brief: j.brief });
     } catch (e) {
       const r = await jobs.recordResult(j.id, { ok: false, error: e?.message ?? e }, now());
       await logEnd(taskId, 'failed', { summary: `Could not deliver: ${e?.message ?? e}`, job: j.id });

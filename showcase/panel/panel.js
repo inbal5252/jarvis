@@ -675,12 +675,12 @@
   }
   function commitList() {
     const { box, nav } = paged('commits', state.commitments, (x) => el('li', { className: 'item mem' },
-      el('span', { className: 'text', dir: 'auto', title: x.text }, x.text, x.when ? el('small', { className: x.overdue ? 'late' : '', textContent: x.overdue ? `Overdue · ${x.when}` : x.when }) : null),
+      el('span', { className: 'text', dir: 'auto', title: x.text }, x.text, x.unread ? el('small', { className: 'late', textContent: 'Not yet read' }) : null, x.when ? el('small', { className: x.overdue ? 'late' : '', textContent: x.overdue ? `Overdue · ${x.when}` : x.when }) : null),
       el('span', { className: 'row-btns' },
-        armed('Done', 'Confirm', `done:${x.id}`, `done:${x.id}`, `Done: ${x.text}`),
+        x.unread ? link('Mark read', () => act(`read:${x.id}`), { k: `read:${x.id}`, aria: `Mark read: ${x.text}` }) : armed('Done', 'Confirm', `done:${x.id}`, `done:${x.id}`, `Done: ${x.text}`),
         armed('Drop', 'Confirm', `drop:${x.id}`, `drop:${x.id}`, `Drop: ${x.text}`))), { label: 'Commitments', empty: 'No open commitments.' });
-    const n = state.commitments.length;
-    return [el('div', { className: 'group paged', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-commits' }, box), foot(n ? el('p', { className: 'usage', textContent: `${n} open` }) : null, nav)];
+    const n = state.commitments.filter((x) => !x.unread).length, nu = state.commitments.length - n;
+    return [el('div', { className: 'group paged', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-commits' }, box), foot(n || nu ? el('p', { className: 'usage', textContent: `${n} open${nu ? ` · ${nu} not yet read` : ''}` }) : null, nav)];
   }
   // A page arrow: the search field (if it has focus) is kept by redrawing only the list.
   const refresh = (focusKey) => (tab === 'memory' && ui.mtab === 'facts' && document.activeElement?.id === 'find-facts' ? refreshFacts() : render(focusKey));
@@ -1201,6 +1201,10 @@
   function routinesTab() {
     const f = state.focus;
     return { body: [
+      state.reminders ? group('Reminders', 'How a reminder reaches you. Say “read my reminders”, or click the notification, to hear it.', null,
+        toggle('Reminders as notifications', state.reminders.available ? 'A macOS notification from Jarvis, also on your list as “not yet read”.' : 'Notifications failed or are blocked: check System Settings, Notifications, Jarvis.', state.reminders.notify, () => act('remnotify'), 'remnotify'),
+        toggle('Read reminders aloud when they fire', 'Off: I stay quiet until you ask or click.', state.reminders.aloud, () => act('remaloud'), 'remaloud'),
+        el('div', { className: 'links' }, link('Send a test notification', () => act('remtest'), { k: 'remtest' }))) : null,
       group('Daily routines', null, null,
         state.proactive ? proactiveRow() : null,
         state.brief ? toggle('Morning briefing', 'Start each day with what’s due.', state.brief.on, () => act('morningbrief'), 'morningbrief') : null,

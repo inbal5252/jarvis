@@ -7,6 +7,7 @@
 mod fullscreen;
 #[cfg(target_os = "linux")]
 mod linux;
+mod notify;
 mod sidecar;
 #[cfg(target_os = "macos")]
 mod snapshot;
@@ -2097,6 +2098,8 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 to_panel(app, m);
             }
         }
+        // A native notification (reminder, suggestion): shown by tauri-plugin-notification; the click and any failure come back (notify.rs).
+        Some("notify_native") => notify::show(app, &msg),
         Some("panel_show") => show_panel(app, None, false),
         Some("diagnostics") => {
             let app = app.clone();
@@ -2240,6 +2243,7 @@ fn main() {
             let _ = app.run_on_main_thread(move || second_launch(&app2, &args));
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(Sidecar(Mutex::new(None)))
         .manage(Roster(Mutex::new(vec!["sidekick".into()])))
         .manage(Voice(Mutex::new(None), AtomicUsize::new(0)))
@@ -2283,6 +2287,7 @@ fn main() {
             }
             tray.build(app)?;
 
+            notify::init(app.handle());
             init_hotkeys(app.handle());
             if let Err(e) = set_hotkey(0, "Control+Alt+KeyS") {
                 eprintln!("could not register the show/hide shortcut: {e}");

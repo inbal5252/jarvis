@@ -248,6 +248,7 @@ console.log('store tests: all passed');
 {
   const S7 = await import('../store.mjs?list');
   for (const c of S7.openCommitments()) await S7.updateCommitment(c.id, { status: 'dropped' });
+  for (const c of S7.unreadReminders()) await S7.markRead(c.id); // earlier sections fired some: unread ones stay listed on purpose (N2)
   await S7.clearFinished(Date.now() + 2 * 864e5);
   const now = new Date(); now.setHours(12, 0, 0, 0);
   const t = now.getTime(), H = 36e5;

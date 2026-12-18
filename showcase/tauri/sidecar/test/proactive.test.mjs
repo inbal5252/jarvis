@@ -5,6 +5,7 @@ const { evaluate, briefingFacts, createProactive, levelOf, stepLevel, parseProac
 const { timedBriefNote } = await import('../brief.mjs');
 const { newsDesk } = await import('../agents.mjs');
 const { createSuggestions, proactiveGates } = await import('../suggest.mjs');
+const { createNotices } = await import('../notices.mjs'); const { createReminderDelivery } = await import('../reminderdelivery.mjs');
 
 const at = (d, h, mi = 0) => new Date(2026, 11, d, h, mi).getTime();
 const NOW = at(16, 9);
@@ -149,6 +150,7 @@ assert.match(panelSrc, /act\(`proactive:\$\{x\}`\)/, 'the settings control');
   const clockNow = () => t0;
   const D = class extends Date { constructor(...a) { super(...(a.length ? a : [t0])); } static now() { return t0; } };
   const ctx = {
+    createNotices, createReminderDelivery, getCommitment() {}, markRead: async () => null, unreadReminders: () => [], addFiredNotice: async () => ({}), menu() {}, showList() {},
     createProactive: (o) => createProactive({ ...o, now: clockNow }), newsDesk, levelOf, readTodayEvents, Date: D, Promise, Intl, console,
     config: cfg, saveConfig() {}, mcp: { status: () => [], tools: async () => [], tool: async () => { throw new Error('none'); } },
     listTasks: async () => [yTask, { ...yTask, id: 't-b', instruction: 'Second' }, { ...yTask, id: 't-c', instruction: 'Third' }, { ...yTask, id: 't-d', instruction: 'Fourth' }],

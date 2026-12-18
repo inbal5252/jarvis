@@ -237,7 +237,7 @@ assert.match(body('function enqueue(', '// The welcome tour'), /deadlineRoute\(t
 assert.match(body('function liveHeardHook(', 'tools.push(...agents.tools)'), /deadlineRoute\(h/);
 assert.match(side, /const wrapDeadlines = \(\) => deadlineStore\.forWrap\(\)/, 'the wrap-up shows deadlines due within three days');
 const tick = body('async function deadlineTick(', '\nsetInterval(() => deadlineTick');
-assert.match(tick, /focusQuiet\.active\(\)/); assert.match(tick, /suggestions\.deliver\(/); assert.match(tick, /markSent\(/);
+assert.match(tick, /focusQuiet\.active\(\)/); assert.match(tick, /reminders\.notice\(/, 'a deadline reminder is a notification, not speech (N1)'); assert.match(tick, /markSent\(/);
 assert.doesNotMatch(tick, /enqueue\(|openUrl|open\(/);
 const scan = body('async function deadlineScanTick(', '\nsetInterval(() => deadlineScanTick');
 assert.match(scan, /scanDue\(/); assert.match(scan, /config\.deadlineScan/); assert.match(scan, /config\.deadlineScanAt = /); assert.match(scan, /readBillMail\(mcp\)/); assert.match(scan, /extractFromMail\(/);
