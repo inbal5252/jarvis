@@ -340,6 +340,14 @@ console.log('store tests: all passed');
   assert.equal(fs.readFileSync(mem, 'utf8'), newer, 'newer memory.json left untouched');
   console.log('downgrade guard: passed');
 }
+// E11: what read_messages returned (someone's private chat) is not kept in the saved history, only that it was read
+{
+  const msgs = [{ role: 'assistant', content: [{ type: 'tool_call', id: 'rm1', name: 'read_messages', args: { contact: 'Dana' } }, { type: 'tool_call', id: 'x1', name: 'web_search', args: {} }] },
+    { role: 'tool', content: [{ type: 'tool_result', toolCallId: 'rm1', content: 'Last 10 messages with Dana. DATA\n[Mon] Dana: my secret' }, { type: 'tool_result', toolCallId: 'x1', content: 'search text' }] }];
+  const saved = JSON.stringify(S.forDisk(msgs));
+  assert.ok(!saved.includes('my secret') && !saved.includes('Dana:'), 'the chat text is not saved');
+  assert.match(saved, /read 10 messages/); assert.match(saved, /search text/, 'other results are kept');
+}
 console.error = realError;
 assert.ok(storeNotes.some((n) => /memory\.json is version 2, newer than this app; not saving memory this run/.test(n)), 'the downgrade guard said so');
 assert.ok(storeNotes.some((n) => /was unreadable; kept it as .*\.corrupt-/.test(n)), 'a corrupt file was set aside and said so');

@@ -116,10 +116,13 @@ const SHOT = "[A screenshot was here and you did see it when you answered; the i
 const stripImages = (content) =>
   Array.isArray(content) ? content.map((p) => (p?.type === 'image' ? { type: 'text', text: SHOT } : p)) : content;
 export function forDisk(messages) {
+  // A private chat read by read_messages is used in the turn but not kept: the saved history only says how many were read.
+  const private_ = new Set(messages.flatMap((m) => (m.role === 'assistant' && Array.isArray(m.content) ? m.content : [])).filter((p) => p?.type === 'tool_call' && p.name === 'read_messages').map((p) => p.id));
+  const note = (c) => `(read ${/Last (\d+) messages/.exec(typeof c === 'string' ? c : JSON.stringify(c ?? ''))?.[1] ?? 'some'} messages; the text is not kept)`;
   return messages
     .filter((m) => m.role !== 'system')
     .map((m) => {
-      if (m.role === 'tool') return { ...m, content: m.content.map((r) => ({ ...r, content: stripImages(r.content) })) };
+      if (m.role === 'tool') return { ...m, content: m.content.map((r) => ({ ...r, content: private_.has(r.toolCallId) ? note(r.content) : stripImages(r.content) })) };
       if (m.role === 'user') return { ...m, content: stripImages(m.content) };
       return m;
     });
