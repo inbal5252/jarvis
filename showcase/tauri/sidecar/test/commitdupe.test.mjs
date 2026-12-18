@@ -1,0 +1,23 @@
+// E9: "note to buy milk" said again (or as a reminder, then as a commitment) must not pile up copies, and the result says once where it lives.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-cd-test-'));
+process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.ROAMIES_DATA_DIR;
+process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
+const { createTools } = await import('../tools.mjs');
+const { openCommitments } = await import('../store.mjs');
+const noop = () => {};
+const { tools } = createTools({ userName: 'Inbal', workdir: TMP, allowActions: () => false, ui: noop, ask: noop, openUrl: noop, focus: null, jobs: {}, skills: {}, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '' });
+const rc = tools.find((t) => t.name === 'remember_commitment');
+const first = await rc.execute({ text: 'Buy milk', kind: 'reminder' });
+assert.match(first, /^Saved as c/);
+assert.match(first, /in my own list on this Mac/, 'it says where it is, once');
+assert.match(first, /not in Apple Reminders or Notes/);
+const again = await rc.execute({ text: ' buy milk ', kind: 'commitment' });
+assert.match(again, /^Already saved as c/, 'the same words are not saved a second time');
+assert.equal(openCommitments().filter((c) => /milk/i.test(c.text)).length, 1);
+const timed = await rc.execute({ text: 'Buy milk', due: '2031-01-01T10:00', kind: 'reminder' });
+assert.match(timed, /^Saved as c/, 'the same words at a time are a different reminder');
+console.log('commitment duplicates: passed');

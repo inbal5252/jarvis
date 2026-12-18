@@ -14,7 +14,7 @@ import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, creat
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { recentDuplicate } from './capture.mjs';
-import { FACT_CAP, addCommitment, addFact, factsFor, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
+import { FACT_CAP, openCommitments, addCommitment, addFact, factsFor, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import * as workspaces from './workspaces.mjs';
 import { logCurrent } from './taskhistory.mjs';
@@ -1632,9 +1632,13 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (r === undefined) throw new Error(`Couldn't read the repeat "${repeat}". Use daily, weekdays, weekly, monthly, "every 2 hours" (5 minutes or more) or days like "mon,wed,fri".`);
         if (r && !ms) throw new Error('A repeating reminder needs due: the first time it should go off.');
         // A plain reminder with no time has nothing to fire, so it's kept like a commitment.
+        // The same words, with the same time and repeat, are already open: say so instead of saving a copy (log 2026-12-17: "Buy milk" saved twice).
+        const key = (t) => String(t).trim().toLowerCase().replace(/\s+/g, ' ');
+        const dup = openCommitments().find((x) => key(x.text) === key(text) && (x.due ?? null) === (ms ?? null) && (x.repeat ?? null) === (r?.spec ?? null));
+        if (dup) return `Already saved as ${dup.id}${dup.due ? `, due ${fmtWhen(dup.due)}` : ''}: nothing new was added. Say it once.`;
         const c = await addCommitment(text, ms, ms ? kind : 'commitment', r?.spec, { important: important === true });
         onCommitments(c);
-        return `Saved as ${c.id}${c.due ? `, due ${fmtWhen(c.due)}` : ''}${c.repeat ? `, repeating ${repeatLabel(c.repeat)}` : ''}. I'll remind them${c.due ? ' when it is due' : ''}.`;
+        return `Saved as ${c.id}${c.due ? `, due ${fmtWhen(c.due)}` : ''}${c.repeat ? `, repeating ${repeatLabel(c.repeat)}` : ''}, in my own list on this Mac (Show List), not in Apple Reminders or Notes. I'll remind them${c.due ? ' when it is due' : ''}.`;
       },
     },
     {
