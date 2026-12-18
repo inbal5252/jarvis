@@ -12,9 +12,9 @@ export function createNotices({ send, enabled = () => true, now = Date.now, ttlM
   let unavailable = false;   // the shell could not show one (denied in System Settings, or it failed): until one works again
   const sweep = () => { for (const [id, e] of entries) if (now() - e.at > ttlMs) entries.delete(id); while (entries.size > MAX) entries.delete(entries.keys().next().value); };
 
-  /** Ask the shell for a notification. → the opaque id, or null when it is switched off or known to be unavailable (the caller then uses the chip or speech). */
-  function post({ kind, ref, title = 'Jarvis', body, onFail = null }) {
-    if (!enabled(kind) || unavailable || !kind || !ref) return null;
+  /** Ask the shell for a notification. → the opaque id, or null when it is switched off or known to be unavailable (the caller then uses the chip or speech). force: try anyway (the test button). */
+  function post({ kind, ref, title = 'Jarvis', body, onFail = null, force = false }) {
+    if (!enabled(kind) || (unavailable && !force) || !kind || !ref) return null;
     sweep();
     const id = `n${randomBytes(8).toString('hex')}`;
     try { send({ type: 'notify_native', id, title: String(title).slice(0, 60), body: String(body ?? '').replace(/\s+/g, ' ').trim().slice(0, 240) }); } catch { return null; }

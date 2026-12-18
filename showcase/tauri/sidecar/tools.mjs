@@ -365,7 +365,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }) }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }) }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -1779,9 +1779,9 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       },
     },
     {
-      name: 'list_commitments', description: "List the open commitments you're keeping track of.",
+      name: 'list_commitments', description: "List open commitments and reminders that went off unread (marks those read: say them).",
       parameters: z.object({}),
-      execute: async () => commitmentsText() || 'Nothing open.',
+      execute: async () => [commitmentsText(), await unreadText()].filter(Boolean).join('\n') || 'Nothing open.',
     },
     ...(jobs ? [{
       name: 'schedule_job',

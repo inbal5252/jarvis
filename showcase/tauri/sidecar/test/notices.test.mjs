@@ -26,6 +26,7 @@ let fell = 0; const id2 = N.post({ kind: 'reminder', ref: 'c9', body: 'b', onFai
 N.result({ id: id2, ok: false, reason: 'denied' }); N.result({ id: id2, ok: false, reason: 'denied' });
 assert.equal(fell, 1); assert.equal(N.available(), false);
 assert.equal(N.post({ kind: 'reminder', ref: 'c10', body: 'b' }), null, 'unavailable: the chip or speech instead');
+assert.ok(N.post({ kind: 'test', ref: 't', body: 'b', force: true }), 'a test may try anyway');
 N.result({ ok: true }); assert.equal(N.available(), true); assert.ok(N.post({ kind: 'reminder', ref: 'c11', body: 'b' }));
 // a throwing fallback or send never breaks
 const N2 = createNotices({ send: () => { throw new Error('pipe'); } }); assert.equal(N2.post({ kind: 'reminder', ref: 'a', body: 'b' }), null);

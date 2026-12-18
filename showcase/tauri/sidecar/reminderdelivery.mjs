@@ -15,13 +15,13 @@ export function createReminderDelivery({ notices, chip = () => {}, speak = () =>
     return viaChip(ref, text);
   }
   /** Reminders of the store that just fired (they are on the list already, unread): [{ id, text }]. */
-  async function fired(list) {
+  async function fired(list, { speak: say = true } = {}) { // say:false: the caller speaks it itself (the model's nudge when 'aloud' is on)
     const items = list.filter((c) => c?.id && c.text);
     if (!items.length) return [];
     let via;
     if (items.length > MAX_SEPARATE) via = [send('*', `${items.length} reminders`, `${items.length} reminders: ${clip(items[0].text, 80)} and more`)];
     else via = items.map((c) => send(c.id, c.text, c.text));
-    if (aloudOn()) { for (const c of items) await mark(c.id); safe(() => speak(items.map((c) => c.text).join('. '))); }
+    if (aloudOn()) { for (const c of items) await mark(c.id); if (say) safe(() => speak(items.map((c) => c.text).join('. '))); }
     safe(changed);
     return via;
   }

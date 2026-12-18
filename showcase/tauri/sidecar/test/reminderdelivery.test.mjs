@@ -35,6 +35,9 @@ const fire = async (text) => { const c = await S.addCommitment(text, now - 5, 'r
 { const { D, log } = rig({ aloud: true }); const f = await fire('stretch');
   await D.fired([f]); assert.deepEqual(log.said, ['stretch']); assert.equal(S.unreadReminders().length, 0); assert.equal(log.sent.length, 1, 'still a notification too'); }
 
+// the model's own nudge speaks when the caller says so: no second voice
+{ const { D, log } = rig({ aloud: true }); const f = await fire('nudged'); await D.fired([f], { speak: false }); assert.equal(log.said.length, 0); assert.equal(S.unreadReminders().length, 0); }
+
 // notifications switched off: chip instead, no speech; answering the chip counts as read
 { const { D, log } = rig({ notify: false }); const f = await fire('water plants');
   assert.deepEqual(await D.fired([f]), ['chip']); assert.equal(log.sent.length, 0); assert.equal(log.said.length, 0); assert.equal(log.chips[0].id, `rem:${f.id}`);
