@@ -45,6 +45,12 @@ await S.takeDueReminders(now);
 assert.equal(S.unreadReminders().some((x) => x.id === rep.id), true);
 const raw = JSON.parse(fs.readFileSync(path.join(S.DIR, 'memory.json'), 'utf8'));
 assert.ok(raw.commitments.every((x) => x.unread === undefined || x.unread === true), 'only true is ever stored');
+// ignored reminders do not pile up forever: after 30 days an unread mark ends, and the midnight clean can then remove the finished one
+{ const old = await S.addFiredNotice('ancient', now - 40 * 864e5), fresh = await S.addFiredNotice('recent', now - 5 * 864e5);
+  const day = now + 1000; await S.clearFinished(day);
+  assert.equal(S.unreadReminders().some((x) => x.id === old.id), false, 'older than 30 days: no longer unread'); assert.equal(S.unreadReminders().some((x) => x.id === fresh.id), true, 'younger stays');
+  assert.equal(S.getCommitment(old.id), null, 'and a finished one is cleaned'); await S.markRead(fresh.id); }
+
 // a reminder with no commitment behind it (a scheduled reminder, a bill deadline) is recorded as done + unread, and is read the same way
 const note = await S.addFiredNotice('  Pay the\n rent  ', now);
 assert.equal(note.text, 'Pay the rent'); assert.equal(note.status, 'done'); assert.equal(note.unread, true);

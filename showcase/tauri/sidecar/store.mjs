@@ -421,10 +421,13 @@ export function listItems(now = Date.now()) {
 }
 
 /** Deletes finished (done or dropped) entries from before today. Open ones are never touched. Returns how many went. */
+const UNREAD_MAX_MS = 30 * 864e5;
 export async function clearFinished(now = Date.now()) {
   const today = startOfDay(now), m = loadMemory(), before = m.commitments.length;
+  let aged = false;
+  for (const c of m.commitments) if (c.unread === true && now - (c.firedAt ?? c.doneAt ?? c.createdAt) > UNREAD_MAX_MS) { delete c.unread; aged = true; } // ignored for 30 days: not 'not yet read' any more
   m.commitments = m.commitments.filter((c) => c.status === 'open' || c.unread === true || (c.doneAt ?? c.createdAt) >= today);
-  if (m.commitments.length === before) return 0;
+  if (m.commitments.length === before) { if (aged) await saveMemory(); return 0; }
   await saveMemory();
   return before - m.commitments.length;
 }
