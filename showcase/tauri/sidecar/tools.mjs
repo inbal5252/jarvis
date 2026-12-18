@@ -1785,7 +1785,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     ...(jobs ? [{
       name: 'schedule_job',
-      description: `Schedule background work once or repeatedly. Unlike remember_commitment (a nudge for ${userName} to do something themselves), the agent does the work; relay its report. title: 2 to 5 words. brief: self-contained. due, repeat as in remember_commitment; omit repeat for once. type, returns, subagent as in send_agent (researcher + answer for summaries).`,
+      description: `Schedule background work once or repeatedly. Unlike remember_commitment (a nudge for ${userName} to do something themselves), the agent does the work; relay its report. title: 2 to 5 words. brief: self-contained. due, repeat as in remember_commitment; omit repeat for once. type, returns, subagent as in send_agent.`,
       parameters: z.object({
         title: z.string().min(1).max(60), brief: z.string().min(1).max(8000), due: z.string().max(40), repeat: z.string().max(60).optional(),
         type: z.enum(['maker', 'researcher', 'organizer']).optional(), returns: z.enum(['files', 'answer']).optional(), subagent: z.string().max(40).optional(),
