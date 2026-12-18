@@ -48,6 +48,21 @@ export function createMessageSender({ exec = runInput, platform = process.platfo
   };
 }
 
+// A number as saved in Contacts -> +E.164, or null. Local forms (052-123-4567) take the Mac's region's country code.
+const DIAL = { IL: ['972', true], US: ['1', false], CA: ['1', false], GB: ['44', true], DE: ['49', true], FR: ['33', true], ES: ['34', true], IT: ['39', false], NL: ['31', true], AU: ['61', true], IN: ['91', true], BR: ['55', true], MX: ['52', false], RU: ['7', true], AE: ['971', true], TR: ['90', true] };
+const defaultRegion = () => { try { return new Intl.DateTimeFormat().resolvedOptions().locale.split('-').find((x) => /^[A-Z]{2}$/.test(x)) ?? null; } catch { return null; } };
+export function toE164(raw, region) {
+  const direct = normalizeAddress(raw);
+  if (direct) return direct;
+  const s = String(raw ?? '').trim();
+  if (/^\+/.test(s) || !/^[\d\s().-]+$/.test(s)) return null;
+  const d = s.replace(/\D/g, ''), r = DIAL[String(region ?? '').toUpperCase()];
+  if (!r) return null;
+  const [cc, trunk] = r, n = trunk ? d.replace(/^0/, '') : d.replace(new RegExp(`^${cc}(?=\\d{10}$)`), '');
+  if (d.startsWith('00')) return normalizeAddress(`+${d.slice(2)}`);
+  return normalizeAddress(`+${cc}${n}`);
+}
+
 /** ONE outcome, first, in every message_contact result, so what he says can't contradict it (E7): SENT, SENT NOT CONFIRMED or NOT SENT. */
 export function outcomeOf(text) {
   const t = String(text ?? '');
@@ -114,14 +129,14 @@ export function pickAddress(p, channel = 'imessage') {
  *   screen.read(app) -> the window's text; screen.press(app, key) -> presses a key there (both from the hands helper; absent = WhatsApp can't be verified, so it never sends).
  *   unattended() -> true when nobody is here to say yes (a scheduled run): nothing is ever sent then.
  */
-export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts = createContacts(), send = createMessageSender(), readChat = createChatDbReader(), whatsapp = createWhatsAppOpener(), screen = null, now = () => Date.now(), unattended = () => false, settleMs = 1500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts = createContacts(), send = createMessageSender(), readChat = createChatDbReader(), region = defaultRegion(), whatsapp = createWhatsAppOpener(), screen = null, now = () => Date.now(), unattended = () => false, settleMs = 1500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const sentAt = [];
   const rateOk = () => { const t = now(); while (sentAt.length && t - sentAt[0] > 3_600_000) sentAt.shift(); return sentAt.length < MAX_PER_HOUR; };
   const isMe = (t) => ME.test(String(t).trim()) || String(t).trim().toLowerCase() === String(userName).toLowerCase();
   const approve = async (q, ctx) => isYes(await ask({ placeholder: q, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal));
 
   /** { name, address } or { say } (what to tell Inbal instead). */
-  async function resolve(to, channel) {
+  async function resolve(to, channel, { read = false } = {}) {
     const t = String(to ?? '').trim();
     if (!t) return { say: 'Who should it go to? I need a name, or "me".' };
     if (isMe(t)) {
@@ -142,6 +157,7 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
       return { say: `More than one contact fits. Which one do you mean? ${r.matches.map((m) => { const a = pickAddress(m, channel); return dup.has(m.name) && a ? `${m.name} (number ending ${last4(a.address)})` : m.name; }).join('; ')}. Nothing was sent.` };
     }
     const m = r.matches[0], a = pickAddress(m, channel);
+    if (!a && read) return { name: m.name, address: '', person: m };
     if (!a) return { say: `${m.name} has no ${channel === 'whatsapp' ? 'phone number with a country code' : 'full number or email'} saved, so I can't ${channel === 'whatsapp' ? 'WhatsApp' : 'text'} them. Nothing was sent.` };
     return { name: m.name, address: a.address, person: m };
   }
@@ -191,17 +207,27 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
       parameters: z.object({ contact: z.string().min(1).max(80) }),
       execute: async ({ contact }) => {
         const n = MAX_READ;
-        const rec = await resolve(contact, 'imessage');
+        if (unattended()) return "Nobody is here, so I did not read any messages. Ask me at your Mac.";
+        const rec = await resolve(contact, 'imessage', { read: true });
         if (rec.say) return rec.say;
         if (rec.me) return "That is your own card; I only read a chat with another contact.";
-        const addrs = rec.person ? [...new Set([...(rec.person.phones ?? []).map((p) => normalizeAddress(p.value)), ...(rec.person.emails ?? []).map((e) => e.value).filter((e) => EMAIL.test(e))].filter(Boolean))].slice(0, 3) : [rec.address];
-        const all = [];
-        for (const address of addrs) {
+        // Only valid +E.164 numbers can be read (the reader takes nothing else): local numbers get the region's country code, emails are skipped.
+        const nums = [...new Set((rec.person?.phones ?? [rec]).map((p) => toE164(p.value ?? p.address, region)).filter(Boolean))].slice(0, 3);
+        if (!nums.length) {
+          const hasMail = (rec.person?.emails ?? []).length > 0 && !(rec.person?.phones ?? []).length;
+          return hasMail ? `${rec.name} has only an email saved. I can read a chat only by phone number: add their number with the country code (like +1…) to Contacts.`
+            : `${rec.name}'s number has no country code and I can't tell which country it is in. Add it with the country code (like +1…) to Contacts, then ask again.`;
+        }
+        const all = []; let denied = false, failed = '';
+        for (const address of nums) {
           let r;
           try { r = await readChat({ address, limit: n }); } catch { r = { ok: false, canRead: true, reason: "I couldn't read the Messages database." }; }
-          if (!r?.ok) return r?.canRead === false ? FDA_REASON : (r?.reason || "I couldn't read that chat.");
-          all.push(...(r.messages ?? []));
+          if (r?.ok) all.push(...(r.messages ?? []));
+          else if (r?.canRead === false) denied = true;
+          else failed ||= r?.reason || "I couldn't read that chat.";
         }
+        if (!all.length && denied) return FDA_REASON;
+        if (!all.length && failed) return failed;
         const last = all.sort((a, b) => a.at - b.at).slice(-n);
         if (!last.length) return `I found no messages with ${rec.name} in Messages (only one-to-one iMessage chats are read).`;
         const when = (t) => new Date(t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });

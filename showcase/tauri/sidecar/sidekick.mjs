@@ -1288,17 +1288,18 @@ tools.push(...createIntegrationTools({
   onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]),
 }));
 // Contacts (read-only) and messages: find_contact, message_contact (iMessage; WhatsApp Desktop is checked on screen before it sends).
+tools.push(...createMessageTools({
+  z, ask, isYes, userName, unattended: () => !!turnByApp,
+  screen: { read: (app) => tools.find((x) => x.name === 'read_window')?.execute({ target: app }), press: (app, key) => tools.find((x) => x.name === 'act_in_app')?.execute({ target: app, steps: [{ do: 'key', key }] }) },
+}));
 // Standing rules from a phone text (a scheduled job later runs with skipAllow on) need the code: schedule_job and update_job are guarded.
 for (let i = 0; i < tools.length; i++) {
   const t = tools[i];
   if (t.name === 'schedule_job') tools[i] = phoneGate.guard(t, (a) => `Schedule a job: ${JSON.stringify(a).slice(0, 600)}`);
   else if (t.name === 'schedule_task') tools[i] = phoneGate.guard(t, (a) => `Set up a standing task: ${JSON.stringify(a).slice(0, 600)}`);
   else if (t.name === 'update_job') tools[i] = phoneGate.guard(t, (a) => `Change a scheduled job: ${JSON.stringify(a).slice(0, 600)}`);
+  else if (t.name === 'read_messages') tools[i] = phoneGate.guard(t, () => 'Read your messages with a contact');
 }
-tools.push(...createMessageTools({
-  z, ask, isYes, userName, unattended: () => !!turnByApp,
-  screen: { read: (app) => tools.find((x) => x.name === 'read_window')?.execute({ target: app }), press: (app, key) => tools.find((x) => x.name === 'act_in_app')?.execute({ target: app, steps: [{ do: 'key', key }] }) },
-}));
 // Linux: the desktop in one round trip, instead of list_windows plus a few window_control calls.
 if (process.platform === 'linux' && HANDS_OK) tools.push({
   name: 'desktop_snapshot',

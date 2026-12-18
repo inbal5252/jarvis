@@ -257,3 +257,45 @@ console.log('message outcomes and timeouts: passed');
   assert.equal(classify('Read messages with Dana').cls === 'message', false);
 }
 console.log('read_messages: passed');
+
+// ---- E11 round 1: read_messages with emails, local numbers, per-address failures, and the unattended / phone gate
+{
+  const both = person('Asher Schneidermann', '052-123-4567', 'asher@example.com');
+  both.phones.push({ label: 'work', value: '+1 (555) 010-0777' });
+  const onlyMail = person('Mia Mail', null, 'mia@example.com');
+  const localOnly = person('Lior Local', '050 765 4321', null);
+  const book2 = { asher: [both], mia: [onlyMail], lior: [localOnly] };
+  const contacts2 = { find: async (q) => ({ ok: true, matches: book2[/asher/i.test(q) ? 'asher' : /mia/i.test(q) ? 'mia' : /lior/i.test(q) ? 'lior' : 'x'] ?? [], more: false }), me: fake.me };
+  const seen = [];
+  const msgs = (a) => [{ text: `hello from ${a}`, fromMe: false, at: Date.UTC(2026, 11, 17, 12, a.length) }];
+  const mkR = (read, extra = {}) => Object.fromEntries(createMessageTools({ z, ask: async () => { throw new Error('reading never asks'); }, isYes, userName: 'Inbal', contacts: contacts2, send: async () => ({ sent: true }), readChat: read, region: 'IL', ...extra }).map((t) => [t.name, t]));
+  // a phone AND an email: only valid +E.164 numbers reach the reader, the local number is normalised, the email is skipped
+  const strict = async ({ address }) => { seen.push(address); return /^\+\d{8,15}$/.test(address) ? { ok: true, messages: msgs(address) } : { ok: false, canRead: true, reason: 'There was no valid number to read.' }; };
+  let out = await mkR(strict).read_messages.execute({ contact: 'Asher' });
+  assert.deepEqual(seen, ['+972521234567', '+15550100777'], 'Israeli 05x became +9725x; the email never reached the reader');
+  assert.match(out, /Last 2 messages with Asher Schneidermann/); assert.doesNotMatch(out, /no valid number/);
+  // the first address failing does not stop the others
+  seen.length = 0;
+  out = await mkR(async ({ address }) => (seen.push(address), address === '+972521234567' ? { ok: false, canRead: true, reason: 'boom' } : { ok: true, messages: msgs(address) })).read_messages.execute({ contact: 'Asher' });
+  assert.equal(seen.length, 2); assert.match(out, /Last 1 messages? with Asher/);
+  // email only: honest, and nothing is read
+  seen.length = 0;
+  out = await mkR(strict).read_messages.execute({ contact: 'Mia' });
+  assert.equal(seen.length, 0); assert.match(out, /only an email/i); assert.match(out, /phone number/i); assert.doesNotMatch(out, /no messages/i);
+  // a local number with no region to place it: says so, not "no messages" and not "can't text them"
+  out = await mkR(strict, { region: null }).read_messages.execute({ contact: 'Lior' });
+  assert.match(out, /country code/i); assert.doesNotMatch(out, /Nothing was sent|can't text/);
+  // Full Disk Access is reported even when another address read first
+  assert.match(await mkR(async () => ({ ok: false, canRead: false, reason: 'x' })).read_messages.execute({ contact: 'Asher' }), /Full Disk Access/);
+  // E11b: an unattended turn (scheduled, app, agent news) never reads
+  const un2 = mkR(strict, { unattended: () => true });
+  seen.length = 0;
+  assert.match(await un2.read_messages.execute({ contact: 'Asher' }), /nobody is here|attended|did not read/i); assert.equal(seen.length, 0);
+}
+{
+  const sk = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+  const i = sk.indexOf('tools.push(...createMessageTools('), j = sk.indexOf("t.name === 'schedule_job'");
+  assert.ok(i > 0 && j > 0 && i < j, 'the message tools are in the tool list before the phone guard loop');
+  assert.match(sk, /t\.name === 'read_messages'\) tools\[i\] = phoneGate\.guard\(t, /, 'a phone turn needs the code to read a chat');
+}
+console.log('read_messages round 1: passed');
