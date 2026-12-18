@@ -29,7 +29,7 @@ assert.match(sk, /const w = missions\.snapshot\(\); if \(w\) ui\(\{ kind: 'work'
   const i = sk.indexOf("err.kind === 'unclear'"), j = sk.indexOf('} finally {', i);
   const branch = sk.slice(i, j);
   assert.ok(!/live_unclear', \{ turn \}/.test(branch), 'the catch must not use the try-scoped `turn`');
-  assert.match(branch, /live_unclear', \{ turn: requestNo \}/);
+  assert.match(branch, /live_unclear', \{ turn: requestNo,/);
   assert.ok(branch.indexOf("speakLine(\"I didn't catch that") < branch.indexOf("live_unclear"), 'he says it again before anything that could throw');
   assert.ok(branch.indexOf("speakLine(\"I didn't catch that") < branch.indexOf("type: 'done', quiet: true"), 'the pill clears only after the line is said');
 }

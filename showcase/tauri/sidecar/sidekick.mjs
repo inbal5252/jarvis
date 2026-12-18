@@ -2455,7 +2455,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (retryNext) ui({ kind: 'agent', e: { type: 'done', ...silentFlag(text) } });
     else if ((controller.signal.aborted && quiet) || unclear) {
       // Unclear: say it again first (the pill shows the line and clears after it), and log last: nothing here may throw before it.
-      if (unclear) { speakLine("I didn't catch that. Say it again?", 'concerned'); try { logLine('live_unclear', { turn: requestNo }); } catch { /* a log line never blocks the line */ } }
+      if (unclear) { speakLine("I didn't catch that. Say it again?", 'concerned'); try { logLine('live_unclear', { turn: requestNo, called: err.called, ms: err.ms, toolAgoMs: err.toolAgoMs, firstResponseMs: err.firstResponseMs }); } catch { /* a log line never blocks the line */ } }
       ui({ kind: 'agent', e: { type: 'done', quiet: true, ...silentFlag(text) } });
     }
     else {

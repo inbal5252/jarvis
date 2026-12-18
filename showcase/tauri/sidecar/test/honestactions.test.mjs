@@ -38,7 +38,7 @@ assert.ok(!UNCONFIRMED_RESULT.test('Spotify reports: playing, "A" by B, volume 5
   const s = mk(WS);
   const ev = await collect(s.turn('click the profile icon', { runTool: async () => ({ text: 'In Chrome: clicked "icon" (ran; not confirmed, the effect was not checked).', images: [] }) }));
   assert.ok(WS.made[0].sent.some((m) => /NOT confirmed/.test(noteOf(m))), 'a note says it is not confirmed');
-  assert.match(texts(ev), /not confirmed/i);
+  assert.match(texts(ev), /could not check that it worked/i);
   s.close();
 }
 // 2. a promise of work with no tool: "I haven't started anything".

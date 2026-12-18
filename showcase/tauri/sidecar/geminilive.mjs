@@ -181,6 +181,26 @@ const CLAIM_OUTCOME = /\b(i(?:'ve| have)? (?:just |already |now |successfully )?
 export function claimsDone(transcript) { const t = norm(transcript); return !!t && (CLAIM_DID.test(t) || CLAIM_OUTCOME.test(t)); }
 /** True when a tool result says the action ran but was not confirmed by any check. */
 export const UNCONFIRMED_RESULT = /\bnot confirmed\b|could not confirm|not checked|may not have worked/i;
+/** A tool that changed something (not a look, not neutral): after it starts, what he says is after it. */
+const effectTool = (n) => !NEUTRAL_TOOLS.has(n) && !SCREEN_TOOLS.has(n) && !SHOT_TOOLS.has(n);
+/** An act_in_app play/pause/next click in a music app, as the state it should leave: 'playing' | 'paused' | 'any', else null. */
+export function musicClickWant(args, resultText) {
+  const t = String(resultText ?? '');
+  if (!/\b(spotify|music)\b/i.test(`${t.slice(0, 40)} ${args?.target ?? ''}`) || !UNCONFIRMED_RESULT.test(t)) return null;
+  const s = JSON.stringify(args?.steps ?? []).toLowerCase() + ' ' + t.toLowerCase();
+  if (/\b(pause)\b/.test(s)) return 'paused';
+  if (/\b(next|skip|previous)\b/.test(s)) return 'any';
+  if (/\bplay\b/.test(s)) return 'playing';
+  return null;
+}
+/** Folds Spotify's own state (the play_music now_playing answer) into an unconfirmed click result. */
+export function foldMusicState(resultText, want, stateText) {
+  const st = String(stateText ?? ''), m = /reports: (playing|paused|stopped)/i.exec(st);
+  if (!m) return { text: resultText, confirmed: false };
+  const state = m[1].toLowerCase(), ok = want === 'any' ? state !== 'stopped' : state === want;
+  if (ok) return { text: `${String(resultText).replace(/ \(ran; not confirmed, the effect was not checked\)/g, '')}\nChecked with Spotify afterwards: ${st.trim()}`, confirmed: true };
+  return { text: `${resultText}\nChecked with Spotify afterwards: it says ${state}, which is not what was asked, so it may not have worked.`, confirmed: false };
+}
 /** True when the model says it already did something on the Mac (clicked, opened, pressed, sent, typed, saved, deleted, closed, followed the link). */
 export function claimsAction(transcript) { const t = norm(transcript); return !!t && CLAIM_DID.test(t); }
 
@@ -541,7 +561,8 @@ export class GeminiLive {
       const launch = function* (c, inbox) {
         const entry = calls.get(c.id);
         if (!entry) return; // cancelled while it waited
-        called.add(c.name); diag.tools++;
+        called.add(c.name); diag.tools++; self.toolAt = Date.now();
+        if (effectTool(c.name)) tailStart = held.length + transcript.length + modelText.length + 2; // a promise said before this tool is not unkept
         if (SHOT_TOOLS.has(c.name)) self.shotTurn = shotToken; // a screen take is on: no camera frames until the turn is over
         yield { type: 'tool_start', id: c.id, name: c.name, args: c.args ?? {} };
         entry.typed = typedTextsOf(c.name, c.args);
@@ -603,7 +624,8 @@ export class GeminiLive {
             }
             return;
           }
-          if (it.t === 'silence' && unheard) { diag.ended = 'unclear'; throw liveError("I didn't catch that.", { kind: 'unclear', got }); } // the socket stays: the conversation goes on
+          if (it.t === 'silence' && unheard && this.toolAt >= t0) { diag.ended = 'tool_then_quiet'; this.log('live_guard', { kind: 'unclear_suppressed', called: [...called], ms: Date.now() - t0 }); return; } // a tool ran since his take began (this or a late earlier one): the action happened, so nothing is 'not caught'
+          if (it.t === 'silence' && unheard) { diag.ended = 'unclear'; throw liveError("I didn't catch that.", { kind: 'unclear', got, called: [...called], ms: Date.now() - t0, firstResponseMs: this.firstResponseMs, toolAgoMs: this.toolAt ? Date.now() - this.toolAt : null }); } // the socket stays: the conversation goes on
           if (it.t === 'silence') { diag.ended = 'silence'; this.closeSocket(); throw liveError('Gemini Live stopped answering. Try again.', { kind: 'silence', got }); }
           if (it.t === 'close') { diag.ended = 'close'; throw Object.assign(liveError(closeMessage(it.code, it.reason).text, { kind: closeMessage(it.code, it.reason).kind, got }), { dropped: true }); }
           if (it.t === 'error') throw liveError(this.errorLine(it), { kind: 'error', got });
@@ -636,7 +658,14 @@ export class GeminiLive {
             it.r = this.tagShot(it.r, c.name);
             if (SHOT_TOOLS.has(c.name)) shotRan = true;
             if (SHOT_TOOLS.has(c.name) && !it.r.isError) unconfirmed = false; // a fresh look after the action is the check
-            else if (UNCONF_TOOLS.has(c.name) && !it.r.isError && UNCONFIRMED_RESULT.test(String(it.r.text ?? ''))) unconfirmed = true;
+            else if (UNCONF_TOOLS.has(c.name) && !it.r.isError && UNCONFIRMED_RESULT.test(String(it.r.text ?? ''))) {
+              unconfirmed = true;
+              const want = c.name === 'act_in_app' && runTool ? musicClickWant(c.args, it.r.text) : null;
+              if (want) { // a click in the music app: ask the app itself what it is doing now
+                let st = ''; try { await new Promise((r) => setTimeout(r, 600)); st = (await Promise.race([runTool({ id: `${c.id}-state`, name: 'play_music', args: { action: 'now_playing' } }, signal), new Promise((r) => setTimeout(() => r(null), 4000))]))?.text ?? ''; } catch { /* unchecked stays unchecked */ }
+                const f = foldMusicState(it.r.text, want, st); it.r = { ...it.r, text: f.text }; if (f.confirmed) unconfirmed = false;
+              }
+            }
             if (SCREEN_TOOLS.has(c.name)) screenDone = true;
             else if (!NEUTRAL_TOOLS.has(c.name)) otherDone = true; // he asked for something else: no guessing about the screen to guard
             if (SHOT_TOOLS.has(c.name)) { c.group.shotsDone++; if (!it.r.isError) { shotDone = true; staleLook = false; } }
@@ -728,9 +757,9 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
               // The last action ran but nothing confirmed it, and he was told it is done: one note, then an honest line of its own.
               if (unconfirmed && claimsDone(unconfNoted ? tail : said)) {
                 if (!unconfNoted) { unconfNoted = true; tailStart = held.length + transcript.length + modelText.length + 2; this.log('live_guard', { kind: 'unconfirmed_claim' }); sendNote('[system note: the last action ran but was NOT confirmed (no fresh screenshot or state check). Do not say it is done, clicked or playing. Call take_screenshot to check it, or say plainly it is not confirmed.]'); continue; }
-                this.log('live_guard', { kind: 'unconfirmed_unchecked' }); yield { type: 'text', text: ' That is not confirmed: I have not checked that it worked.' };
+                this.log('live_guard', { kind: 'unconfirmed_unchecked' }); yield { type: 'text', text: ' I could not check that it worked.' };
               }
-              if (nudges >= 2 && !msgOutcome && promisesAction(tail, { scheduled })) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I haven't started anything. I wasn't able to do that." }; }
+              if (nudges >= 2 && !msgOutcome && ![...called].some(effectTool) && promisesAction(tail, { scheduled })) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I haven't started anything. I wasn't able to do that." }; }
             }
             if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got });
             diag.ended = 'end';
