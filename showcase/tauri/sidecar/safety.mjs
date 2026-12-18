@@ -832,8 +832,12 @@ const LIST_KEYS = ['tools', 'executions', 'actions', 'calls', 'tool_calls', 'req
 const MAX_BATCH = 40;
 const slugWords = (slug) => snake(slug).replace(/^_+|_+$/g, '').split('_').filter(Boolean);
 
-/** One slug (and its arguments) → { cls } where cls is null for a read or a free write. `unknown` marks "asked as a message because nothing recognised it". */
-function composioSlugClass(slug, args) {
+const READ_DENY = ['link', 'links', 'shareable', 'token', 'tokens', 'secret', 'secrets', 'credential', 'credentials', 'password', 'passwords']; // "get" that hands out access is not a reading
+const GOOGLE_TOOLKITS = ['gmail', 'googlecalendar', 'googledrive'];
+const mentionsTrashOrSpam = (v, depth = 0) => (typeof v === 'string' ? /^(trash|spam)$/i.test(v.trim()) : v && typeof v === 'object' && depth < 8 ? Object.values(v).some((x) => mentionsTrashOrSpam(x, depth + 1)) : false);
+
+/** One slug (and its arguments, a list of objects) → { cls } where cls is null for a read or a free write; `unknown` when nothing recognises the step. */
+function composioSlugClass(slug, argsList) {
   const w = slugWords(slug), has = (list) => w.some((x) => list.includes(x));
   const flat = w.join('_');
   const hits = [];
@@ -842,27 +846,38 @@ function composioSlugClass(slug, args) {
   const writes = has(SLUG_WRITE);
   if (writes && has(SLUG_PAYMENT_NOUNS) && !hits.includes('payment')) hits.push('payment');
   if (writes && has(['permission', 'permissions', 'acl']) && !hits.includes('public')) hits.push('public'); // listing permissions is a reading; granting them is sharing
-  if (hits.includes('public') && w.includes('message') && hits.includes('public') && !has(['share', 'sharing', 'publish', 'tweet'])) hits.splice(hits.indexOf('public'), 1, 'message'); // chat_post_message goes to people
+  if (hits.includes('public') && w.includes('message') && !has(['share', 'sharing', 'publish', 'tweet'])) hits.splice(hits.indexOf('public'), 1, 'message'); // chat_post_message goes to people
+  if (/calendar/.test(w[0] ?? '') && has(['update', 'patch', 'move', 'quick', 'respond', 'rsvp', 'replace', 'modify', 'edit']) && !hits.length) hits.push('message'); // Google tells an event's guests about changes and answers
   if (hits.length) return { cls: hits.sort((a, b) => CLASS_RANK[b] - CLASS_RANK[a])[0] };
-  const first = [w[1], w[2], w[w.length - 1]];
-  if (!writes && first.some((x) => SLUG_READ.includes(x)) && !has(['draft_and', 'and_send'])) return { cls: null, read: true };
-  if (SLUG_FREE_WRITES.has(flat)) return mentionsTrash(args) ? { cls: 'delete' } : { cls: null };
-  if (flat === 'googlecalendar_create_event' || flat === 'googlecalendar_events_insert' || flat === 'googlecalendar_create_calendar_event') return notifiesOthers(args && typeof args === 'object' ? args : {}) ? { cls: 'message' } : { cls: null };
-  return { cls: 'message', unknown: true };
+  // A reading: a read verb right after the toolkit name, or (Google's toolkits only) a name ending in LIST (EVENTS_LIST, FILES_LIST). Anywhere else a read word proves nothing (FOLLOW_LIST, KICK_USER_FROM_LIST).
+  if (!writes && !has(READ_DENY) && (SLUG_READ.includes(w[1]) || (GOOGLE_TOOLKITS.includes(w[0]) && w[w.length - 1] === 'list'))) return { cls: null, read: true };
+  if (SLUG_FREE_WRITES.has(flat)) return argsList.some((a) => mentionsTrashOrSpam(a)) ? { cls: 'delete' } : { cls: null };
+  if (flat === 'googlecalendar_create_event' || flat === 'googlecalendar_events_insert' || flat === 'googlecalendar_create_calendar_event') return argsList.some((a) => notifiesOthers(a)) ? { cls: 'message' } : { cls: null };
+  return { cls: null, unknown: true };
 }
 const parseMaybe = (v) => { if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return undefined; } };
-/** The entries of a batch argument tree, or null when it cannot be understood: [{ slug, args }]. */
+const plainObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
+/** The entries of a batch argument tree, or null when it cannot be understood: [{ slug, args: [object] }]. What is read here must be what Composio runs, so any oddity is "cannot be understood". */
 function composioBatch(args) {
   let a = args;
   if (typeof a === 'string') a = parseMaybe(a);
-  if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+  if (!plainObject(a)) return null;
   const entries = [];
   const take = (e) => {
-    if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
-    const key = SLUG_KEYS.find((k) => typeof e[k] === 'string' && e[k].trim());
-    if (!key || e[key].length > 120 || !/^[A-Za-z0-9_.\-: ]+$/.test(e[key])) return false;
-    const ak = ARG_KEYS.find((k) => e[k] !== undefined);
-    entries.push({ slug: e[key], args: ak ? parseMaybe(e[ak]) ?? null : null });
+    if (!plainObject(e)) return false;
+    const present = SLUG_KEYS.filter((k) => e[k] !== undefined);
+    if (!present.length) return false;
+    const vals = present.map((k) => e[k]);
+    if (!vals.every((v) => typeof v === 'string' && v.trim() && v.length <= 120 && /^[A-Za-z0-9_.\-: ]+$/.test(v))) return false; // present but not a plain slug: not what the check could read
+    if (new Set(vals.map((v) => slugWords(v).join('_'))).size !== 1) return false; // two slug fields that disagree: which one runs?
+    const argsList = [];
+    for (const k of ARG_KEYS) {
+      if (e[k] === undefined) continue;
+      const v = parseMaybe(e[k]);
+      if (!plainObject(v)) return false; // unreadable arguments (bad JSON, a list, a number, null)
+      argsList.push(v);
+    }
+    entries.push({ slug: vals[0], args: argsList.length ? argsList : [{}] });
     return true;
   };
   let found = false;
@@ -877,25 +892,33 @@ function composioBatch(args) {
   if (!found || !entries.length || entries.length > MAX_BATCH) return null;
   return entries;
 }
-const STRICTEST = { cls: 'delete', reason: "I can't tell what this Composio batch does, so it is treated as the strictest kind (it could delete things)." };
-/** A Composio call: a verdict ({ level, reason, always?, cls?, marker? }). */
+// A verdict with no class: asked every time, never granted for the mission, never covered by a switched-off class or Skip Allow prompts (always:true),
+// held when nobody is there, and a code on the phone. The marker only tells the user what is in it; approvals.mjs reads no class from it.
+const noClass = (reason, marker) => ({ ...verdict(ASK, reason), always: true, marker });
+/** A Composio call: a verdict ({ level, reason, always?, cls?, marker? }). A class (and so a once-per-mission grant) is given only to a batch of exactly one recognised class. */
 function checkComposioCall(name, args) {
   const n = String(name ?? '').trim();
   const tool = [...COMPOSIO_TOOLS].find((t) => t.toLowerCase() === n.toLowerCase());
   if (!tool) return verdict(BLOCK, `${n || 'That tool'} is not available: Composio's code, shell and raw-request tools are switched off here. Use COMPOSIO_SEARCH_TOOLS and COMPOSIO_MULTI_EXECUTE_TOOL.`);
   if (tool !== 'COMPOSIO_MULTI_EXECUTE_TOOL') {
-    // Managing connections only links accounts; anything that asks to remove, disconnect or revoke one is a delete.
-    if (tool === 'COMPOSIO_MANAGE_CONNECTIONS' && /remov|delet|disconnect|revoke|unlink/i.test(typeof args === 'string' ? args : JSON.stringify(args ?? {}))) return { ...verdict(ASK, 'It would remove or disconnect an account link.'), always: true, cls: 'delete', marker: CLASS_MARKERS.delete };
+    const text = typeof args === 'string' ? args : JSON.stringify(args ?? {});
+    // Managing connections only links accounts; anything that asks to remove, disconnect or revoke one is a delete; replacing every live connection asks every time.
+    if (tool === 'COMPOSIO_MANAGE_CONNECTIONS' && /remov|delet|disconnect|revoke|unlink/i.test(text)) return { ...verdict(ASK, 'It would remove or disconnect an account link.'), always: true, cls: 'delete', marker: CLASS_MARKERS.delete };
+    if (tool === 'COMPOSIO_MANAGE_CONNECTIONS' && /"reinitiate_all"\s*:\s*(true|"true")/i.test(text)) return noClass('It would replace every live account link.', '[replaces your account links]');
     return verdict(SAFE);
   }
   const entries = composioBatch(args);
-  if (!entries) return { ...verdict(ASK, STRICTEST.reason), always: true, cls: STRICTEST.cls, marker: CLASS_MARKERS[STRICTEST.cls] };
+  if (!entries) return noClass("I can't tell what this Composio batch does, so it asks every time.", "[couldn't read the batch]");
   const found = new Set(); let unknown = false;
-  for (const { slug, args: a } of entries) { const r = composioSlugClass(slug, a); if (r.cls) found.add(r.cls); if (r.unknown) unknown = true; }
-  if (!found.size) return verdict(SAFE);
+  for (const { slug, args: a } of entries) {
+    if (slugWords(slug)[0] === 'composio') return verdict(BLOCK, `${slug} is a Composio tool, not an app action: it can't be run inside a batch.`);
+    const r = composioSlugClass(slug, a); if (r.cls) found.add(r.cls); if (r.unknown) unknown = true;
+  }
+  if (!found.size && !unknown) return verdict(SAFE);
   const order = [...found].sort((x, y) => CLASS_RANK[y] - CLASS_RANK[x]);
-  const reason = `This batch ${order.map((c) => ({ delete: 'deletes things', message: 'sends or invites other people', payment: 'spends money', public: 'posts publicly' }[c])).join(', ')}${unknown ? ' (one step is not one I recognise, so it asks)' : ''}.`;
-  return { ...verdict(ASK, reason), always: true, cls: order[0], marker: order.map((c) => `[${CLASS_WORDS[c]}]`).join(' ') };
+  if (found.size === 1 && !unknown) return { ...verdict(ASK, `This batch ${{ delete: 'deletes things', message: 'sends or invites other people', payment: 'spends money', public: 'posts publicly' }[order[0]]}.`), always: true, cls: order[0], marker: `[${CLASS_WORDS[order[0]]}]` };
+  const kinds = [...order.map((c) => CLASS_WORDS[c]), ...(unknown ? ['has a step I do not recognise'] : [])];
+  return noClass(`This batch mixes kinds of action or has a step I do not recognise (${kinds.join(', ')}), so it asks every time.`, `[asks every time: ${kinds.join(', ')}]`);
 }
 
 /** A call to a connected server's tool: { name, annotations, server?, args? }. A read-only tool (readOnlyHint, not destructive, not

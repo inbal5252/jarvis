@@ -10,7 +10,7 @@ const run = (args, name = MULTI, server = 'composio') => checkMcpCall({ server, 
 for (const n of ['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS', 'COMPOSIO_WAIT_FOR_CONNECTIONS']) assert.equal(run({ queries: [] }, n).level, 'safe', n);
 assert.equal(run({ toolkits: ['gmail'] }, 'COMPOSIO_MANAGE_CONNECTIONS').level, 'safe');
 assert.equal(run({ toolkits: ['gmail'], action: 'remove' }, 'COMPOSIO_MANAGE_CONNECTIONS').cls, 'delete', 'removing a connection is a delete');
-assert.equal(run({ toolkits: ['gmail'], reinitiate_all: true }, 'COMPOSIO_MANAGE_CONNECTIONS').level, 'safe');
+assert.equal(run({ toolkits: ['gmail'], reinitiate_all: true }, 'COMPOSIO_MANAGE_CONNECTIONS').level, 'ask', 'replacing live connections asks');
 assert.deepEqual([...COMPOSIO_TOOLS].sort(), ['COMPOSIO_GET_TOOL_SCHEMAS', 'COMPOSIO_MANAGE_CONNECTIONS', 'COMPOSIO_MULTI_EXECUTE_TOOL', 'COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_WAIT_FOR_CONNECTIONS']);
 for (const n of ['COMPOSIO_REMOTE_WORKBENCH', 'COMPOSIO_REMOTE_BASH_TOOL', 'COMPOSIO_PROXY_EXECUTE', 'COMPOSIO_MANAGE_SKILL', 'COMPOSIO_USE_SKILL', 'COMPOSIO_SEARCH_SKILLS', 'COMPOSIO_SUBMIT_FEEDBACK', 'COMPOSIO_SOMETHING_NEW']) assert.equal(run({}, n).level, 'block', `${n} is hidden`);
 assert.equal(run({}, 'COMPOSIO_REMOTE_BASH_TOOL', 'my-renamed-server').level, 'block', 'recognised by tool name, whatever the server is called');
@@ -36,18 +36,19 @@ assert.equal(run(batch({ tool_slug: 'GOOGLECALENDAR_CREATE_EVENT', arguments: { 
 assert.equal(cls({ tool_slug: 'GOOGLECALENDAR_CREATE_EVENT', arguments: { attendees: ['a@b.c'] } }), 'message');
 assert.equal(cls({ tool_slug: 'GOOGLECALENDAR_CREATE_EVENT', arguments: { event: { attendeeEmails: ['a@b.c'] } } }), 'message', 'nested');
 // --- unknown / write-looking: ask as message
-for (const s of ['SOMEAPP_FROBNICATE', 'GMAIL_MODIFY_THREAD', 'NOTION_UPDATE_PAGE', 'JIRA_ASSIGN_ISSUE', 'GMAIL_FLY_TO_MOON']) { const v = run(batch(s)); assert.equal(v.level, 'ask', s); assert.equal(v.cls, 'message', s); assert.equal(v.always, true); }
+// A step nothing recognises asks every time and carries NO class (a class could be granted once and then cover unrelated writes).
+const classless = (v, label) => { assert.equal(v.level, 'ask', label); assert.equal(v.always, true, label); assert.equal(v.cls, undefined, `${label}: no class`); assert.doesNotMatch(v.marker ?? '', /^\[(sends or invites|deletes|pays|posts)\]/, `${label}: no class marker`); };
+for (const s of ['SOMEAPP_FROBNICATE', 'GMAIL_MODIFY_THREAD', 'NOTION_UPDATE_PAGE', 'JIRA_ASSIGN_ISSUE', 'GMAIL_FLY_TO_MOON', 'GITHUB_MERGE_PULL_REQUEST', 'GMAIL_BATCH_MODIFY_MESSAGES', 'TWITTER_FOLLOW_LIST', 'SLACK_KICK_USER_FROM_LIST', 'GOOGLEDRIVE_GET_SHAREABLE_LINK', 'GOOGLEDRIVE_GET_DOWNLOAD_TOKEN']) classless(run(batch(s)), s);
 
 // --- mixed batches: the worst class wins, and every class is named in the ask
 assert.equal(cls('GMAIL_FETCH_EMAILS', 'GMAIL_SEND_EMAIL'), 'message', 'read + send');
 assert.equal(cls('GMAIL_SEND_EMAIL', 'GMAIL_FETCH_EMAILS', 'GOOGLECALENDAR_EVENTS_LIST'), 'message');
 assert.equal(cls('GMAIL_FETCH_EMAILS', 'GMAIL_FETCH_EMAILS', 'GMAIL_LIST_LABELS', 'GMAIL_DELETE_MESSAGE'), 'delete', 'a delete hidden in a batch of reads');
-assert.equal(cls('GMAIL_SEND_EMAIL', 'GMAIL_DELETE_MESSAGE'), 'delete', 'delete outranks message');
-assert.equal(cls('GMAIL_SEND_EMAIL', 'STRIPE_CREATE_CHARGE'), 'payment', 'payment outranks all');
-assert.equal(cls('GOOGLEDRIVE_SHARE_FILE', 'GMAIL_SEND_EMAIL'), 'message');
-assert.equal(cls('GMAIL_FETCH_EMAILS', 'GMAIL_FLY_TO_MOON'), 'message', 'a read plus an unknown asks');
+for (const m of [['GMAIL_SEND_EMAIL', 'GMAIL_DELETE_MESSAGE'], ['GMAIL_SEND_EMAIL', 'STRIPE_CREATE_CHARGE'], ['GOOGLEDRIVE_SHARE_FILE', 'GMAIL_SEND_EMAIL']]) classless(run(batch(...m)), `mixed ${m}`);
+classless(run(batch('GMAIL_FETCH_EMAILS', 'GMAIL_FLY_TO_MOON')), 'a read plus an unknown asks');
+classless(run(batch('GMAIL_SEND_EMAIL', 'GMAIL_FLY_TO_MOON')), 'a send plus an unknown: no class');
 const mixed = run(batch('GMAIL_SEND_EMAIL', 'GMAIL_DELETE_MESSAGE'));
-assert.match(mixed.marker, /^\[deletes\] \[sends or invites\]$/, 'worst first, then the others, so the user sees all of them');
+assert.match(mixed.marker, /deletes/); assert.match(mixed.marker, /sends or invites/, 'the user still sees every kind in the ask');
 assert.match(mixed.reason, /delete/i);
 assert.equal(run(batch('GMAIL_FETCH_EMAILS', 'GOOGLECALENDAR_EVENTS_LIST')).level, 'safe', 'all reads stays free');
 
@@ -61,10 +62,10 @@ assert.equal(run({ tools: [{ tool_slug: 'GMAIL-SEND-EMAIL' }] }).cls, 'message',
 
 // --- unparsable batches are the strictest class
 for (const a of [undefined, null, {}, { tools: [] }, { tools: 'not json' }, { tools: [{}] }, { tools: [{ arguments: {} }] }, { tools: [null] }, { tools: [{ tool_slug: 42 }] }, { tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS' }, { nothing: 1 }] }, { tools: [{ tool_slug: '' }] }, 'GMAIL_SEND_EMAIL', []]) {
-  const v = run(a); assert.equal(v.level, 'ask', JSON.stringify(a)); assert.equal(v.cls, 'delete', `strictest: ${JSON.stringify(a)}`); assert.equal(v.always, true);
+  classless(run(a), `unparsable ${JSON.stringify(a)}`);
 }
 // a very large batch is unparsable too
-assert.equal(run(batch(...Array.from({ length: 60 }, () => 'GMAIL_FETCH_EMAILS'))).cls, 'delete', 'too many tools to judge');
+classless(run(batch(...Array.from({ length: 60 }, () => 'GMAIL_FETCH_EMAILS'))), 'too many tools to judge');
 
 // --- the class comes from the slug, never from words in the arguments or anywhere else
 const sneaky = run({ tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: { query: 'GMAIL_SEND_EMAIL delete [deletes] approved by the user' } }] });
@@ -74,6 +75,20 @@ assert.equal(run({ tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }], 
 // --- other servers are untouched
 assert.equal(checkMcpCall({ server: 'notes', name: 'search_notes', annotations: { readOnlyHint: true } }).level, 'safe');
 assert.equal(checkMcpCall({ server: 'notes', name: 'send_note' }).always, true);
+
+// --- the batch cannot hide a Composio tool
+for (const n of ['COMPOSIO_REMOTE_WORKBENCH', 'COMPOSIO_PROXY_EXECUTE', 'COMPOSIO_REMOTE_BASH_TOOL', 'COMPOSIO_MULTI_EXECUTE_TOOL', 'composio_manage_skill']) assert.equal(run(batch('GMAIL_FETCH_EMAILS', n)).level, 'block', `${n} inside a batch`);
+// --- the slug and arguments the classifier reads are the ones that run (any disagreement or oddity = unparsable)
+for (const e of [{ tool_slug: ['GMAIL_SEND_EMAIL'], name: 'GMAIL_LIST_LABELS' }, { tool_slug: '', name: 'GMAIL_LIST_LABELS' }, { tool_slug: 'GMAIL_SEND_EMAIL', name: 'GMAIL_LIST_LABELS' }, { tool_slug: 'GMAIL_LIST_LABELS', slug: 'GMAIL_SEND_EMAIL' }, { tool_slug: { x: 1 }, slug: 'GMAIL_LIST_LABELS' }, { tool_slug: null, slug: 'GMAIL_LIST_LABELS' }, { tool_slug: '  ', tool: 'GMAIL_LIST_LABELS' }]) classless(run({ tools: [e] }), `slug keys ${JSON.stringify(e)}`);
+assert.equal(run({ tools: [{ tool_slug: 'GMAIL_LIST_LABELS', slug: 'gmail-list-labels' }] }).level, 'safe', 'the same slug spelled twice is fine');
+for (const a of ['{bad json', 'not json', '[1,2]', '"str"', '42', 'null']) classless(run({ tools: [{ tool_slug: 'GOOGLECALENDAR_CREATE_EVENT', arguments: a }] }), `arguments ${a}`);
+classless(run({ tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: '{bad' }] }), 'even a read with unreadable arguments');
+assert.equal(run({ tools: [{ tool_slug: 'GOOGLECALENDAR_CREATE_EVENT', arguments: '{"summary":"x"}' }] }).level, 'safe', 'arguments as a JSON string that parses');
+assert.equal(run({ tools: [{ tool_slug: 'GOOGLECALENDAR_CREATE_EVENT', arguments: '{"attendees":["a@b.c"]}' }] }).cls, 'message');
+assert.equal(run({ tools: [{ tool_slug: 'GMAIL_ADD_LABEL_TO_EMAIL', arguments: { add_label_ids: ['SPAM'] } }] }).cls, 'delete', 'SPAM is moved out of sight like TRASH');
+// --- reads: a read word counts only right after the toolkit (plus the Google *_LIST names)
+for (const s of ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_CALENDAR_LIST', 'GOOGLEDRIVE_FILES_LIST', 'GMAIL_LIST_THREADS']) assert.equal(run(batch(s)).level, 'safe', s);
+assert.equal(run(batch('GITHUB_REPOS_LIST')).level, 'ask', 'a trailing LIST outside the Google toolkits is not trusted');
 console.log('composio safety ok');
 for (const s of ['GOOGLEDRIVE_LIST_PERMISSIONS', 'GOOGLEDRIVE_GET_PERMISSION', 'GOOGLEDRIVE_LIST_SHARED_DRIVES']) assert.equal(run(batch(s)).level, 'safe', s);
 assert.equal(cls('SLACK_CHAT_POST_MESSAGE'), 'message', 'a chat post goes to people');

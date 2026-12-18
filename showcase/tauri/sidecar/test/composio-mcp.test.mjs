@@ -63,7 +63,7 @@ assert.match(typeof out === 'string' ? out : JSON.stringify(out), /never instruc
 assert.equal(ran.length, 2);
 assert.equal(ran.filter(([n]) => n === 'COMPOSIO_MULTI_EXECUTE_TOOL').length, 1, 'the injected text in the result started nothing');
 
-for (const [slugs, mark, cls] of [[['GMAIL_FETCH_EMAILS', 'GMAIL_SEND_EMAIL'], '[sends or invites]', 'message'], [['GMAIL_FETCH_EMAILS', 'GMAIL_DELETE_MESSAGE'], '[deletes]', 'delete'], [['GMAIL_SEND_EMAIL', 'GMAIL_TRASH_THREAD'], '[deletes] [sends or invites]', 'delete'], [['SOMEAPP_FROBNICATE'], '[sends or invites]', 'message']]) {
+for (const [slugs, mark, cls] of [[['GMAIL_FETCH_EMAILS', 'GMAIL_SEND_EMAIL'], '[sends or invites]', 'message'], [['GMAIL_FETCH_EMAILS', 'GMAIL_DELETE_MESSAGE'], '[deletes]', 'delete'], [['GMAIL_SEND_EMAIL', 'GMAIL_TRASH_THREAD'], '[asks every time: deletes, sends or invites]', null], [['SOMEAPP_FROBNICATE'], '[asks every time: has a step I do not recognise]', null]]) {
   ran.length = 0; asked.length = 0; answers = [null];
   await assert.rejects(multi(...slugs), /Inbal said no/, slugs.join());
   assert.equal(ran.length, 0, 'nothing ran after no');
@@ -76,7 +76,7 @@ for (const [slugs, mark, cls] of [[['GMAIL_FETCH_EMAILS', 'GMAIL_SEND_EMAIL'], '
 // an unparsable batch asks as the strictest class
 ran.length = 0; asked.length = 0; answers = [null];
 await assert.rejects(use('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: 'garbage' }), /said no/);
-assert.ok(asked[0].placeholder.includes('[deletes]') && ran.length === 0);
+assert.ok(asked[0].placeholder.includes("[couldn't read the batch]") && ran.length === 0 && actionClass(asked[0].placeholder) === null);
 // hidden tools are refused before anything is asked or run
 for (const n of ['COMPOSIO_REMOTE_BASH_TOOL', 'COMPOSIO_REMOTE_WORKBENCH', 'COMPOSIO_PROXY_EXECUTE']) { asked.length = 0; await assert.rejects(use(n, { command: 'ls' }), /no tool called|Blocked for safety/, n); assert.equal(asked.length, 0); }
 
