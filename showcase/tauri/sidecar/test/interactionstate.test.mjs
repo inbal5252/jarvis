@@ -149,7 +149,7 @@ const make = (opts) => { const seen = []; const api = createInteractionState((s)
   assert.match(side, /ui\(\{ kind: 'state', \.\.\.st \}\)/);
   for (const hook of ["istate('toolStart'", "istate('toolEnd'", "istate('thinking', true)", "istate('thinking', false)", "istate('speaking', true)", "istate('agentWorking'", "istate('stop')", "istate('listening', true)"]) assert.ok(side.includes(hook), hook);
   assert.match(side, /source: 'live'/, 'a Live turn starts a Task History record');
-  assert.match(host, /m\.kind === 'state'\) showState\(m\)/);
+  assert.doesNotMatch(host, /showState|ix-state/, 'E1: the overlay no longer draws the state at the bottom (the top pill is the one status)');
   assert.match(panel, /state\.interaction/);
 }
 
