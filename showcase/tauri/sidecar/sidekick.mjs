@@ -2927,7 +2927,8 @@ function endFocus(why = 'early') {
   logLine('focus', { stop: res?.minutes ?? 0, drifts: b?.drifts ?? 0, why });
   agentStale = true; menu();
   const { lines, more } = focusQuiet.takeText(), held = [...lines, ...(more ? [`And ${more} more notice${more === 1 ? '' : 's'}.`] : [])];
-  for (const id of heldReminders.splice(0)) reminders.again(id).catch(() => {}); // scheduled reminders that waited: notifications now
+  for (const id of heldReminders.splice(0)) reminders.again(id).catch(() => {});
+  if (config.heldReminders?.length) { config.heldReminders = []; saveConfig(); } // scheduled reminders that waited: notifications now
   stir(); setTimeout(() => remindTick().catch(() => {}), 1500).unref?.(); // what waited is said by the desks and the reminder timer from here on
   return { ...(res ?? { minutes: 0, queue: [], line: '' }), held, drifts: b?.drifts ?? 0 };
 }
@@ -4170,14 +4171,14 @@ function jobRow(j) {
     : a?.result?.outcome ? `Last: ${a.result.outcome}` : a?.state === 'failed' ? `Last run failed${a.reason ? `: ${a.reason}` : ''}` : `Last ran ${fmtWhen(j.lastRunAt)}`;
   return { id: j.id, title: j.title, paused: !!j.paused, next: j.paused ? 'Paused' : j.due != null ? fmtWhen(j.due) : 'No next run', repeat: j.repeat ? repeatLabel(j.repeat) : '', last, bad: !!j.lastError || a?.state === 'failed' };
 }
-const heldReminders = []; // scheduled reminders that fired during a focus block: delivered as notifications when it ends
+const heldReminders = [...(Array.isArray(config.heldReminders) ? config.heldReminders.filter((x) => typeof x === 'string').slice(-50) : [])]; // scheduled reminders that fired during a focus block: delivered as notifications when it ends
 // Reminders, scheduled research and checks (scheduler.mjs): reminders are notifications; other notices are spoken as plain facts, so a reminder never waits on the chat model.
 const scheduler = createScheduler({
   missions, userName, notify: async (text, meta) => {
     // In a focus block a scheduled reminder or notice waits and is said when it ends.
     if (meta?.kind === 'reminder') { // a scheduled reminder: a notification and a 'not yet read' line on the list, never spoken unasked; in a focus block it waits and is delivered after
       const held = focusQuiet.active() && focusQuiet.hold({ kind: 'reminder', id: `job:${meta?.job ?? ''}:${Date.now()}` });
-      if (held) { const rec = await addFiredNotice(meta.brief ?? text); heldReminders.push(rec.id); menu(); showList(); }
+      if (held) { const rec = await addFiredNotice(meta.brief ?? text); heldReminders.push(rec.id); config.heldReminders = heldReminders.slice(-50); saveConfig(); menu(); showList(); }
       else await reminders.notice(meta.brief ?? text);
       panel(); return;
     }

@@ -42,3 +42,7 @@ assert.doesNotMatch(body(/unreadText: async \(\) => \{[\s\S]*?\n  \},/, 'unreadT
 assert.match(sk, /reminders\.commitPresented\(\)/, 'marked when the reply was given'); assert.match(sk, /reminders\.dropPresented\(\);/);
 assert.match(panel, /Not yet read/, 'the panel list marks them');
 console.log('notify wiring tests: passed');
+// held scheduled reminders survive a restart during a focus block (kept in the config, delivered when the block ends)
+assert.match(sk, /const heldReminders = \[\.\.\.\(Array\.isArray\(config\.heldReminders\)/, 'loaded at start');
+assert.match(sk, /heldReminders\.push\(rec\.id\); config\.heldReminders = heldReminders\.slice\(-50\); saveConfig\(\)/, 'saved when one is held');
+assert.match(body(/function endFocus\([\s\S]*?\n\}/, 'endFocus'), /heldReminders\.splice\(0\)[\s\S]*config\.heldReminders = \[\]/, 'cleared when delivered');
