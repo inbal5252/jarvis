@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/gg-engine';
 import { z } from 'zod';
-import { parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { gridMixupProblem, pointBoundsProblem, parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkQuit, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
@@ -23,7 +23,7 @@ import { teamWorthy } from './plan.mjs';
 import { isPrivateFront } from './context.mjs';
 import { annotatedName, annotatePdf, SUPPORTED as ANNOTATABLE } from './annotate.mjs';
 import { hasSensitiveNumber } from './sensitive.mjs';
-import { docsTarget, screenBlock, writeInDocs } from './docs.mjs';
+import { DOCS_NOT_NAMED, docsTarget, namesDocs, screenBlock, writeInDocs } from './docs.mjs';
 import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -371,7 +371,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }) }) {
+export function createTools({ words = () => '', allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }) }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -391,6 +391,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
     if (!lastShot || lastShot.turn === turn) return;
     if (reusableShot(lastShot, Date.now(), turn)) lastShot.turn = turn;
   }
+  // Image-pixel points the draw tool aimed at this request: a later click_at that is their 0–1000 reading is caught.
+  const drawnPixels = { turn: -1, pts: [] };
   async function shotPoint(x, y) {
     adoptShot();
     const problem = shotProblem(lastShot, turn);
@@ -399,6 +401,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
       const now = await hands('locate', `window:${lastShot.win}`).catch(() => null);
       if (!sameBounds(now?.window?.bounds, lastShot.bounds)) throw new Error('That window moved or closed since the screenshot. Take a new screenshot first.');
     }
+    const bad = pointBoundsProblem(lastShot, x, y) ?? gridMixupProblem(lastShot, x, y, drawnPixels.turn === turn ? drawnPixels.pts : []);
+    if (bad) throw new Error(bad);
     return toScreen(lastShot, x, y);
   }
   // The control that read_window listed at this id, wherever it is now.
@@ -749,6 +753,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
         }
         const [w, h] = lastShot.size ?? [];
         if (w && h && (x < -2 || y < -2 || x > w + 2 || y > h + 2)) throw new Error(`${Math.round(x)}, ${Math.round(y)} is outside the screenshot (${lastShot.scale === 'norm1000' ? 'its 0–1000 grid' : `${w}×${h} px`}).`);
+        if (drawnPixels.turn !== turn) { drawnPixels.turn = turn; drawnPixels.pts = []; }
+        if (lastShot.scale !== 'norm1000' && drawnPixels.pts.length < 50) drawnPixels.pts.push([x, y]);
         return toScreen(lastShot, x, y);
       },
     };
@@ -1452,6 +1458,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
         execute: async ({ text, doc_url }, ctx) => {
           if (!allowActions()) throw new Error(actionsOff);
           if (!CAN_RUN) return 'write_in_docs needs the Roamies app (the screen helper).';
+          { const said = String(words() ?? '').trim(); if (said && !namesDocs(said)) return DOCS_NOT_NAMED; } // only when the user's words are known and do not name Docs
           const url = docsTarget(doc_url);
           if (!url) return 'doc_url must be a Google Docs link (https://docs.google.com/document/...). Nothing was opened or written.';
           agentChangesScreen();
@@ -1630,9 +1637,16 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
           if (!(await waitRunning(t, { reopen: () => run('open', ['-a', t]), confirm: wasUp }).catch(() => false))) return `Asked macOS to open ${t}, but it is not running (it did not start, or it quit again). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
           return `Opened ${t}; it is running (${wasUp ? 'checked twice, a second apart' : 'checked'}; not necessarily in front: use focus_app to bring it forward).`;
         }
-        if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; not verified it loaded. ${t}`;
+        if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; handed to the system, not verified it appeared or loaded. Do not say it is open until you have looked. ${t}`;
         // The system accepted the request; whether a window is on screen was not checked (look or list_windows to be sure).
-        return `${isPath ? 'Handed' : 'Opened'} ${t}${inApp.length ? ` in ${app}` : ''}${isPath ? ' to the system to open; not verified it is on screen' : ''}.`;
+        // A folder on a Mac: ask Finder for its window names a moment later, so "opened" is only said when one is there.
+        if (isPath && process.platform === 'darwin' && !inApp.length && await fs.stat(expand(t)).then((x) => x.isDirectory(), () => false)) {
+          await new Promise((r) => setTimeout(r, 700));
+          const w = await run('osascript', ['-e', 'tell application "Finder" to return name of every window']).catch(() => null);
+          if (w && !w.err && w.stdout.split(/,\s*/).map((n) => n.trim()).includes(path.basename(expand(t).replace(/\/+$/, '')))) return `Opened ${t}: a Finder window with that name is showing.`;
+          return `Handed ${t} to the system; not verified it appeared (no Finder window with that name was found). Do not say it is open until you have looked.`;
+        }
+        return `${isPath ? 'Handed' : 'Opened'} ${t}${inApp.length ? ` in ${app}` : ''}${isPath ? ' to the system; not verified it appeared' : ''}.`;
       },
     },
     {

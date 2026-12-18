@@ -107,7 +107,20 @@ const MUSIC_SCRIPTS = {
   volume: 'on run argv\ntell application "Spotify" to set sound volume to ((item 1 of argv) as integer)\nend run',
   play_uri: 'on run argv\ntell application "Spotify" to play track (item 1 of argv)\nend run',
 };
-const NOW_SCRIPT = ['tell application "Spotify"', 'set st to (player state as text)', 'if st is "stopped" then return "stopped"', 'return st & "|" & (name of current track) & "|" & (artist of current track) & "|" & (sound volume as text)', 'end tell'].join('\n');
+// Plain comparisons against Spotify's own `player state` constants (no text coercion), and long, unambiguous variable names.
+const NOW_SCRIPT = [
+  'tell application "Spotify"',
+  'set playerStateText to "other"',
+  'if player state is playing then set playerStateText to "playing"',
+  'if player state is paused then set playerStateText to "paused"',
+  'if player state is stopped then set playerStateText to "stopped"',
+  'if playerStateText is "stopped" then return "stopped"',
+  'set trackName to name of current track',
+  'set artistName to artist of current track',
+  'set volumeLevel to sound volume',
+  'return playerStateText & "|" & trackName & "|" & artistName & "|" & (volumeLevel as text)',
+  'end tell',
+].join('\n');
 const RUNNING_SCRIPT = 'tell application "System Events" to return (exists process "Spotify") as text';
 const SPOTIFY_URI = /^spotify:(track|album|playlist|artist|episode|show):[A-Za-z0-9]{10,40}$/;
 const NOT_INSTALLED = /can.?t find app|application can.?t be found|-10814|-2700|no application knows|LSCopyApplicationURLsForURL/i;
@@ -122,37 +135,59 @@ function parseNow(out) {
 
 /** Voice-friendly Spotify control through the Mac app (AppleScript). Arguments go in as argv, never into the script text.
  *  Every answer comes from asking the app afterwards, so "playing X" is what Spotify reported, not what was hoped. */
-export function createMusic({ exec = runInput, platform = process.platform, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), settleMs = 700 } = {}) {
+export function createMusic({ exec = runInput, platform = process.platform, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), settleMs = 500, launchWaitMs = 10_000, confirmMs = 3000 } = {}) {
   // osascript takes the script as -e lines and the run-handler's arguments after them.
   const run = (script, args = []) => exec('osascript', [...script.split('\n').flatMap((l) => ['-e', l]), ...(args.length ? ['--', ...args] : [])], '', 15_000); // `--`: nothing after it can be read as an osascript option
   const fail = (r) => (NOT_INSTALLED.test(r.stderr) ? "Spotify doesn't seem to be installed on this Mac." : `Spotify didn't answer (${clean(r.stderr, 120).trim() || `exit ${r.code}`}).`);
   const now = async () => { const r = await run(NOW_SCRIPT); return r.code === 0 ? parseNow(r.stdout) : { error: fail(r) }; };
-  const describe = (n) => (n.error ? n.error : n.state === 'stopped' ? 'Spotify is stopped.' : `Spotify reports: ${n.state}, "${n.track}" by ${n.artist}, volume ${n.volume}.`);
+  const describe = (n) => (!n ? 'Spotify gave no state.' : n.error ? n.error : n.state === 'stopped' ? 'Spotify is stopped.' : `Spotify reports: ${n.state}, "${n.track}" by ${n.artist}, volume ${n.volume}.`);
+  const NO_KEYS = 'Do NOT press keys, click, or open web pages in the music app or Spotify to work around this (the space bar toggles playback and can undo it). Tell the user plainly that I could not check, and offer to try again.';
+  const isRunning = async () => { const r = await run(RUNNING_SCRIPT); return r.code === 0 && /true/i.test(r.stdout); };
+  const tries = (ms) => Math.max(1, Math.ceil(ms / settleMs));
+
+  // Opens Spotify if it is closed and waits (up to launchWaitMs) until it answers. null when it is ready, else what to tell the user.
+  async function ensureOpen() {
+    const first = await run(RUNNING_SCRIPT);
+    if (first.code !== 0 && NOT_INSTALLED.test(first.stderr)) return "Spotify doesn't seem to be installed on this Mac.";
+    if (first.code === 0 && /true/i.test(first.stdout)) { const n = await now(); if (!n?.error) return null; if (NOT_INSTALLED.test(n.error)) return n.error; }
+    const o = await exec('open', ['-a', 'Spotify'], '', 10_000);
+    if (o.code !== 0 && NOT_INSTALLED.test(o.stderr)) return "Spotify doesn't seem to be installed on this Mac.";
+    for (let i = 0; i < tries(launchWaitMs); i++) {
+      await sleep(settleMs);
+      if (await isRunning()) { const n = await now(); if (!n?.error) return null; }
+    }
+    return `I opened Spotify but it did not answer within ${Math.round(launchWaitMs / 1000)} seconds, so I did not start any music. It may still be starting: say "play" again in a moment. ${NO_KEYS}`;
+  }
 
   return async function music({ action, uri, volume } = {}) {
     if (!mac(platform)) return 'Music control needs the Spotify app on a Mac; this computer is not one.';
     if (!['play', 'pause', 'next', 'previous', 'volume', 'play_uri', 'now_playing'].includes(action)) throw new Error('action must be play, pause, next, previous, volume, play_uri or now_playing.');
-    // Anything but play starts nothing: with Spotify closed there is nothing to pause, skip or read.
-    if (action !== 'play' && action !== 'play_uri') {
+    if (action === 'volume') { const v = Math.round(Number(volume)); if (!Number.isFinite(v) || v < 0 || v > 100) throw new Error('volume must be a number from 0 to 100.'); }
+    if (action === 'play_uri' && !SPOTIFY_URI.test(String(uri ?? ''))) throw new Error('uri must be a Spotify link like spotify:track:… (from a search result).');
+    if (action === 'play' || action === 'play_uri') {
+      const problem = await ensureOpen();
+      if (problem) return problem;
+    } else {
+      // Anything but play starts nothing: with Spotify closed there is nothing to pause, skip or read.
       const r = await run(RUNNING_SCRIPT);
       if (r.code === 0 && /false/i.test(r.stdout)) return 'Spotify is not open, so there is nothing playing. Say "play" and I will open it.';
     }
-    if (action === 'now_playing') return describe(await now());
+    if (action === 'now_playing') { const n = await now(); return n?.error ? `I could not check what is playing: ${n.error} ${NO_KEYS}` : describe(n); }
     let r;
-    if (action === 'volume') {
-      const v = Math.round(Number(volume));
-      if (!Number.isFinite(v) || v < 0 || v > 100) throw new Error('volume must be a number from 0 to 100.');
-      r = await run(MUSIC_SCRIPTS.volume, [String(v)]);
-    } else if (action === 'play_uri') {
-      if (!SPOTIFY_URI.test(String(uri ?? ''))) throw new Error('uri must be a Spotify link like spotify:track:… (from a search result).');
-      r = await run(MUSIC_SCRIPTS.play_uri, [String(uri)]);
-    } else r = await run(MUSIC_SCRIPTS[action]);
-    if (r.code !== 0) return `That didn't work: ${fail(r)} I did not change anything I can confirm.`;
-    await sleep(settleMs);
-    const n = await now();
-    if (n.error) return `I sent "${action}" but could not confirm it: ${n.error}`;
-    const ok = action === 'pause' ? n.state === 'paused' : action === 'play' || action === 'play_uri' ? n.state === 'playing' : action === 'volume' ? n.volume === Math.round(Number(volume)) : true;
-    return `${describe(n)}${ok ? '' : ` That is not what I asked for (${action}), so it may not have worked.`}`;
+    if (action === 'volume') r = await run(MUSIC_SCRIPTS.volume, [String(Math.round(Number(volume)))]);
+    else if (action === 'play_uri') r = await run(MUSIC_SCRIPTS.play_uri, [String(uri)]);
+    else r = await run(MUSIC_SCRIPTS[action]);
+    if (r.code !== 0) return `That didn't work: ${fail(r)} I did not change anything I can confirm. ${NO_KEYS}`;
+    const want = (n) => (action === 'pause' ? n.state === 'paused' : action === 'play' || action === 'play_uri' ? n.state === 'playing' : action === 'volume' ? n.volume === Math.round(Number(volume)) : true);
+    // Ask again for up to confirmMs: Spotify takes a moment to change state.
+    let n = null;
+    for (let i = 0; i < tries(confirmMs); i++) {
+      await sleep(settleMs);
+      n = await now();
+      if (n && !n.error && want(n)) break;
+    }
+    if (!n || n.error) return `I sent "${action}" but I could not check the result${n?.error ? ` (${n.error})` : ''}. ${NO_KEYS}`;
+    return `${describe(n)}${want(n) ? '' : ` That is not what I asked for (${action}), so it may not have worked. ${NO_KEYS}`}`;
   };
 }
 

@@ -123,7 +123,7 @@ const TEXT_CAP = 20_000;
  * The arguments are parsed with the tool's own zod schema, as the agent loop does, and the tool gets a ctx with the
  * abort signal and the call id, so its confirmations (`ask`) can be cancelled by the user or the server.
  */
-export async function runLiveTool(tools, call, { signal, allow = null, takes = null, onLate = null } = {}) {
+async function runLiveToolOnce(tools, call, { signal, allow = null, takes = null, onLate = null } = {}) {
   const tool = liveAllows(call?.name, allow) ? tools.find((t) => t.name === call.name) : null;
   if (!tool) return { text: `There is no tool called ${call?.name}.`, isError: true, images: [] };
   try {
@@ -154,4 +154,25 @@ export async function runLiveTool(tools, call, { signal, allow = null, takes = n
     if (signal?.aborted) return { text: stoppedText(call.name), isError: true, images: [] };
     return { text: redactValue(String(e?.issues ? 'Invalid arguments for this tool.' : e?.message ?? e), secrets()), isError: true, images: [] };
   }
+}
+
+// The same effect call (same tool, same arguments) arriving again within a moment in one take is the model repeating itself,
+// not a second wish: the first call's result (or its pending promise) is returned and nothing runs twice.
+export const DEDUPE_TOOLS = new Set([...EFFECT_TOOLS, 'open', 'notify', 'draw', 'connect_app', 'switch_workspace']);
+export const DEDUPE_MS = 3000;
+const recent = new Map(); // key → { at, promise }
+export function runLiveTool(tools, call, opts = {}) {
+  const name = call?.name;
+  if (!DEDUPE_TOOLS.has(name)) return runLiveToolOnce(tools, call, opts);
+  const now = Date.now(), win = opts.dedupeMs ?? DEDUPE_MS;
+  for (const [k, v] of recent) if (now - v.at > win * 4) recent.delete(k);
+  let args; try { args = JSON.stringify(call.args ?? {}); } catch { return runLiveToolOnce(tools, call, opts); }
+  const key = `${opts.takes ? 'take' : ''}|${name}|${args}`;
+  const hit = recent.get(key);
+  if (hit && now - hit.at <= win) return hit.promise.then((r) => ({ ...r, text: r.isError ? r.text : `${r.text}\n(This identical call was already made a moment ago; the result above is from that one. It was not run twice.)` }));
+  const promise = runLiveToolOnce(tools, call, opts);
+  const entry = { at: now, promise };
+  recent.set(key, entry);
+  promise.then((r) => { if (r.isError) recent.delete(key); else entry.at = Date.now(); }, () => recent.delete(key));
+  return promise;
 }

@@ -85,3 +85,9 @@ export async function writeInDocs({ text, url = DOCS_CREATE, open, look, clickBo
   }[r.verdict] ?? ['unverified', `Pasted into ${where}; the result could not be checked: typed, not verified.`];
   return { verdict: body[0], text: `${body[1]}${r.verdict === 'failed' ? '' : r.clip ?? ''}` };
 }
+
+/** Whether the user's own words name Google Docs or a document as the place to write. "type X into the text box" does not:
+ *  that goes into the focused field of the front app, never a switch to Docs. */
+export const namesDocs = (text) => /\b(?:google\s*docs?|docs|gdocs?|documents?|doc)\b|docs\.google\.com/i.test(String(text ?? ''));
+/** What write_in_docs answers (and does nothing) when the user's words did not name Docs. */
+export const DOCS_NOT_NAMED = 'Nothing was opened or written: the user did not name Google Docs or a document, so this is not a Docs job. For "type … into the text box/field" with no app named, type into the focused text field of the front app (act_in_app on the front window, a type step), without switching apps. If you cannot confirm which field has focus, say so and ask; do not open another app or page.';

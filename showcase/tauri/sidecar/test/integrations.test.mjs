@@ -132,12 +132,13 @@ assert.equal(explainError('linear', new Error('401')), null);
   const log = [];
   let state = { st: 'paused', vol: 40 }, running = true, installed = true;
   const exec = async (cmd, args) => {
+    if (cmd === 'open') { log.push('open -a Spotify'); running = true; return { code: 0, stdout: '', stderr: '' }; }
     assert.equal(cmd, 'osascript');
     const script = args.filter((_, i) => args[i - 1] === '-e').join('\n');
     log.push(script);
     if (!installed) return { code: 1, stdout: '', stderr: "execution error: Can't find application \"Spotify\". (-10814)" };
     if (script.includes('exists process')) return { code: 0, stdout: `${running}\n`, stderr: '' };
-    if (script.includes('player state as text')) return { code: 0, stdout: `${state.st}|Song|Band|${state.vol}\n`, stderr: '' };
+    if (script.includes('name of current track')) return { code: 0, stdout: `${state.st}|Song|Band|${state.vol}\n`, stderr: '' };
     if (script.includes('to play') && !script.includes('play track')) state.st = 'playing';
     if (script.includes('to pause')) state.st = 'paused';
     if (script.includes('sound volume')) state.vol = Number(args.at(-1));
@@ -161,6 +162,13 @@ assert.equal(explainError('linear', new Error('401')), null);
   running = true; installed = false;
   assert.match(await m({ action: 'play' }), /doesn't seem to be installed/);
   assert.match(await createMusic({ exec, platform: 'linux' })({ action: 'play' }), /on a Mac/);
+  // the state script: conservative AppleScript text (no `set st`, no `as text` on the state), Spotify's real terms
+  { const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../integrations.mjs', import.meta.url), 'utf8');
+    const now = /const NOW_SCRIPT = \[([\s\S]*?)\]\.join/.exec(src)[1];
+    assert.ok(!/set st to|player state as text/.test(now));
+    for (const k of ['player state is playing', 'name of current track', 'artist of current track', 'sound volume']) assert.ok(now.includes(k), k);
+    assert.equal((now.match(/tell application "Spotify"/g) ?? []).length, 1); assert.ok(now.includes("'end tell'")); }
   // a command that "worked" but did not change anything is not reported as success
   installed = true; state = { st: 'paused', vol: 40 };
   const stuck = createMusic({ exec: async (c, a) => (a.some((x) => x.includes('to play')) ? { code: 0, stdout: '', stderr: '' } : exec(c, a)), platform: 'darwin', sleep: async () => {} });

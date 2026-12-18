@@ -88,3 +88,26 @@ export function reusableShot(shot, now, turn) {
   if (shot.turn === turn) return true;
   return now - shot.at <= (shot.win != null ? SHOT_REUSE_MS : SCREEN_SHOT_REUSE_MS);
 }
+
+/** A click_at / hover point must lie inside the screenshot (grid for norm1000). Returns a message, or null when it does. */
+export function pointBoundsProblem(shot, x, y) {
+  const [w, h] = shot?.size ?? [];
+  if (!(w && h) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (x < -2 || y < -2 || x > w + 2 || y > h + 2) return `${Math.round(x)}, ${Math.round(y)} is outside the screenshot (${shot.scale === 'norm1000' ? 'its 0–1000 grid' : `${w}×${h} px`}). Give x, y inside it.`;
+  return null;
+}
+
+/** The model sometimes answers on a 0–1000 grid although the picture is in pixels. If this turn's draw already aimed at a
+ *  point (image pixels) and the click's x, y equal that point rescaled to 0–1000, the click is the grid reading of it:
+ *  returns the message to send back with the real pixel point, else null. Only for wide pixel screenshots. */
+export function gridMixupProblem(shot, x, y, drawn) {
+  const [w, h] = shot?.size ?? [];
+  if (!shot || shot.scale === 'norm1000' || !(w > 1000) || !(h > 0) || !drawn?.length) return null;
+  if (x > 1000 || y > 1000) return null;
+  for (const [dx, dy] of drawn) {
+    const gx = (dx * 1000) / w, gy = (dy * 1000) / h;
+    const apart = Math.hypot(x - dx, y - dy) > 40; // not just the same place
+    if (apart && Math.abs(x - gx) <= 25 && Math.abs(y - gy) <= 25) return `That click (${Math.round(x)}, ${Math.round(y)}) looks like a 0–1000 grid reading, but this screenshot is ${w}×${h} px and your draw earlier pointed at (${Math.round(dx)}, ${Math.round(dy)}) in its pixels. Nothing was clicked. If that is the target, click_at ${Math.round(dx)}, ${Math.round(dy)}; give x, y in the screenshot's pixels, not a 0–1000 grid.`;
+  }
+  return null;
+}

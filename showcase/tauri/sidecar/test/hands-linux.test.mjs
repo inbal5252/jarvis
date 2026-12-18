@@ -100,7 +100,7 @@ assert.deepEqual(JSON.parse(calls().find((c) => c[0] === 'act')[1]).steps, [{ do
   fs.writeFileSync(path.join(bin, 'xdg-open'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
   const opened = await tool('open').execute({ target: 'https://example.test/page' });
-  assert.match(opened, /handed the link to .*; not verified it loaded/i);
+  assert.match(opened, /handed the link to .*; handed to the system, not verified it appeared/i);
   assert.doesNotMatch(opened, /^Opened/);
 }
 

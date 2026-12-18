@@ -787,6 +787,7 @@ const instinct = createInstinct({
   approve: async (_id, question) => { const v = await ask({ placeholder: `${question} Allow?`, choices: ['Allow', "Don't allow"], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
 });
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn, canReuseShot } = createTools({
+  words: () => turnWords || turnHeard,
   knowledge, convsearch, instinct, instinctCtx: () => ({ missionId: currentTask() ?? 'chat', unattended: turnByApp || phoneGate.suspicious() }),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null, // the voice phrase route works without it (focusRoute)
   firedReminders: () => firedReminders, camera, coach, context: { getContext: () => ctxAware.getContext(), poll: (o) => ctxAware.poll(o) },
