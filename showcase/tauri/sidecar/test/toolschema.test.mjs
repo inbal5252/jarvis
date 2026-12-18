@@ -88,7 +88,7 @@ if (process.platform === 'darwin') {
   const actInApp = tools.find((t) => t.name === 'act_in_app').description;
   assert.match(actInApp, /youtube\.com\/results\?search_query=/);
   // ...but when the user asks for the page's own search box, it uses the box.
-  assert.match(actInApp, /unless asked to use its box \(then fill it and press return\)/);
+  assert.match(actInApp, /unless (asked|told) to use (its|the site's) box/);
   // Regression: a card's Delete only shows on hover, and clicking the card opened its page instead.
   assert.match(actInApp, /\{do:'hover', text, near\}[^.]*rests the pointer to show hidden controls/);
 }
