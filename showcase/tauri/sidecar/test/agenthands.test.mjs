@@ -38,7 +38,7 @@ assert.ok(a.id);
   const send = m2.tools.find((t) => t.name === 'send_agent');
   await assert.rejects(() => send.execute({ title: 'Write a short essay', brief: 'Write a short essay in Google Docs.', type: 'maker', subagent: 'writer' }), /write_in_docs/);
   words = 'write an essay about the Titanic';
-  await assert.rejects(() => send.execute({ title: 'Essay', brief: 'Write a short essay about the Titanic.', type: 'maker', subagent: 'writer' }), /write_in_docs/, 'the dodge fails');
+  await assert.rejects(() => send.execute({ title: 'Essay', brief: 'Write a short essay about the Titanic for the Google Docs page.', type: 'maker', subagent: 'writer' }), /write_in_docs/, 'the dodge that still names the app fails');
   resetScreenBlock();
 }
 fs.rmSync(home, { recursive: true, force: true });

@@ -32,8 +32,10 @@ const run = (tools, name, args = {}) => tools.find((t) => t.name === name).execu
   const ask = 'open Google Docs and write an essay about the Titanic, then research its sources and check the facts for mistakes';
   let r = await run(mk(ask), 'start_mission', { objective: 'Write an essay about the Titanic in Google Docs, with checked facts' });
   assert.match(r, /^Not started: .*write_in_docs/); assert.equal(started, 0, 'the planner never runs');
-  r = await run(mk('write the essay about the Titanic and research its sources, then check the facts for mistakes'), 'start_mission', { objective: 'Write an essay about the Titanic with checked facts' });
-  assert.match(r, /^Not started: .*write_in_docs/); assert.equal(started, 0, 'the dodged retry is refused');
+  r = await run(mk('write the essay about the Titanic and research its sources, then check the facts for mistakes'), 'start_mission', { objective: 'Compose an essay about the Titanic for the Google Docs page, with checked facts' });
+  assert.match(r, /^Not started: .*write_in_docs/); assert.equal(started, 0, 'the retry that still names the app is refused');
+  r = await run(mk('research solar panels and write me a summary, then check the facts for mistakes'), 'start_mission', { objective: 'Research solar panels and write a summary with checked facts' });
+  assert.doesNotMatch(r, /write_in_docs/, 'an unrelated mission is not trapped');
   resetScreenBlock();
 }
 
