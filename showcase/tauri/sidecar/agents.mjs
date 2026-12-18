@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { onScreenDestination } from './docs.mjs';
+import { screenBlock } from './docs.mjs';
 import { quotaFrom, redactQuota } from './limits.mjs';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
 import { readJson, roamiesRoot, writeJson } from './store.mjs';
@@ -635,7 +635,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const tools = [
     {
       name: 'send_agent',
-      description: `Start a background agent in ~/Roamies/Agents. Only when ${userName} asks for an agent or for work in the background, or for long hands-off work after offering it and hearing yes; never for a quick answer or anything on the screen. type: maker (files), researcher (web, notes), organizer (move/rename, batches). title: 2-5 words. brief: complete, since it sees none of this conversation: task, audience, style, connections, exact names, numbers, expected result. subagent: a specialist per separate part, own brief, no type/model. model: only if named. inputs: paths, or "snap" for the picture. deliver_to: requested folder. continue: finished agent id (reuses its folder). returns: files when they asked for something made, answer when they want something found out or done (it reports back to you, with no file). Default files for maker, answer otherwise. Once it starts, say nothing more: its launch is your reply.`,
+      description: `Start a background agent in ~/Roamies/Agents. Only when ${userName} asks for an agent or for work in the background, or for long hands-off work after offering it and hearing yes; never for a quick answer or anything on the screen. type: maker (files), researcher (web, notes), organizer (move/rename, batches). title: 2-5 words. brief: complete (it sees none of this chat): task, audience, style, exact names, numbers, expected result. subagent: a specialist per separate part, own brief, no type/model. model: only if named. inputs: paths, or "snap" for the picture. deliver_to: requested folder. continue: finished agent id (reuses its folder). returns: files when they asked for something made, answer when they want something found out or done (it reports back to you, with no file). Default files for maker, answer otherwise. Once it starts, say nothing more: its launch is your reply.`,
       parameters: z.object({
         type: z.enum(AGENT_TYPES).optional(), subagent: z.string().max(40).optional(), title: z.string().min(1).max(60), brief: z.string().min(1).max(8000),
         inputs: z.array(z.string().max(500)).max(10).optional(), deliver_to: z.string().max(500).optional(), continue: z.string().max(12).optional(),
@@ -644,7 +644,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       }),
       execute: async (args) => {
         // A request for an app or site on the screen (Google Docs, Pages, Word, Notes) is not agent work: the agent could only save a file.
-        if (onScreenDestination(`${args?.title ?? ''}. ${args?.brief ?? ''}`) || onScreenDestination(config.userWords?.() ?? '')) throw new Error('Not started: this goes into an app or site on the screen, and a background agent can only save a file instead. Write the text yourself and use write_in_docs (Google Docs), or act_in_app for another app. Do not save a file as a stand-in.');
+        const blocked = screenBlock([`${args?.title ?? ''}. ${args?.brief ?? ''}`, config.userWords?.() ?? '']);
+        if (blocked) throw new Error(blocked);
         let a;
         try { a = await start(args); }
         catch (e) { throw new Error(`${e.message} The launch failed, so there is no agent: say so right away in one short sentence and what you will do instead (do it yourself if you can), and never go quiet.`); }

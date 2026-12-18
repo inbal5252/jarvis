@@ -28,5 +28,18 @@ c.emit('message', { t: 'ui', m: 'junk' });
 assert.equal(seen.filter((m) => m.kind !== 'hands' && m.kind !== 'agents').length, 0);
 assert.equal(seen.filter((m) => m.kind === 'reply').length, 0);
 assert.ok(a.id);
+// E4: send_agent refuses an on-screen request, and the same writing job with "in Google Docs" dropped (the model's dodge).
+{
+  const { resetScreenBlock } = await import('../docs.mjs');
+  resetScreenBlock();
+  let words = 'open Google Docs and write an essay';
+  const cfg = { ...config, userWords: () => words };
+  const m2 = createAgents({ fork, ui: () => {}, config: cfg, root: path.join(home, 'Roamies'), userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen, checkLink }, home });
+  const send = m2.tools.find((t) => t.name === 'send_agent');
+  await assert.rejects(() => send.execute({ title: 'Write a short essay', brief: 'Write a short essay in Google Docs.', type: 'maker', subagent: 'writer' }), /write_in_docs/);
+  words = 'write an essay about the Titanic';
+  await assert.rejects(() => send.execute({ title: 'Essay', brief: 'Write a short essay about the Titanic for the Google Docs page.', type: 'maker', subagent: 'writer' }), /write_in_docs/, 'the dodge that still names the app fails');
+  resetScreenBlock();
+}
 fs.rmSync(home, { recursive: true, force: true });
 console.log('agent hands tests: passed');

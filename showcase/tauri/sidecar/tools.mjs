@@ -14,7 +14,7 @@ import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, creat
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { recentDuplicate } from './capture.mjs';
-import { FACT_CAP, addCommitment, addFact, factsFor, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
+import { FACT_CAP, openCommitments, addCommitment, addFact, factsFor, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import * as workspaces from './workspaces.mjs';
 import { logCurrent } from './taskhistory.mjs';
@@ -23,7 +23,7 @@ import { teamWorthy } from './plan.mjs';
 import { isPrivateFront } from './context.mjs';
 import { annotatedName, annotatePdf, SUPPORTED as ANNOTATABLE } from './annotate.mjs';
 import { hasSensitiveNumber } from './sensitive.mjs';
-import { docsTarget, writeInDocs } from './docs.mjs';
+import { docsTarget, screenBlock, writeInDocs } from './docs.mjs';
 import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -1624,7 +1624,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       description: `Save ${userName}'s commitments and requested reminders only, not chat or your own work. Saving shows their reminders list on screen by itself, so don't also draw one. kind: reminder for "remind me to X at/in …" (clears on nudge); commitment by default ("I'll finish by Friday", stays until done). due: optional, relative (in 5m, in 2 days) or local YYYY-MM-DD[THH:mm[:ss]]; resolve from message timestamp. repeat only if requested: daily, weekdays, weekends, weekly, monthly, yearly, "every N minutes|hours|days|weeks|months" (min 5 minutes) or "mon,wed,fri". due starts series; reminders advance on firing, habits on completion. One saved item covers the whole series: never save one per day. important: only if they say so; rings in focus.`,
       parameters: z.object({ text: z.string().min(2).max(200), due: z.string().optional(), kind: z.enum(['reminder', 'commitment']).optional(), repeat: z.string().max(60).optional(), important: z.boolean().optional() }),
       execute: async ({ text, due, kind, repeat, important }) => {
-        if (isBriefingOnly(text)) throw new Error(BRIEFING_NOW);
+        if (isBriefingOnly(text, userName)) throw new Error(BRIEFING_NOW);
         if (isWrapUpOnly(text)) throw new Error(WRAP_NOW);
         const ms = parseDue(due);
         if (ms === undefined) throw new Error(`Couldn't read the time "${due}". Use YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
@@ -1632,9 +1632,13 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (r === undefined) throw new Error(`Couldn't read the repeat "${repeat}". Use daily, weekdays, weekly, monthly, "every 2 hours" (5 minutes or more) or days like "mon,wed,fri".`);
         if (r && !ms) throw new Error('A repeating reminder needs due: the first time it should go off.');
         // A plain reminder with no time has nothing to fire, so it's kept like a commitment.
+        // The same words, with the same time and repeat, are already open: say so instead of saving a copy (log 2026-12-17: "Buy milk" saved twice).
+        const key = (t) => String(t).trim().toLowerCase().replace(/\s+/g, ' ');
+        const dup = openCommitments().find((x) => key(x.text) === key(text) && (x.due ?? null) === (ms ?? null) && (x.repeat ?? null) === (r?.spec ?? null));
+        if (dup) return `Already saved as ${dup.id}${dup.due ? `, due ${fmtWhen(dup.due)}` : ''}: nothing new was added. Say it once.`;
         const c = await addCommitment(text, ms, ms ? kind : 'commitment', r?.spec, { important: important === true });
         onCommitments(c);
-        return `Saved as ${c.id}${c.due ? `, due ${fmtWhen(c.due)}` : ''}${c.repeat ? `, repeating ${repeatLabel(c.repeat)}` : ''}. I'll remind them${c.due ? ' when it is due' : ''}.`;
+        return `Saved as ${c.id}${c.due ? `, due ${fmtWhen(c.due)}` : ''}${c.repeat ? `, repeating ${repeatLabel(c.repeat)}` : ''}, in my own list on this Mac (Show List), not in Apple Reminders or Notes. I'll remind them${c.due ? ' when it is due' : ''}.`;
       },
     },
     {
@@ -1781,13 +1785,13 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     },
     ...(jobs ? [{
       name: 'schedule_job',
-      description: `Schedule background work once or repeatedly. Unlike remember_commitment (a nudge for ${userName} to do something themselves), the agent does the work; relay its report. title: 2 to 5 words. brief: self-contained. due, repeat as in remember_commitment; omit repeat for once. type, returns, subagent as in send_agent (researcher + answer for summaries).`,
+      description: `Schedule background work once or repeatedly. Unlike remember_commitment (a nudge for ${userName} to do something themselves), the agent does the work; relay its report. title: 2 to 5 words. brief: self-contained. due, repeat as in remember_commitment; omit repeat for once. type, returns, subagent as in send_agent.`,
       parameters: z.object({
         title: z.string().min(1).max(60), brief: z.string().min(1).max(8000), due: z.string().max(40), repeat: z.string().max(60).optional(),
         type: z.enum(['maker', 'researcher', 'organizer']).optional(), returns: z.enum(['files', 'answer']).optional(), subagent: z.string().max(40).optional(),
       }),
       execute: async (args) => {
-        if (isBriefingOnly(args.title)) throw new Error(BRIEFING_NOW);
+        if (isBriefingOnly(args.title, userName)) throw new Error(BRIEFING_NOW);
         if (isWrapUpOnly(args.title)) throw new Error(WRAP_NOW);
         const j = await addJob(args);
         jobs.changed(j);
@@ -1988,6 +1992,8 @@ export function createMissionTools({ missions, allowActions = () => false, words
           // Only the user's own words this turn decide. A system turn (agent news, a mission's delivery, a retry) has none,
           // and the model's own objective must never start a mission by itself.
           const said = String(words() ?? '').trim();
+          const onScreen = screenBlock([objective, said]);
+          if (onScreen) return onScreen;
           if (!said) return 'Not started: a mission starts only when the user asks for one in their own words.';
           if (!teamWorthy(said, { crew: crew() })) return 'Not started: this looks small enough to do right now without a team of agents. Do it yourself or answer directly.';
           const r = missions.start(String(objective), { workspaceId: wsId() });

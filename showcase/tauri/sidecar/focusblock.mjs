@@ -130,6 +130,13 @@ export function createFocusQuiet({ load = () => null, save = () => {}, now = Dat
       persist();
       return { ...st.block };
     },
+    /** The running block when this start is the same one asked again within a minute (the tool and the phrase route both heard it); else null. */
+    repeatOf({ minutes, task = '', source = 'voice' } = {}) {
+      const b = st.block;
+      if (!b || !active() || source !== 'voice' || b.source !== 'voice' || now() - b.startedAt >= 60_000) return null;
+      const m = Math.round(Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, Number(minutes) || DEFAULT_MIN)));
+      return m === b.minutes && clip(task, 120) === b.task ? { ...b } : null;
+    },
     label() { return active() ? `Focus · ${mins(st.block.until - now())} min left` : ''; },
     /** Should this notification wait? true = held (and counted for the summary), false = deliver it now. */
     hold(item) {

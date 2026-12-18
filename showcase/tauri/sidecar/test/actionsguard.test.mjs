@@ -175,6 +175,51 @@ console.log('"let me type it now" after another tool ran: nudge');
   s.close();
 }
 
+// E7: after message_contact returned its outcome, narrating "I will send him a message" is not a broken promise: no nudge, no invented " I wasn't able to do that."
+{
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete && !isNote(m)) return calls(sock, ['m1', 'message_contact', { to: 'Asher', text: 'Hi' }]);
+    if (m.toolResponse) return say(sock, 'I found Asher in your contacts. I will send him a message that says Hi.');
+    if (isNote(m)) return say(sock, 'It was sent.');
+  });
+  const s = mk(WS);
+  const ev = await collect(s.turn('message Asher hi', { runTool: async () => ({ text: 'Outcome: SENT. Messages accepted it for Asher by iMessage.' }) }));
+  assert.ok(!/wasn't able to do that/.test(texts(ev)), 'no invented apology after a send');
+  assert.equal(WS.made[0].sent.filter((m) => isNote(m) && /you said you would do something|you still did nothing/.test(noteOf(m))).length, 0, 'no "you did nothing" nudge after a send');
+  s.close();
+}
+// ...but with a failed outcome the same words still get one honest correction, and still no extra apology of ours
+{
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete && !isNote(m)) return calls(sock, ['m1', 'message_contact', { to: 'Asher', text: 'Hi' }]);
+    if (m.toolResponse) return say(sock, 'Okay. I will send him a message that says Hi.');
+    if (isNote(m)) return say(sock, 'It was not sent.');
+  });
+  const s = mk(WS);
+  const ev = await collect(s.turn('message Asher hi', { runTool: async () => ({ text: 'Outcome: NOT SENT. Not sent to Asher: Messages couldn\'t send it.' }) }));
+  const notes = WS.made[0].sent.filter(isNote).map(noteOf);
+  assert.equal(notes.length, 1, 'one correction, not two nudges');
+  assert.match(notes[0], /NOT SENT/);
+  assert.ok(!/wasn't able to do that/.test(texts(ev)));
+  s.close();
+}
+// R1: after the message outcome was corrected once, a promise about some OTHER action in the same turn is still nudged
+{
+  let step = 0;
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete && !isNote(m)) return calls(sock, ['m1', 'message_contact', { to: 'Asher', text: 'Hi' }]);
+    if (m.toolResponse) return say(sock, 'Okay. I will send him a message that says Hi.');
+    if (isNote(m)) { step++; return say(sock, step === 1 ? 'It was sent. Now let me type it into the document.' : 'I could not type it, sorry.'); }
+  });
+  const s = mk(WS);
+  await collect(s.turn('message Asher hi and type it', { runTool: async () => ({ text: 'Outcome: SENT. Messages accepted it.' }) }));
+  const notes = WS.made[0].sent.filter(isNote).map(noteOf);
+  assert.ok(notes.some((n) => /you said you would do something/.test(n)), 'the second promise is nudged');
+  s.close();
+}
 console.log('a promise cut off by an interruption is remembered');
 // ---- a promise cut off by an interruption is remembered and said at the next text turn ----
 {

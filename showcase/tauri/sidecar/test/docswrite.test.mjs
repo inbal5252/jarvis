@@ -129,3 +129,31 @@ const DOC = 'Untitled document - Google Docs - Google Chrome';
   await assert.rejects(() => send.execute({ type: 'maker', title: 'Landing page', brief: 'Build a one page site.' }), (e) => !/write_in_docs/.test(e.message), 'a normal agent request is not blocked');
 }
 console.log('docswrite ok');
+
+// E4: a refused on-screen request is not allowed back as a file job naming the same app (the dodge), but it never traps unrelated work.
+{
+  const { screenBlock, resetScreenBlock, SCREEN_TELL } = await import('../docs.mjs');
+  resetScreenBlock();
+  const t0 = 1_000_000;
+  assert.equal(screenBlock(['Write a short essay about the Titanic.', 'write an essay about the Titanic'], t0), null, 'nothing asked for the screen yet: a file job is fine');
+  assert.equal(screenBlock(['Write a short essay in Google Docs.', ''], t0), SCREEN_TELL, 'the on-screen request is refused');
+  assert.equal(screenBlock(['Compose the Titanic essay for the Google Docs page, three paragraphs.', 'the Titanic one please'], t0 + 60_000), SCREEN_TELL, 'a retry that still names the same app is refused');
+  // one refusal clears it: the next job passes
+  assert.equal(screenBlock(['Compose the Titanic essay for the Google Docs page.', ''], t0 + 61_000), null, 'cleared after one follow-up refusal');
+  // unrelated jobs and "just save it" turns are never trapped
+  screenBlock(['Write a short essay in Google Docs.', ''], t0 + 70_000);
+  assert.equal(screenBlock(['Write a report on solar panels.', 'write me a report on solar panels'], t0 + 80_000), null, 'an unrelated report passes');
+  assert.equal(screenBlock(['Write a summary of the news.', 'research the news and write me a summary'], t0 + 81_000), null, 'an unrelated summary passes');
+  screenBlock(['Write a short essay in Google Docs.', ''], t0 + 90_000);
+  assert.equal(screenBlock(['Write the essay for Google Docs.', 'ok just write it and save it'], t0 + 91_000), null, '"save it" clears it');
+  screenBlock(['Write a short essay in Google Docs.', ''], t0 + 100_000);
+  assert.equal(screenBlock(['Write the essay for Google Docs.', 'write it as a note'], t0 + 101_000), null, '"as a note" clears it');
+  screenBlock(['Write a short essay in Google Docs.', ''], t0 + 110_000);
+  assert.equal(screenBlock(['Write the essay for Google Docs.', 'put it in a folder'], t0 + 111_000), null, '"folder" clears it');
+  screenBlock(['Write a short essay in Google Docs.', ''], t0 + 120_000);
+  assert.equal(screenBlock(['Write the essay for Google Docs page.', ''], t0 + 120_000 + 6 * 60_000), null, 'it wears off after five minutes');
+  // Word is not Google Docs: a different app's name does not match the refused one
+  resetScreenBlock(); screenBlock(['Write a letter in Google Docs.', ''], t0);
+  assert.equal(screenBlock(['Draft the letter for Microsoft Word later.', ''], t0 + 1000), null, 'a different app is not the same request');
+  resetScreenBlock();
+}

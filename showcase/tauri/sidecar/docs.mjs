@@ -26,6 +26,26 @@ const ON_SCREEN = [
 ];
 export const onScreenDestination = (text) => { const t = String(text ?? ''); return !!t && ON_SCREEN.some((re) => re.test(t)); };
 
+// A refused on-screen request must not come straight back as a file job for the same app (the model dropped "in Google Docs" and the writer
+// saved a .md, log 2026-12-17 15:50). For five minutes after a refusal, ONE follow-up brief that still names that same app is refused too; then it
+// is cleared. It never touches unrelated jobs, and any user words about a file, note, folder or saving clear it. Only a time and an app are kept.
+export const SCREEN_TELL = 'Not started: this goes into an app or site on the screen, and a background agent or mission can only save a file instead. Write the text yourself and use write_in_docs (Google Docs), or act_in_app for another app. If it truly cannot be done there, say so plainly now; do not save a file as a stand-in.';
+const FILE_ASKED = /\b(?:files?|folders?|notes?|markdown|pdf|\.(?:md|txt|docx?|pdf)|save|saved|saving|download)\b/i;
+const APPS = { docs: /\bgoogle\s+docs?\b|\bgoogle\s+documents?\b|docs\.google\.com/i, word: /\b(?:microsoft\s+|ms\s+)?word\b/i, pages: /\bpages\b/i, notes: /\bnotes(?:\s+app)?\b/i, textedit: /\btextedit\b/i };
+const appOf = (t) => Object.keys(APPS).find((k) => APPS[k].test(t)) ?? null;
+let last = { at: 0, app: null };
+export function screenBlock(texts, now = Date.now()) {
+  const all = (Array.isArray(texts) ? texts : [texts]).map((t) => String(t ?? ''));
+  const hit = all.find(onScreenDestination);
+  if (hit !== undefined) { last = { at: now, app: appOf(hit) }; return SCREEN_TELL; }
+  if (!last.at) return null;
+  const [brief = '', ...said] = all;
+  if (now - last.at >= 5 * 60_000 || said.some((t) => FILE_ASKED.test(t))) { last = { at: 0, app: null }; return null; }
+  if (last.app && APPS[last.app].test(brief)) { last = { at: 0, app: null }; return SCREEN_TELL; }
+  return null;
+}
+export const resetScreenBlock = () => { last = { at: 0, app: null }; };
+
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**

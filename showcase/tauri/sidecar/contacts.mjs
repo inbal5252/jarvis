@@ -38,8 +38,11 @@ const NO_CARD = /-1728|can.?t get|myCard|no .*card/i;
 
 /** createContacts({ exec, platform }) -> { find(query), me() }. Both resolve to { ok, ... } and never throw. */
 export function createContacts({ exec = runInput, platform = process.platform } = {}) {
-  const run = (script, args = []) => exec('osascript', ['-l', 'JavaScript', '-e', script, ...(args.length ? ['--', ...args] : [])], '', 20_000);
+  const run = (script, args = []) => exec('osascript', ['-l', 'JavaScript', '-e', script, ...(args.length ? ['--', ...args] : [])], '', 12_000);
+  // Contacts is slow to wake the first time: one retry when it timed out, then an honest answer.
+  const runRetry = async (script, args) => { const r = await run(script, args); return r.timedOut ? run(script, args) : r; };
   const parse = (r) => {
+    if (r.timedOut) return { ok: false, timedOut: true, reason: 'Contacts took too long to answer (it can be slow the first time it wakes up). Nothing was sent; ask me again.' };
     if (r.code !== 0) {
       if (DENIED.test(r.stderr)) return { ok: false, denied: true, reason: "I'm not allowed to read your Contacts yet. In System Settings, Privacy & Security, Contacts (and Automation), switch Jarvis on, then ask again." };
       if (NO_CARD.test(r.stderr)) return { ok: false, noCard: true, reason: 'Your Contacts has no "Me" card. Open Contacts, choose your own card and use Card, Make This My Card.' };
@@ -56,13 +59,13 @@ export function createContacts({ exec = runInput, platform = process.platform } 
       if (platform !== 'darwin') return { ok: false, reason: 'Contacts needs a Mac; this computer is not one.' };
       const q = clean(query, 60);
       if (!q) return { ok: false, reason: 'There was no name to look for.' };
-      const p = parse(await run(FIND_SCRIPT, [q]));
+      const p = parse(await runRetry(FIND_SCRIPT, [q]));
       if (!p.ok) return p;
       return { ok: true, matches: p.people.slice(0, MAX_MATCHES), more: p.people.length > MAX_MATCHES };
     },
     async me() {
       if (platform !== 'darwin') return { ok: false, reason: 'Contacts needs a Mac; this computer is not one.' };
-      const p = parse(await run(ME_SCRIPT));
+      const p = parse(await runRetry(ME_SCRIPT));
       if (!p.ok) return p;
       return p.people[0] ? { ok: true, me: p.people[0] } : { ok: false, noCard: true, reason: 'Your Contacts has no "Me" card.' };
     },

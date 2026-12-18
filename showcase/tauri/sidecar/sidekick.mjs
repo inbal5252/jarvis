@@ -1288,17 +1288,18 @@ tools.push(...createIntegrationTools({
   onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]),
 }));
 // Contacts (read-only) and messages: find_contact, message_contact (iMessage; WhatsApp Desktop is checked on screen before it sends).
+tools.push(...createMessageTools({
+  z, ask, isYes, userName, unattended: () => !!turnByApp,
+  screen: { read: (app) => tools.find((x) => x.name === 'read_window')?.execute({ target: app }), press: (app, key) => tools.find((x) => x.name === 'act_in_app')?.execute({ target: app, steps: [{ do: 'key', key }] }) },
+}));
 // Standing rules from a phone text (a scheduled job later runs with skipAllow on) need the code: schedule_job and update_job are guarded.
 for (let i = 0; i < tools.length; i++) {
   const t = tools[i];
   if (t.name === 'schedule_job') tools[i] = phoneGate.guard(t, (a) => `Schedule a job: ${JSON.stringify(a).slice(0, 600)}`);
   else if (t.name === 'schedule_task') tools[i] = phoneGate.guard(t, (a) => `Set up a standing task: ${JSON.stringify(a).slice(0, 600)}`);
   else if (t.name === 'update_job') tools[i] = phoneGate.guard(t, (a) => `Change a scheduled job: ${JSON.stringify(a).slice(0, 600)}`);
+  else if (t.name === 'read_messages') tools[i] = phoneGate.guard(t, () => 'Read your messages with a contact');
 }
-tools.push(...createMessageTools({
-  z, ask, isYes, userName, unattended: () => !!turnByApp,
-  screen: { read: (app) => tools.find((x) => x.name === 'read_window')?.execute({ target: app }), press: (app, key) => tools.find((x) => x.name === 'act_in_app')?.execute({ target: app, steps: [{ do: 'key', key }] }) },
-}));
 // Linux: the desktop in one round trip, instead of list_windows plus a few window_control calls.
 if (process.platform === 'linux' && HANDS_OK) tools.push({
   name: 'desktop_snapshot',
@@ -2429,8 +2430,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
     if (retryNext) ui({ kind: 'agent', e: { type: 'done', ...silentFlag(text) } });
     else if ((controller.signal.aborted && quiet) || unclear) {
+      // Unclear: say it again first (the pill shows the line and clears after it), and log last: nothing here may throw before it.
+      if (unclear) { speakLine("I didn't catch that. Say it again?", 'concerned'); try { logLine('live_unclear', { turn: requestNo }); } catch { /* a log line never blocks the line */ } }
       ui({ kind: 'agent', e: { type: 'done', quiet: true, ...silentFlag(text) } });
-      if (unclear) { logLine('live_unclear', { turn }); speakLine("I didn't catch that. Say it again?", 'concerned'); }
     }
     else {
       const msg = stalled ? stallMessage() : controller.signal.aborted ? 'Okay, stopping.' : err?.live ? err.message : aloud(problem('reply', err, { who: PROVIDER_LABELS[config.provider] }));
@@ -2885,12 +2887,15 @@ function armFocus(q) {
   istate('focus', focusQuiet.label());
 }
 function startFocus(minutes, task, { source = 'voice', until, eventId } = {}) {
+  // The same start again within a minute (the tool and the phrase route both heard it): nothing restarts, and the answer is the true state.
+  const again = focusQuiet.repeatOf({ minutes, task, source });
+  if (again) return `Focus block is already running: ${again.minutes} minutes, until ${fmtWhen(again.until)}. Nothing changed and there was no error; say it is on.`;
   const q = focusQuiet.start({ minutes, task, source, until, eventId });
   armFocus(q);
   logLine('focus', { start: q.minutes, source });
   agentStale = true; menu();
   const nudge = HANDS_OK ? ` I'll check in if they drift to: ${distractionList().slice(0, 8).join(', ')}${distractionList().length > 8 ? ' and more' : ''}.` : '';
-  return `Focus block started: ${q.minutes} minutes, until ${fmtWhen(q.until)}. Suggestions and notifications are held until it ends.${nudge}`;
+  return `Focus block started: ${q.minutes} minutes, until ${fmtWhen(q.until)}. Suggestions and notifications are held until it ends.${nudge} Say in one short sentence that it is on.`;
 }
 // Ends the block (why: 'early' | 'time' | 'expired'): the nudging stops, the pill clears, held notices are released. → { line, held, minutes, queue, drifts } or null when none ran.
 function endFocus(why = 'early') {

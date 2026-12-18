@@ -86,6 +86,7 @@ const TABLE = {
   play_music: (a) => MUSIC[String(a.action ?? '')] ?? 'Controlling Spotify',
   read_clipboard: () => 'Reading your clipboard',
   find_contact: () => 'Looking in your Contacts',
+  read_messages: () => 'Reading your messages',
   message_contact: (a) => (String(a.channel) === 'whatsapp' ? 'Sending a WhatsApp message' : 'Sending a message'),
   notify: () => 'Sending you a notification',
   use_connection: (a) => {

@@ -41,3 +41,11 @@ for (const t of [mac, win, linux]) {
 assert.match(mac, /kept in a private file in the Roamies folder\) and Routines/);
 assert.match(win, /kept in the Windows key store\) and Routines/);
 console.log('about (jobs, skills, connections) tests: passed');
+
+// E2: the About page carries no credits (no maker card, no creator links); licence attribution lives in LICENSE and NOTICE files.
+{
+  const { readFileSync } = await import('node:fs');
+  const panel = readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');
+  assert.ok(!/Made by|Creator of Roamies|skool\.com|kenkaidoesai|ggkenkai|const KEN\b|function maker/.test(panel), 'no credits in the panel');
+  for (const t of [mac, win, linux]) assert.ok(!/By Ken Kai|who made Roamies/.test(t), 'the manual does not describe credits');
+}

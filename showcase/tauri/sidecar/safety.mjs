@@ -145,13 +145,14 @@ export function redactArgs(name, args = {}) {
   // Who a message goes to and what it says: lengths only, never a name, number or the words.
   if (name === 'message_contact') return { ...args, to: len(args.to), text: len(args.text) };
   if (name === 'find_contact') return { ...args, name: len(args.name) };
+  if (name === 'read_messages') return { ...args, contact: len(args.contact) };
   return args;
 }
 
 /** A tool's result as it may appear in a log: what comes back from Contacts (names, numbers) and the clipboard is never written, only its size. */
 export function redactResult(name, result) {
   const s = typeof result === 'string' ? result : JSON.stringify(result ?? '');
-  return ['find_contact', 'message_contact', 'read_clipboard'].includes(name) ? `[${s.length} chars]` : result;
+  return ['find_contact', 'message_contact', 'read_messages', 'read_clipboard'].includes(name) ? `[${s.length} chars]` : result;
 }
 
 /** read_file / list_files / search_files. Returns { level, reason, path }. */
