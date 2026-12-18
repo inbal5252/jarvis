@@ -17,12 +17,12 @@ const NAME = /^[a-z0-9-]{1,40}$/;
 export const runInput = (cmd, args, input = '', timeout = 15000) => new Promise((res) => {
   let p;
   try { p = spawn(cmd, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return res({ code: -1, stdout: '', stderr: String(e) }); }
-  let stdout = '', stderr = '';
-  const t = setTimeout(() => p.kill(), timeout);
+  let stdout = '', stderr = '', timedOut = false;
+  const t = setTimeout(() => { timedOut = true; p.kill(); }, timeout);
   p.stdout.on('data', (d) => { stdout += d; });
   p.stderr.on('data', (d) => { stderr += d; });
   p.on('error', (e) => { clearTimeout(t); res({ code: -1, stdout, stderr: String(e) }); });
-  p.on('close', (code) => { clearTimeout(t); res({ code, stdout, stderr }); });
+  p.on('close', (code) => { clearTimeout(t); res(timedOut ? { code, stdout, stderr, timedOut } : { code, stdout, stderr }); });
   p.stdin.on('error', () => {});
   p.stdin.end(input);
 });

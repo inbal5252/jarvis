@@ -38,11 +38,20 @@ export function createMessageSender({ exec = runInput, platform = process.platfo
     if (!['iMessage', 'SMS'].includes(service)) return { sent: false, reason: 'Only iMessage, or SMS when asked, is allowed here.' };
     if (!address || !text) return { sent: false, reason: 'There was no address or text to send.' };
     const r = await exec('osascript', SEND_SCRIPT.flatMap((l) => ['-e', l]).concat(['--', address, text, service]), '', 30_000);
+    if (r.timedOut) return { sent: false, unconfirmed: true, reason: "Messages didn't answer in time, so I can't tell whether it was sent." };
     if (r.code === 0) return { sent: true };
     if (/-1743|not authori[sz]ed|not allowed/i.test(r.stderr)) return { sent: false, reason: "I'm not allowed to control Messages yet. In System Settings, Privacy & Security, Automation, switch Messages on for Jarvis." };
     if (/-1728|Can't get/i.test(r.stderr)) return { sent: false, reason: service === 'SMS' ? 'is not reachable by SMS (Text Message Forwarding on the iPhone may be off)' : NOT_REACHABLE };
     return { sent: false, reason: "Messages couldn't send it." };
   };
+}
+
+/** ONE outcome, first, in every message_contact result, so what he says can't contradict it (E7): SENT, SENT NOT CONFIRMED or NOT SENT. */
+export function outcomeOf(text) {
+  const t = String(text ?? '');
+  const kind = /^Messages accepted it for |^I pressed send in WhatsApp: the message shows/.test(t) ? 'SENT'
+    : /not confirmed sent|could not confirm it was sent/i.test(t) ? 'SENT NOT CONFIRMED' : 'NOT SENT';
+  return `Outcome: ${kind}. ${t}\nSay only this outcome in one short sentence; do not add an apology or promise anything else.`;
 }
 
 /** The WhatsApp Desktop deep link: digits-only phone, URL-encoded text. */
@@ -157,7 +166,7 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
       : `I typed it and pressed Return in WhatsApp, but I could not confirm it was sent (typed, not confirmed sent).`;
   }
 
-  return [
+  const tools = [
     {
       name: 'find_contact',
       description: 'Look up a contact (read-only, max 5): name, numbers, emails. "me" is Inbal\'s own card. Never invent a number.',
@@ -172,7 +181,12 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
       description: 'Text a contact, or "me", by iMessage (channel whatsapp: WhatsApp Desktop; sms only if asked). Shows name and number, asks once. Not for Instinct.',
       parameters: z.object({ to: z.string().min(1).max(80), text: z.string().min(1).max(MAX_TEXT), channel: z.enum(['imessage', 'whatsapp', 'sms']).optional() }),
       executionMode: 'sequential', timeoutMs: 2 * 60_000,
-      execute: async ({ to, text, channel = 'imessage' }, ctx) => {
+      execute: async (args, ctx) => outcomeOf(await sendOne(args, ctx)),
+    },
+  ];
+  async function sendOne({ to, text, channel = 'imessage' }, ctx) {
+    {
+      {
         text = String(text).trim();
         if (!text) return 'There was no text to send.';
         if (text.length > MAX_TEXT) return `That message is longer than ${MAX_TEXT} characters, more than I can show you in full to approve. Shorten it or send it in parts. Nothing was sent.`;
@@ -185,10 +199,12 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
         const via = channel === 'sms' ? 'SMS' : 'iMessage';
         if (!(await approve(`Text ${label}${rec.me ? '' : ` (${rec.address})`} by ${via}: "${text}"?`, ctx))) return `${userName} did not say yes, so I did not send it.`;
         const r = await send({ address: rec.address, text, service: via });
+        if (r.unconfirmed) return `Messages didn't answer in time, so I can't tell whether it reached ${label} (typed, not confirmed sent). Look in Messages before sending it again.`;
         if (!r.sent) return `Not sent to ${label}: ${r.reason}${channel === 'imessage' && r.reason === NOT_REACHABLE ? '. I did not fall back to SMS; say so if you want that.' : ''}`;
         sentAt.push(now());
         return `Messages accepted it for ${label} by ${via}. I can't see whether it was delivered or read.`;
-      },
-    },
-  ];
+      }
+    }
+  }
+  return tools;
 }

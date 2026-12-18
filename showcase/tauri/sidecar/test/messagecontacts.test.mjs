@@ -202,3 +202,26 @@ console.log('contacts and message_contact: passed');
   assert.match(asked[0].placeholder, /: "hello"\?$/); assert.equal(sentMsgs.at(-1).text, 'hello');
 }
 console.log('approval shows the full text: passed');
+
+// ---- E6/E7: ONE verified outcome per send, and honest timeouts
+{
+  const mkT = (send, contacts = fake) => Object.fromEntries(createMessageTools({ z, ask: async () => 'Allow', isYes, userName: 'Inbal', contacts, send, whatsapp: async () => ({ ok: true }), screen: null }).map((t) => [t.name, t]));
+  const out = (r) => /^Outcome: (SENT NOT CONFIRMED|SENT|NOT SENT)\./.exec(r)?.[1];
+  assert.equal(out(await mkT(async () => ({ sent: true })).message_contact.execute({ to: 'Dana', text: 'Hi' })), 'SENT');
+  assert.equal(out(await mkT(async () => ({ sent: false, reason: "Messages couldn't send it." })).message_contact.execute({ to: 'Dana', text: 'Hi' })), 'NOT SENT');
+  assert.equal(out(await mkT(async () => ({ sent: false, unconfirmed: true, reason: 'timeout' })).message_contact.execute({ to: 'Dana', text: 'Hi' })), 'SENT NOT CONFIRMED');
+  assert.equal(out(await mkT(async () => ({ sent: true })).message_contact.execute({ to: 'Nobody At All', text: 'Hi' })), 'NOT SENT', 'no such contact: not sent');
+  const r = await mkT(async () => ({ sent: true })).message_contact.execute({ to: 'Dana', text: 'Hi' });
+  assert.match(r, /Say only this outcome/i);
+  // a send that hangs past the 30 s limit may still have gone: it is "sent, not confirmed", never "could not send"
+  const hang = createMessageSender({ exec: async () => ({ code: null, stdout: '', stderr: '', timedOut: true }), platform: 'darwin' });
+  assert.deepEqual(await hang({ address: '+15550100101', text: 'x', service: 'iMessage' }), { sent: false, unconfirmed: true, reason: "Messages didn't answer in time, so I can't tell whether it was sent." });
+  // Contacts that is slow the first time: one retry, then an honest "took too long", never "exit null"
+  let n = 0;
+  const slow = createContacts({ exec: async () => (++n === 1 ? { code: null, stdout: '', stderr: '', timedOut: true } : { code: 0, stdout: JSON.stringify([person('Dana Levi', '+15550100101')]), stderr: '' }), platform: 'darwin' });
+  assert.equal((await slow.find('Dana')).ok, true); assert.equal(n, 2, 'it asked again once');
+  n = -5;
+  const dead = await createContacts({ exec: async () => { n++; return { code: null, stdout: '', stderr: '', timedOut: true }; }, platform: 'darwin' }).find('Dana');
+  assert.equal(dead.ok, false); assert.match(dead.reason, /took too long/); assert.doesNotMatch(dead.reason, /exit null/); assert.equal(n, -3, 'only two tries');
+}
+console.log('message outcomes and timeouts: passed');

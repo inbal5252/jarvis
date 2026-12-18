@@ -497,7 +497,7 @@ export class GeminiLive {
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, tailStart = 0, searched = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
+      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
@@ -633,6 +633,7 @@ export class GeminiLive {
             if (SHOT_TOOLS.has(c.name)) { c.group.shotsDone++; if (!it.r.isError) { shotDone = true; staleLook = false; } }
             else if (it.r.isError && STALE_LOOK.test(String(it.r.text ?? ''))) staleLook = true; // it acted on an old picture: look again once
             if (!it.r.isError && !SCREEN_TOOLS.has(c.name) && !SHOT_TOOLS.has(c.name) && !NEUTRAL_TOOLS.has(c.name)) acted = true;
+            if (c.name === 'message_contact') msgOutcome = /^Outcome: (SENT NOT CONFIRMED|SENT|NOT SENT)\./.exec(String(it.r.text ?? ''))?.[1] ?? msgOutcome;
             tailStart = held.length + transcript.length + modelText.length + 2; // what he says from here on is after this tool
             if (TYPING_TOOLS.has(c.name) && c.typed?.length) {
               if (it.r.isError) { markFailed(c); it.r = { ...it.r, text: `${it.r.text}
@@ -694,7 +695,15 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
               }
               // He said he would do something and nothing was done after that (also when another tool ran earlier in the turn): up to two nudges, then he is told it was not done.
               const tail = said.slice(Math.min(tailStart, said.length)), scheduled = [...called].some((n) => SCHEDULING_TOOLS.has(n));
-              if (nudges < 2 && promisesAction(tail, { scheduled })) {
+              // A message tool already answered with its one outcome: "I will send him a message" after it is narration, not a broken promise.
+              // He is told the outcome once; nothing here adds an apology of its own (E7: "I wasn't able to do that" after a message that was sent).
+              if (msgOutcome && !msgNoted && promisesAction(tail, { scheduled })) {
+                msgNoted = true;
+                this.log('live_guard', { kind: 'message_outcome', outcome: msgOutcome });
+                sendNote(`[system note: the message tool already answered: ${msgOutcome}. Say only that, in one short sentence. Do not promise to send it, do not apologise for anything else.]`);
+                continue;
+              }
+              if (nudges < 2 && !msgOutcome && promisesAction(tail, { scheduled })) {
                 nudges++;
                 this.log('live_guard', { kind: 'nudge', n: nudges, screenIntent: intent });
                 sendNote(nudges === 1 ? '[system note: you said you would do something but called no tool after that. Call the tool now, or say plainly that you cannot.]' : '[system note: you still did nothing. Say in one short sentence that you could not do it and why, and what he can do instead. Do not promise it again.]');
@@ -707,7 +716,7 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
                 sendNote('[system note: no tool ran for that; do not say you did it. Say plainly that you have not done it yet, or call the tool now.]');
                 continue;
               }
-              if (nudges >= 2 && promisesAction(tail, { scheduled })) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I wasn't able to do that." }; }
+              if (nudges >= 2 && !msgOutcome && promisesAction(tail, { scheduled })) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I wasn't able to do that." }; }
             }
             if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got });
             diag.ended = 'end';
