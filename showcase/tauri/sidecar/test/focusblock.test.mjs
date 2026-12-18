@@ -141,6 +141,18 @@ assert.match(body('async function remindTick(', 'function reminderRetry('), /foc
 assert.match(body('function enqueue(', '// The welcome tour'), /focusRoute\(text/, 'the phrase route is before the model');
 assert.match(body('function liveHeardHook(', 'tools.push(...agents.tools)'), /focusRoute\(h/);
 assert.match(body('function startFocus(', 'function stopFocus('), /focusQuiet\.start\(/);
+// E10: the same start twice in a row (tool, then the phrase route or the model again) is one block and the answer is its true state
+assert.match(body('function startFocus(', 'function endFocus('), /focusQuiet\.repeatOf\(/, 'a repeated start reports the running block');
+{
+  const m = mk(); m.start({ minutes: 25, task: '' });
+  const r1 = m.repeatOf({ minutes: 25, task: '' });
+  assert.ok(r1 && r1.minutes === 25, 'the same block started a moment ago is a repeat');
+  assert.equal(m.repeatOf({ minutes: 40, task: '' }), null, 'a different length is a change, not a repeat');
+  assert.equal(m.repeatOf({ minutes: 25, task: 'thesis' }), null, 'a different task is a change');
+  assert.equal(m.repeatOf({ minutes: 25, task: '', source: 'calendar' }), null, 'a calendar start never counts as a repeat');
+  t += 61_000;
+  assert.equal(m.repeatOf({ minutes: 25, task: '' }), null, 'after a minute it is a new request');
+}
 assert.match(body('function endFocus(', 'function announceFocus('), /focusQuiet\.end\(/);
 assert.match(body('function stopFocus(', 'async function focusTick('), /endFocus\('early'\)/);
 
@@ -172,7 +184,7 @@ assert.equal(ist.get().state, 'idle');
 assert.equal(seen.at(-1).focus, 'Focus · 30 min left', 'emitted so the overlay can show it');
 ist.focus('');
 assert.equal('focus' in ist.get(), false);
-assert.match(fs.readFileSync(new URL('../../../roamies/host.js', import.meta.url), 'utf8'), /m\.focus/, 'the overlay shows it');
+assert.match(fs.readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8'), /state\.interaction/, 'the panel shows it (the overlay bottom bar is gone, E1)');
 
 // ---- reminders in a block: only an important one rings; the others stay due
 const os = await import('node:os'), path = await import('node:path');

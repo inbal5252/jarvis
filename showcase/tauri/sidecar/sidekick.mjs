@@ -2886,12 +2886,15 @@ function armFocus(q) {
   istate('focus', focusQuiet.label());
 }
 function startFocus(minutes, task, { source = 'voice', until, eventId } = {}) {
+  // The same start again within a minute (the tool and the phrase route both heard it): nothing restarts, and the answer is the true state.
+  const again = focusQuiet.repeatOf({ minutes, task, source });
+  if (again) return `Focus block is already running: ${again.minutes} minutes, until ${fmtWhen(again.until)}. Nothing changed and there was no error; say it is on.`;
   const q = focusQuiet.start({ minutes, task, source, until, eventId });
   armFocus(q);
   logLine('focus', { start: q.minutes, source });
   agentStale = true; menu();
   const nudge = HANDS_OK ? ` I'll check in if they drift to: ${distractionList().slice(0, 8).join(', ')}${distractionList().length > 8 ? ' and more' : ''}.` : '';
-  return `Focus block started: ${q.minutes} minutes, until ${fmtWhen(q.until)}. Suggestions and notifications are held until it ends.${nudge}`;
+  return `Focus block started: ${q.minutes} minutes, until ${fmtWhen(q.until)}. Suggestions and notifications are held until it ends.${nudge} Say in one short sentence that it is on.`;
 }
 // Ends the block (why: 'early' | 'time' | 'expired'): the nudging stops, the pill clears, held notices are released. → { line, held, minutes, queue, drifts } or null when none ran.
 function endFocus(why = 'early') {
