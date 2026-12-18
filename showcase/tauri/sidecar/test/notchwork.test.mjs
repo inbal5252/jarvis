@@ -123,6 +123,30 @@ assert.equal(R.notch.active, true); assert.equal(label.textContent.startsWith('S
 tick(20_000); frames();
 assert.match(label.textContent, /^Step 2 of 3: Write the essay · 1m \d\ds$/);
 
+// E3: the pill fades after ~7 s with no new step (clock injected), comes back on a new step / question / end / error, never hides an approval or an error
+R.notch.close(true); flush(); tick(1000);
+R.notch.work('Step 1 of 3: Open Google Docs', 'mission');
+assert.ok(!capsule.classList.contains('idle'), 'visible when a step starts');
+tick(5000); frames(); assert.ok(!capsule.classList.contains('idle'), 'still visible at 5 s');
+tick(3000); frames(); assert.ok(capsule.classList.contains('idle'), 'faded after ~8 s with no new step');
+assert.equal(R.notch.active, true, 'faded, not closed: the mission is still on');
+R.notch.work('Step 2 of 3: Write the essay', 'mission');
+assert.ok(!capsule.classList.contains('idle'), 'a new step brings it back');
+tick(9000); frames(); assert.ok(capsule.classList.contains('idle'));
+R.notch.prompt('Send it?', ['Allow', "Don't allow"], noop);
+assert.ok(!capsule.classList.contains('idle'), 'a question brings it back');
+tick(20_000); frames(); assert.ok(!capsule.classList.contains('idle'), 'an approval is never hidden');
+R.notch.close(true); flush(); tick(1000);
+R.notch.work('Step 3 of 3: Save', 'mission'); tick(9000); frames(); assert.ok(capsule.classList.contains('idle'));
+R.notch.workEnd('mission', { status: 'failed', text: 'It did not work out.' }); flush();
+assert.ok(!capsule.classList.contains('idle'), 'an error is shown');
+tick(60_000); frames(); assert.ok(!capsule.classList.contains('idle'), 'an error is never hidden');
+R.notch.close(true); flush(); tick(1000);
+R.notch.work('Step 1 of 1: x', 'mission'); tick(9000); frames(); assert.ok(capsule.classList.contains('idle'));
+R.notch.workEnd('mission', { status: 'done', checked: true, text: 'All good.' }); flush();
+assert.ok(!capsule.classList.contains('idle'), 'the end brings it back');
+R.notch.close(true); flush(); tick(1000);
+
 // the end, honestly worded
 const end = (o) => { R.notch.workEnd('mission', o); flush(); };
 end({ status: 'failed', text: 'The mission "write an essay" did not work out. Got stuck (nothing happened for 3 minutes) so I stopped.' });

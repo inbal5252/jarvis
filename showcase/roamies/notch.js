@@ -31,6 +31,8 @@
   const DROP_ROW = 40, GAP = 15;
   // The widest the status gets before it ends in …: a long tool line used to stretch the pill to ~600px.
   const STATUS_MAX = 240;
+  // A mission's step label fades out after this long with no new step (an approval or an error never does).
+  const IDLE_FADE_MS = 7000;
   // Rating and thanks icons (drawn as CSS masks in the text's colour).
   const UP = '<path d="M5 7.2V13H3.2a.7.7 0 0 1-.7-.7V7.9a.7.7 0 0 1 .7-.7H5Zm0 0 2.6-4.4c.8 0 1.5.7 1.4 1.5L8.7 6.6h3.6c.9 0 1.5.8 1.3 1.6l-1 4a1.2 1.2 0 0 1-1.2.9H5"/>';
   const DOWN = '<path d="M11 8.8V3h1.8c.4 0 .7.3.7.7v4.4c0 .4-.3.7-.7.7H11Zm0 0-2.6 4.4c-.8 0-1.5-.7-1.4-1.5l.3-2.3H3.7c-.9 0-1.5-.8-1.3-1.6l1-4A1.2 1.2 0 0 1 4.6 3H11"/>';
@@ -95,6 +97,8 @@
 /* The skin: light blooming in from both ends, and on the drop pill a glassy top highlight. */
 .nc-skin { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .3s ease .14s; }
 .nc.compact .nc-skin, .nc.full .nc-skin { opacity: 1; }
+.nc.idle { opacity: 0; transition: opacity .7s ease; pointer-events: none; }
+.nc.idle:hover { opacity: 1; }
 .nc.closing .nc-skin { opacity: 0; transition: opacity .12s ease; }
 /* Notch style: the light fills the whole outline, the flares where it meets the top edge included (the skin reaches
    over them and is cut to the outline: flares, sides, rounded bottom corners). Above the flares' own black. */
@@ -371,8 +375,10 @@
     const s = Math.floor(ms / 1000), m = Math.floor(s / 60);
     return `${label} · ${m ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`}`;
   };
+  const wake = () => { st.actAt = performance.now(); el.classList.remove('idle'); };
   const setMode = (m, words = '') => {
     if (st.mode === m && label.textContent === words) return;
+    if (st.mode !== m) wake();
     if (m !== 'tool') st.shown = null;
     st.mode = m;
     el.dataset.mode = m ?? '';
@@ -609,6 +615,10 @@
       if (talking || st.hover) st.lingerAt = now;
       else if (now - st.lingerAt > st.linger) settle();
     }
+    // Fade a step label that has had nothing new for a while; anything but a plain step label stays up.
+    if (st.open && st.mode === 'tool' && !st.prompt && !st.hover && !st.lingerAt && !st.text) {
+      if (now - (st.actAt ?? now) > IDLE_FADE_MS) el.classList.add('idle');
+    } else if (el.classList.contains('idle')) el.classList.remove('idle');
     // A job that runs a while counts the seconds on its label, so it can be told from a hang.
     if (st.shown && st.mode === 'tool' && st.open) {
       const text = R.workLabel(st.shown.label, performance.now() - st.shown.since);
@@ -846,14 +856,14 @@
       const text = String(words || 'Working').replace(/\s+/g, ' ').trim().slice(0, 90) || 'Working';
       if (owner === 'mission') {
         const showing = !!st.mission && st.shown === st.mission && st.open && !closing() && st.mode === 'tool'; // already on show: keep it current
-        if (!st.mission || st.mission.label !== text) st.mission = { label: text, since: performance.now() };
+        if (!st.mission || st.mission.label !== text) { st.mission = { label: text, since: performance.now() }; wake(); }
         if (showing || !turnActive()) showMission();
         return;
       }
       if (st.prompt) return;
       if (closing() || st.lingerAt) fresh();
       st.lingerAt = 0;
-      if (!st.work || st.work.label !== text) st.work = { label: text, since: performance.now() };
+      if (!st.work || st.work.label !== text) { st.work = { label: text, since: performance.now() }; wake(); }
       st.shown = st.work;
       setMode('tool', R.workLabel(text, performance.now() - st.work.since));
       show();
