@@ -76,6 +76,7 @@ import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL,
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity, describe as describeTool } from './activity.mjs';
+import { createTaskCard } from './taskcard.mjs';
 import { statusFor } from './statusline.mjs';
 import { createConnWatch } from './connwatch.mjs';
 import { createInteractionState } from './interactionstate.mjs';
@@ -1549,6 +1550,7 @@ function commitmentsText() {
 // The conversation lives in `session` (saved to ~/Roamies/Data/sessions). The Agent is rebuilt from it
 // whenever settings change, so switching model or toggling a setting never loses the conversation.
 let agent = null, controller = null, busy = false, quiet = false, running = Promise.resolve();
+const taskCard = createTaskCard();
 const activity = createActivity({ keep: () => config.recentActivity !== false });
 // Rebuild the agent (same conversation) before the next message. Rarely needed now: memory and settings
 // reach the model through the live section, which is refreshed before every call.
@@ -2390,11 +2392,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         toolNames.set(e.toolCallId, e.name);
         if (process.env.ROAMIES_USAGE) { toolT.set(e.toolCallId, Date.now()); console.error(`[tool] ${e.name} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`); }
         ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}), label: statusFor(e.name, e.args ?? {}) } });
-        if (activity.start(e.toolCallId, e.name, e.args ?? {})) panel();
+        { const a = activity.start(e.toolCallId, e.name, e.args ?? {}), c = taskCard.start(e.toolCallId, e.name, e.args ?? {}, text === AUDIO_TURN_TEXT ? '' : text); if (a || c) panel(); }
       } else if (e.type === 'tool_call_end') {
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
-        activity.end(e.toolCallId, e.isError); panel(); istate('toolEnd', e.toolCallId);
+        activity.end(e.toolCallId, e.isError); taskCard.end(e.toolCallId, e.isError, e.result); panel(); istate('toolEnd', e.toolCallId);
         logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ...(e.isError ? { tool: toolNames.get(e.toolCallId), class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(redactResult(toolNames.get(e.toolCallId), e.result) ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
         logCurrent(e.isError ? 'error' : 'result', { tool: toolNames.get(e.toolCallId), ...(e.isError ? { class: errorClass(e.result) } : {}), ms: e.durationMs, result: String(redactResult(toolNames.get(e.toolCallId), e.result) ?? '').replace(/\s+/g, ' ').slice(0, 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
@@ -2473,6 +2475,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
     // CapCut") on every later request, with their own tags queued behind it.
+    if (taskCard.finish({ stopped: controller.signal.aborted })) panel();
     for (const id of activity.stopped()) { ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } }); istate('toolEnd', id); }
     if (liveOut) saveLiveTurn(rec, text === AUDIO_TURN_TEXT ? '' : text);
     syncSession();
@@ -3224,7 +3227,7 @@ function panelState() {
         note: !on || !r ? '' : !r.ok ? downNote(x, r.reason) : r.models.length ? '' : noModelsNote(x, r.all, true) };
     }),
     loggingIn,
-    recent: activity.recent, recentActivity: config.recentActivity !== false,
+    card: taskCard.state(), recent: activity.recent, recentActivity: config.recentActivity !== false,
     usage: today.requests ? today : null,
     usageHistory: usage.history(14),
     usageTotals: { week: usage.total(7), month: usage.total(30) },

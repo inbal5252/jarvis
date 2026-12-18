@@ -509,6 +509,7 @@
           previewButton(),
           state.coach ? guideButton() : null,
           mac ? null : quick('screen', `Show ${state.name}`, 'show'))),
+      state.card ? taskCard() : null,
       state.recentActivity === false ? null : recentList(),
       usageGroup(),
     ];
@@ -549,6 +550,18 @@
         el('p', { className: 'why', textContent: totals }),
         el('div', { className: 'usage-cards' }, card('Input', tokens(u.input)), card('Output', tokens(u.out)),
           card('Cache hits', tokens(u.cacheRead)), card('Requests', String(u.requests)))));
+  }
+  // The task card: the request, each step with its honest result, elapsed time and the end label.
+  function taskCard() {
+    const c = state.card, secs = Math.max(0, Math.round(c.elapsedMs / 1000));
+    const mark = { done: 'Done', unconfirmed: 'Not confirmed', failed: 'Failed', running: 'Working' };
+    const row = (s) => el('li', { className: `item ${s.status === 'failed' ? 'bad' : 'did'}` },
+      el('span', { className: 'text', dir: 'auto', textContent: s.note && s.status === 'failed' ? `${s.label}: ${s.note}` : s.label }),
+      el('span', { className: 'meta', textContent: mark[s.status] ?? '' }));
+    return el('div', { className: 'feed', id: 'task-card' },
+      el('div', { className: 'ghead' }, el('h2', { textContent: c.title }), el('span', { className: 'meta', textContent: `${secs}s` })),
+      el('ul', { className: 'list', 'aria-label': 'Task steps' }, c.steps.map(row)),
+      el('p', { className: 'why', textContent: c.endLabel ?? (c.current ? `${c.current}…` : 'Working on it…') }));
   }
   function recentList() {
     const row = (r) => el('li', { className: `item ${r.kind}` },
