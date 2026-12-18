@@ -1291,7 +1291,7 @@ tools.push(...createMcpTools({
 }));
 // Gmail, Google Calendar, Spotify (presets over the connections above), music, clipboard, notifications (integrations.mjs).
 tools.push(...createIntegrationTools({
-  z, mcp, ask, isYes, secrets, userName, openUrl: (u) => openUrl(u), allowRemote: true,
+  z, mcp, ask, isYes, secrets, userName, openUrl: (u) => openUrl(u), allowRemote: true, keyStore: MAC ? 'Roamies settings folder' : LINUX ? 'keyring' : 'Windows key store',
   onStage: (label) => { if (label) istate('toolStart', 'connect-stage', label); else istate('toolEnd', 'connect-stage'); },
   onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]),
 }));

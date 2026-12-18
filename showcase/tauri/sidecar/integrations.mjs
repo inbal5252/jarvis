@@ -7,6 +7,7 @@
 import { redactSensitive } from './sensitive.mjs';
 import { checkFact } from './safety.mjs';
 import { runInput } from './secrets.mjs';
+import { APP_TITLES, COMPOSIO_KEY_HEADER, COMPOSIO_NAME, COMPOSIO_URL, TOOLKITS, composioRow, isComposioLink, linkIn, stateIn } from './composio.mjs';
 
 const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose', 'https://www.googleapis.com/auth/gmail.modify'];
 const CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar.calendarlist.readonly', 'https://www.googleapis.com/auth/calendar.events.freebusy', 'https://www.googleapis.com/auth/calendar.events.readonly', 'https://www.googleapis.com/auth/calendar.events'];
@@ -19,6 +20,8 @@ export const PRESETS = {
   spotify: { app: 'spotify', name: 'spotify', title: 'Spotify', url: 'https://mcp-gateway-external-pilot.spotify.net/mcp', google: false },
 };
 export const APPS = Object.keys(PRESETS);
+/** What connect_app accepts: Gmail, Calendar and Drive go through Composio (composio.mjs); Spotify keeps its own connection. */
+export const CONNECT_APPS = ['gmail', 'calendar', 'drive', 'spotify'];
 export const GOOGLE_CLIENT_KEYS = { id: 'integrations-google-client-id', secret: 'integrations-google-client-secret' };
 const isGoogleEntry = (e) => /^https:\/\/(gmail|calendar)mcp\.googleapis\.com\//.test(String(e?.url ?? ''));
 /** For createMcp({ afterRemove }): when the last Gmail/Calendar connection is removed, the shared Google client id and secret go too. */
@@ -191,7 +194,7 @@ export function createClipboardReader({ read = async () => runInput('pbpaste', [
 
 /** connect_app, play_music, read_clipboard, notify. Four tools in all (the prompt budget and Live's declaration limit).
  *  The tool checks use the chat's own seams: ask (approval bubble, also answerable by voice), isYes, openUrl, the secret store. */
-export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = () => {}, userName = 'Inbal', onAdded = null, allowRemote = true, onStage = () => {}, signInWaitMs = 170_000,
+export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = () => {}, userName = 'Inbal', onAdded = null, allowRemote = true, keyStore = 'secret store', onStage = () => {}, signInWaitMs = 170_000,
   music = createMusic(), notify = createNotify(), clipboard = createClipboardReader() }) {
   const GKEY = GOOGLE_CLIENT_KEYS;
   const confirmInstall = async (p, ctx) => isYes(await ask({ placeholder: `Connect ${p.name}? Connect to ${p.url}`, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal));
@@ -220,10 +223,62 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     return s.state === 'ready' ? `${p.title} is connected and signed in.` : `Signed in, but ${p.title} still isn't ready: ${s.reason ?? s.state}.`;
   }
 
+  // ---- Composio: the connection layer for Gmail, Calendar and Drive. The key is typed in the masked box and goes straight to the secret store.
+  const cut = (v, key) => { let t = String(v?.message ?? v ?? ''); if (key) t = t.split(key).join('[key]'); return t.replace(/x-consumer-api-key\W+\S+/gi, 'x-consumer-api-key [key]').replace(/\b(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}\b/g, '[key]').replace(/\s+/g, ' ').slice(0, 200); }; // error text never carries a key (the one just typed, or any long token)
+  async function composioSetup(ctx) {
+    if (!allowRemote) throw new Error('Connections are switched off.');
+    stage('Waiting for your approval');
+    if (!(await confirmInstall({ name: COMPOSIO_NAME, url: COMPOSIO_URL }, ctx))) throw new Error(`${userName} said no, so Composio wasn't connected.`);
+    stage('Waiting for your Composio key');
+    const key = String(await ask({ prompt: `Paste your Composio API key (from connect.composio.dev; kept in your ${keyStore}, never in the chat)`, placeholder: 'Composio key', mask: true }, ctx?.signal) ?? '').trim();
+    if (!key) throw new Error(`${userName} didn't give a Composio key, so nothing was connected. They can get one at connect.composio.dev; then ask me to connect again.`);
+    stage('Connecting Composio');
+    const pr = await mcp.probe({ name: COMPOSIO_NAME, url: COMPOSIO_URL, headers: { [COMPOSIO_KEY_HEADER]: key } }).catch((e) => ({ ok: false, error: cut(e, key) }));
+    if (!pr.ok) throw new Error(`Couldn't connect to Composio: ${plainOAuthError(cut(pr.error ?? 'no answer', key), 'Composio')} Check the key was copied whole. Nothing was saved.`);
+    const r = await mcp.add({ name: COMPOSIO_NAME, url: COMPOSIO_URL, transport: 'http', secretHeaders: { [COMPOSIO_KEY_HEADER]: key } });
+    try { await onAdded?.(COMPOSIO_NAME, { url: COMPOSIO_URL }); } catch {}
+    if (!r?.ok) throw new Error(`Composio is saved but not working: ${plainOAuthError(cut(r?.error ?? 'unknown', key), 'Composio')}`);
+  }
+  const runMeta = async (name, args) => { const t = await mcp.tool(COMPOSIO_NAME, name); return t.execute(args, {}); };
+  async function connectViaComposio(app, ctx) {
+    const title = APP_TITLES[app], toolkit = TOOLKITS[app];
+    const row = (() => { try { return mcp.status().find((x) => x.name === COMPOSIO_NAME) ?? null; } catch { return null; } })();
+    if (!row) await composioSetup(ctx);
+    else if (!row.enabled) return `Composio is switched off in the Connections tab, ${userName}, so I can't connect ${title}.`;
+    else if (row.state !== 'connected') return `Composio isn't working right now (${row.state}${row.error ? `: ${String(row.error).slice(0, 120)}` : ''}), so I can't connect ${title}. I did not change anything.`;
+    stage(`Connecting ${title}`);
+    let got;
+    try { got = await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [toolkit] }); } catch (e) { return `Composio couldn't start the ${title} sign-in: ${cut(e)}. Nothing was changed in your account.`; }
+    if (stateIn(got, toolkit) === 'active') return `${title} is already connected through Composio.`;
+    const url = linkIn(got);
+    if (!url) return `Composio didn't give a sign-in link for ${title}, so I could not connect it. Nothing was changed in your account.`;
+    if (!isComposioLink(url)) return `Composio gave a sign-in link at an address I don't recognise (${(() => { try { return new URL(url).hostname; } catch { return 'unknown'; } })()}), so I did not open it. Nothing was changed in your account.`;
+    try { openUrl(url); } catch { /* the wait below still tells the truth */ }
+    stage('Waiting for you to sign in');
+    let timer, waited;
+    try {
+      waited = await Promise.race([runMeta('COMPOSIO_WAIT_FOR_CONNECTIONS', { toolkits: [toolkit] }), new Promise((r) => { timer = setTimeout(() => r('timeout'), signInWaitMs); })]);
+    } catch (e) { return `I opened the ${title} sign-in, but Composio couldn't confirm it: ${cut(e)}. Nothing was changed in your account until you finish it.`; } finally { clearTimeout(timer); }
+    if (waited === 'timeout') return `${title}'s sign-in did not finish in time, so nothing changed in your account. Ask me to connect ${title} again to retry.`;
+    stage('Checking it works');
+    const st = stateIn(waited, toolkit);
+    if (st === 'active') return `${title} is connected through Composio.`;
+    if (st === 'failed') return `The ${title} sign-in did not work (Composio reported a failure). Nothing was changed in your account. Ask me to try again.`;
+    return `I opened the ${title} sign-in, but I couldn't confirm that it finished. Ask me to check ${title} again once you've signed in.`;
+  }
+
   async function connect({ app, status_only: statusOnly, have_client: haveClient }, ctx) {
     if (!app || statusOnly) {
-      const list = app ? [app] : APPS;
-      return list.map((a) => { const s = appStatus(a, { mcp, userName }); return `- ${s.title} (${s.name}): ${s.state}${s.reason ? ` (${s.reason})` : ''}. ${s.say}`; }).join('\n');
+      const list = app ? [app] : CONNECT_APPS;
+      const c = (() => { try { return mcp.status().find((x) => x.name === COMPOSIO_NAME) ?? null; } catch { return null; } })();
+      const lines = [];
+      if (list.some((a) => TOOLKITS[a])) lines.push(`- Composio (Gmail, Google Calendar, Google Drive): ${c ? (c.enabled ? c.state : 'switched off') : 'not connected'}. ${composioRow(mcp) ? "Connected; I check each app's own sign-in when you ask me to connect it." : c ? "It isn't working right now." : `Not connected yet, ${userName}. Ask me to connect Gmail, Calendar or Drive and I will set it up.`}`);
+      for (const a of list) if (PRESETS[a] && (!TOOLKITS[a] || mcp.has(PRESETS[a].name))) { const s = appStatus(a, { mcp, userName }); lines.push(`- ${s.title} (${s.name}): ${s.state}${s.reason ? ` (${s.reason})` : ''}. ${s.say}`); }
+      return lines.join('\n');
+    }
+    // Gmail, Calendar and Drive: Composio, unless the user already has a Google connection of their own for that app (the old way keeps working).
+    if (TOOLKITS[app] && !(PRESETS[app] && mcp.has(PRESETS[app].name)) && !haveClient) {
+      try { return await connectViaComposio(app, ctx); } finally { stage(null); }
     }
     const p = PRESETS[app];
     stage(`Connecting ${p.title}`);
@@ -259,8 +314,8 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
   return [
     {
       name: 'connect_app',
-      description: `Gmail, Google Calendar or Spotify (never web-search for them). No app: each one's status. With app: connects or signs in. Google without a Cloud client returns setup steps; once he has it, call with have_client true.`,
-      parameters: z.object({ app: z.enum(['gmail', 'calendar', 'spotify']).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
+      description: `Gmail, Google Calendar, Google Drive or Spotify (never web-search for them). Google apps connect through Composio: the first time it asks for his Composio key in a private box, then opens a sign-in page and waits. No app: each one's status. Afterwards use them with connection_tools and use_connection on "composio" (COMPOSIO_SEARCH_TOOLS first).`,
+      parameters: z.object({ app: z.enum(CONNECT_APPS).optional(), status_only: z.boolean().optional(), have_client: z.boolean().optional() }),
       timeoutMs: 5 * 60_000, executionMode: 'sequential',
       execute: async (args, ctx) => { try { return await connect(args, ctx); } finally { stage(null); } },
     },
