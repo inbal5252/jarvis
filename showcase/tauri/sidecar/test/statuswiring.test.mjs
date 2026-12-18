@@ -23,4 +23,14 @@ assert.match(sk, /onDown: \(text, kind\) => tellLiveDown\(text, kind\)/);
 assert.match(sk, /if \(kind === 'offline'\) connWatch\.start\(\)/, 'only a network failure starts the watch: a rejected key never says the connection is back');
 assert.match(sk, /onSilent: \(\) => ui\(\{ kind: 'agent', e: \{ type: 'take_silent' \} \}\)/, 'a silent take clears the capsule');
 assert.match(sk, /const w = missions\.snapshot\(\); if \(w\) ui\(\{ kind: 'work', \.\.\.w \}\)/, 'ui_ready always sends the snapshot (a reset when there is no mission)');
+// E5: the unclear branch runs in the catch, where the try's `turn` is out of scope: logging it threw a ReferenceError before
+// the apology was spoken, so the pill closed in silence (log 2026-12-17 15:54: "error prompt ReferenceError: turn is not defined").
+{
+  const i = sk.indexOf("err.kind === 'unclear'"), j = sk.indexOf('} finally {', i);
+  const branch = sk.slice(i, j);
+  assert.ok(!/live_unclear', \{ turn \}/.test(branch), 'the catch must not use the try-scoped `turn`');
+  assert.match(branch, /live_unclear', \{ turn: requestNo \}/);
+  assert.ok(branch.indexOf("speakLine(\"I didn't catch that") < branch.indexOf("live_unclear"), 'he says it again before anything that could throw');
+  assert.ok(branch.indexOf("speakLine(\"I didn't catch that") < branch.indexOf("type: 'done', quiet: true"), 'the pill clears only after the line is said');
+}
 console.log('statuswiring ok');
