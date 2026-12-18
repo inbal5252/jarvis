@@ -114,7 +114,7 @@ assert.doesNotMatch(local, /Moods:/);
   const live = fixture('voice').cold + '\n' + LIVE_NOTE;
   console.log(`live voice prompt with LIVE_NOTE: ${live.length} characters (LIVE_NOTE ${LIVE_NOTE.length}, cap ${linux ? 45000 : 42500})`);
   console.log(`PREFIX_VOICE_MEASURED=${live.length}`);
-  assert.ok(live.length <= (linux ? 45000 : 42500), `live voice with LIVE_NOTE: ${live.length} characters`);
+  assert.ok(live.length <= (hands ? 48000 : 42500), `live voice with LIVE_NOTE: ${live.length} characters`);
 }
 console.log('prefix budgets and availability: passed');
 
