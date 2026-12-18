@@ -597,3 +597,17 @@ export async function markRead(id, now = Date.now()) {
   if (c.unread) { delete c.unread; c.updatedAt = now; await saveMemory(); } // updatedAt: a synced copy that is still unread loses to this one
   return { ...c };
 }
+
+/** A reminder that is not a commitment of the store's own (a scheduled reminder, a bill deadline) went off: it is kept on the list as done and
+ *  'not yet read', so it is there until he opens or asks for it. → the record. */
+export async function addFiredNotice(text, now = Date.now()) {
+  const c = { id: newId('c'), text: String(text).replace(/\s+/g, ' ').trim().slice(0, 200), due: now, createdAt: now, status: 'done', doneAt: now, remindedAt: now, kind: 'reminder', unread: true, firedAt: now };
+  loadMemory().commitments.push(c);
+  const old = memory.commitments.filter((x) => x.status !== 'open' && x.unread !== true);
+  if (memory.commitments.length > 200) {
+    const drop = new Set(old.sort((a, b) => (a.doneAt ?? a.createdAt) - (b.doneAt ?? b.createdAt)).slice(0, memory.commitments.length - 200).map((x) => x.id));
+    memory.commitments = memory.commitments.filter((x) => !drop.has(x.id));
+  }
+  await saveMemory();
+  return { ...c };
+}

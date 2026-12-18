@@ -45,4 +45,10 @@ await S.takeDueReminders(now);
 assert.equal(S.unreadReminders().some((x) => x.id === rep.id), true);
 const raw = JSON.parse(fs.readFileSync(path.join(S.DIR, 'memory.json'), 'utf8'));
 assert.ok(raw.commitments.every((x) => x.unread === undefined || x.unread === true), 'only true is ever stored');
+// a reminder with no commitment behind it (a scheduled reminder, a bill deadline) is recorded as done + unread, and is read the same way
+const note = await S.addFiredNotice('  Pay the\n rent  ', now);
+assert.equal(note.text, 'Pay the rent'); assert.equal(note.status, 'done'); assert.equal(note.unread, true);
+assert.ok([...S.listItems(now).today, ...S.listItems(now).later].some((i) => i.id === note.id && i.unread && i.done));
+assert.equal(S.openCommitments().some((c) => c.id === note.id), false, 'not an open commitment');
+await S.markRead(note.id); assert.equal(S.unreadReminders().some((x) => x.id === note.id), false);
 console.log('reminder unread tests: passed');
