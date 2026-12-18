@@ -128,7 +128,7 @@ const sizes = (ev) => ev.filter((e) => e.type === 'audio').map((e) => e.pcm.leng
   assert.match(noteOf(notes[1]), /you still did nothing\. Say in one short sentence that you could not do it/);
   assert.deepEqual(logs.filter(([k]) => k === 'live_guard').map(([, d]) => d.kind), ['nudge', 'nudge', 'promise_unkept']);
   assert.match(texts(ev), /I wasn't able to do that/, 'a promise nothing kept is never left silent');
-  assert.equal(texts(ev), "Let me search for that.I'll open it now.I'll open it now. I wasn't able to do that.");
+  assert.equal(texts(ev), "Let me search for that.I'll open it now.I'll open it now. I haven't started anything. I wasn't able to do that.");
   s.close();
 }
 

@@ -74,7 +74,7 @@ export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-
 export const shellFor = (command, platform = process.platform, env = process.env) => (platform === 'win32'
   ? ['cmd.exe', ['/d', '/s', '/c', `"${command}"`], { windowsVerbatimArguments: true }]
   : [env.SHELL || (platform === 'linux' ? '/bin/bash' : '/bin/zsh'), ['-lc', command], {}]);
-const NOT_CHECKED = 'ran; the effect was not checked';
+const NOT_CHECKED = 'ran; not confirmed, the effect was not checked';
 const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : 'this computer';
 const LINUX = process.platform === 'linux';
 // A Wayland session hides the pointer and clicks in other apps, so a drawing can't wait for them (platform.mjs).

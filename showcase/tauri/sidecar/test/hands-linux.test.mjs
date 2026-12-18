@@ -89,9 +89,9 @@ assert.deepEqual(JSON.parse(calls().find((c) => c[0] === 'act')[1]).steps, [{ do
 // A click is only posted, never checked: the result says so instead of a bare success, and an empty list is not "done".
 {
   const clicked = await tool('act_in_app').execute({ target: 'Zen', steps: [{ do: 'click', text: 'Send' }] }, ctx);
-  assert.equal(clicked, 'In Zen: clicked "Send" (ran; the effect was not checked).');
+  assert.equal(clicked, 'In Zen: clicked "Send" (ran; not confirmed, the effect was not checked).');
   const none = await tool('act_in_app').execute({ target: 'Zen', steps: [{ do: 'noop' }] }, ctx);
-  assert.equal(none, 'In Zen: ran; the effect was not checked.');
+  assert.equal(none, 'In Zen: ran; not confirmed, the effect was not checked.');
   assert.doesNotMatch(none, /\bdone\b/);
 }
 // open hands the link to the system and says only that.

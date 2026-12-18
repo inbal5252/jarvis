@@ -90,6 +90,7 @@ const sleepless = (t) => { t?.unref?.(); return t; };
 /** Tools that look at his screen (or the camera): until one has run this turn, what the model says about the screen is a guess.
  * get_context is not one: it names the app and window, not what is in them. */
 export const SCREEN_TOOLS = new Set(['take_screenshot', 'read_window', 'desktop_snapshot', 'look', 'see_photo']);
+const UNCONF_TOOLS = new Set(['act_in_app', 'type_in_window', 'window_control', 'pointer_drag', 'focus_app', 'write_in_docs', 'play_music', 'open']);
 const NEUTRAL_TOOLS = new Set(['get_context']); // neither a look nor an action: it does not end the hold on a screen question
 
 /** Tools that take a fresh picture of the screen. */
@@ -157,7 +158,7 @@ export function announcesLook(transcript) {
   const t = norm(transcript);
   return !!t && (LOOK_VERBS.test(t) || CHECK_VERBS.test(t) || IM_LOOKING.test(t) || NOW_LOOKING.test(t) || (WAIT_WORDS.test(t) && /\b(screen|display|window|look at|take a look)\b/.test(t)));
 }
-const ACTION_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(search|look up|look into|look for|see what|open|find|send|create|write|run|play|book|schedule|draft|click|type|launch|pull up|fetch|remind|save|delete|move|call|text|email|enter|paste|fill(?: in)?|press|hit|tap|select|choose|input|quit|close)\\b|\\bi'?m (looking (into|up|for)|searching|working on)\\b`);
+const ACTION_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(search|look up|look into|look for|see what|open|find|send|create|write|run|play|book|schedule|draft|click|type|launch|pull up|fetch|remind|save|delete|move|call|text|email|enter|paste|fill(?: in)?|press|hit|tap|select|choose|input|quit|close|work on|get started on|take care of|handle)\\b|\\bi'?m (looking (into|up|for)|searching|working on)\\b`);
 /** True when the model says it will do something (not look at the screen). */
 export function announcesAction(transcript) { const t = norm(transcript); return !!t && !announcesLook(t) && ACTION_VERBS.test(t); }
 const CONDITIONAL = /\b(if you|once you|when you|whenever you|after you|should you|want me to|would you like|shall i|do you want)\b/;
@@ -174,6 +175,12 @@ export function promisesAction(transcript, { scheduled = false } = {}) {
 // Past-tense claims of something he did on the Mac ("I clicked it", "I've sent it"): only true when a tool did it.
 const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed)';
 const CLAIM_DID = new RegExp(`\\bi(?:'ve| have)? (?:just |already |now |successfully )?${DID_VERBS}\\b|\\bi (?:just |already |now )?followed (?:the|that|this) link\\b`);
+// "Done" claims about an outcome (clicked, pressed play, it's playing, done): only true after a check.
+const CLAIM_OUTCOME = /\b(i(?:'ve| have)? (?:just |already |now |successfully )?(?:clicked|pressed|tapped|selected|played|started|opened|typed|sent)|i did it|it'?s done|all done|done|now playing|it'?s playing|playing now|is now playing|that worked|it worked)\b/;
+/** True when the text says an action is done or has worked (stronger than claimsAction: also "done", "playing now"). Used only against unconfirmed results. */
+export function claimsDone(transcript) { const t = norm(transcript); return !!t && (CLAIM_DID.test(t) || CLAIM_OUTCOME.test(t)); }
+/** True when a tool result says the action ran but was not confirmed by any check. */
+export const UNCONFIRMED_RESULT = /\bnot confirmed\b|could not confirm|not checked|may not have worked/i;
 /** True when the model says it already did something on the Mac (clicked, opened, pressed, sent, typed, saved, deleted, closed, followed the link). */
 export function claimsAction(transcript) { const t = norm(transcript); return !!t && CLAIM_DID.test(t); }
 
@@ -497,7 +504,7 @@ export class GeminiLive {
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
+      let screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
@@ -628,6 +635,8 @@ export class GeminiLive {
             calls.delete(it.id);
             it.r = this.tagShot(it.r, c.name);
             if (SHOT_TOOLS.has(c.name)) shotRan = true;
+            if (SHOT_TOOLS.has(c.name) && !it.r.isError) unconfirmed = false; // a fresh look after the action is the check
+            else if (UNCONF_TOOLS.has(c.name) && !it.r.isError && UNCONFIRMED_RESULT.test(String(it.r.text ?? ''))) unconfirmed = true;
             if (SCREEN_TOOLS.has(c.name)) screenDone = true;
             else if (!NEUTRAL_TOOLS.has(c.name)) otherDone = true; // he asked for something else: no guessing about the screen to guard
             if (SHOT_TOOLS.has(c.name)) { c.group.shotsDone++; if (!it.r.isError) { shotDone = true; staleLook = false; } }
@@ -716,7 +725,12 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
                 sendNote('[system note: no tool ran for that; do not say you did it. Say plainly that you have not done it yet, or call the tool now.]');
                 continue;
               }
-              if (nudges >= 2 && !msgOutcome && promisesAction(tail, { scheduled })) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I wasn't able to do that." }; }
+              // The last action ran but nothing confirmed it, and he was told it is done: one note, then an honest line of its own.
+              if (unconfirmed && claimsDone(unconfNoted ? tail : said)) {
+                if (!unconfNoted) { unconfNoted = true; tailStart = held.length + transcript.length + modelText.length + 2; this.log('live_guard', { kind: 'unconfirmed_claim' }); sendNote('[system note: the last action ran but was NOT confirmed (no fresh screenshot or state check). Do not say it is done, clicked or playing. Call take_screenshot to check it, or say plainly it is not confirmed.]'); continue; }
+                this.log('live_guard', { kind: 'unconfirmed_unchecked' }); yield { type: 'text', text: ' That is not confirmed: I have not checked that it worked.' };
+              }
+              if (nudges >= 2 && !msgOutcome && promisesAction(tail, { scheduled })) { this.log('live_guard', { kind: 'promise_unkept' }); yield { type: 'text', text: " I haven't started anything. I wasn't able to do that." }; }
             }
             if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got });
             diag.ended = 'end';
