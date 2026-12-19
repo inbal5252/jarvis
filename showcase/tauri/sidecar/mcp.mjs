@@ -12,7 +12,7 @@ import { MCPClientManager, McpOAuthStore } from '@kenkaiiii/gg-engine';
 import { BLOCK, COMPOSIO_SERVER, COMPOSIO_TOOLS, MCP_NAME, appOf, checkMcpServer, isComposioCall } from './safety.mjs';
 import { DIR, readJson, writeJson } from './store.mjs';
 import { plainOAuthError, presetFor } from './integrations.mjs';
-import { calendarWriteVerdict, looksLikeComposio } from './composio.mjs';
+import { CALENDAR_CREATE, NO_SUCH_COMPOSIO_TOOL, calendarFinish, calendarPlan, calendarWriteVerdict, looksLikeComposio } from './composio.mjs';
 
 export const SECRET_MARK = '@roamies-secret'; // an env or header value kept in the secret store
 const PREFIX = (server) => `mcp__${server}__`;
@@ -235,6 +235,18 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
     return String(v).trim();
   };
   const SOURCES = { gg: 'GG Coder', 'claude-desktop': 'Claude Desktop' };
+  // calendar_create: the real Google Calendar slug is found by Composio's own search (cached), the create is judged and asked about like
+  // any Composio write, and the answer says "added" only after the event was read back.
+  async function calendarCreate(parsed, ctx) {
+    const run = async (name, a) => { const t = await named(COMPOSIO_SERVER, () => mcp.tool(COMPOSIO_SERVER, name)); return t.execute(a, ctx); };
+    const plan = await calendarPlan({ run, args: parsed });
+    const exec = await named(COMPOSIO_SERVER, () => mcp.tool(COMPOSIO_SERVER, 'COMPOSIO_MULTI_EXECUTE_TOOL'));
+    const v = checkCall({ name: 'COMPOSIO_MULTI_EXECUTE_TOOL', annotations: exec.annotations, server: COMPOSIO_SERVER, args: plan.call });
+    if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);
+    const shown = { title: plan.title, start: plan.start, ...(parsed.end ? { end: parsed.end } : {}) };
+    if (v.level !== 'safe' && !(trusted(COMPOSIO_SERVER) && !v.always) && !(await confirm(`${COMPOSIO_SERVER}: ${plan.create}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(shown), 160)}`, ctx, v.always, JSON.stringify(plan.call)))) throw new Error(`${userName} said no, so nothing was added to the calendar.`);
+    return calendarFinish({ run, plan });
+  }
   return [
     {
       name: 'add_connection',
@@ -260,6 +272,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         }
         if (looksLikeComposio({ name, url })) return 'Composio is connected with connect_app (app gmail, calendar or drive), not add_connection: it asks for the key in a private box. Call connect_app now.';
         { const pre = presetFor({ name, url }); if (pre) return `${pre.title} is connected with connect_app (app "${pre.app}"), not add_connection. Call connect_app now.`; }
+        if (/(^|\.)(youtube\.com|youtu\.be|tiktok\.com)\b/i.test(String(url ?? '')) || /^(youtube|tiktok)$/i.test(String(name ?? '').trim())) return `${/tiktok/i.test(`${name} ${url}`) ? 'TikTok' : 'YouTube'} has a Composio toolkit, so it goes through Composio, never add_connection with a website address. Call use_connection on "composio" with COMPOSIO_SEARCH_TOOLS (use case mentioning it), then COMPOSIO_MANAGE_CONNECTIONS with its toolkit name if it is not connected.`;
         if (!name) throw new Error('Give the connection a name.');
         if (mcp.has(name)) throw new Error(`There's already a connection called ${name}. Remove it first, or pick another name.`);
         const v = checkMcpServer({ name, command, args, url });
@@ -270,7 +283,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         for (const k of envKeys) if (!(k in secretEnv)) secretEnv[k] = await askKey(k, name, ctx);
         for (const k of headerKeys) if (!(k in secretHeaders)) { const key = await askKey(k === 'Authorization' ? 'key or token' : k, name, ctx); secretHeaders[k] = bearer && !/^bearer\s/i.test(key) ? `Bearer ${key}` : key; }
         const p = await mcp.probe({ name, command, args, url, env: secretEnv, headers: secretHeaders });
-        if (!p.ok && !p.requiresAuth) throw new Error(`Couldn't connect to ${name}: ${plainOAuthError(p.error ?? 'no answer', name)} Nothing was saved. Check the server's docs (the command, the address, which keys it needs) and try again, or tell ${userName} what went wrong.`);
+        if (!p.ok && !p.requiresAuth) throw new Error(`Couldn't connect to ${name}: ${plainOAuthError(p.error ?? 'no answer', name)} The raw error was: ${String(p.error?.message ?? p.error ?? 'no answer').replace(/\s+/g, ' ').slice(0, 300)} Nothing was saved. Check the server's docs (the command, the address, which keys it needs) and try again, or tell ${userName} what went wrong.`);
         let r = await mcp.add({ name, command, args, url, secretEnv, secretHeaders });
         if (r?.requiresAuth) {
           r = await mcp.login(name, (u) => openUrl(u)).catch((e) => { throw new Error(`${name} is saved, but its sign-in didn't finish: ${plainOAuthError(e, name)} ${userName} can sign in on the Abilities page's Connections tab.`); });
@@ -311,6 +324,10 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         let parsed;
         try { parsed = JSON.parse(args || '{}'); } catch { throw new Error('args must be a JSON object in a string, like {"query": "x"}.'); }
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('args must be a JSON object, like {"query": "x"}.');
+        if (String(server).toLowerCase() === COMPOSIO_SERVER.toLowerCase()) {
+          if (tool === CALENDAR_CREATE) return calendarCreate(parsed, ctx);
+          if (!COMPOSIO_TOOLS.has(tool)) throw new Error(NO_SUCH_COMPOSIO_TOOL(tool));
+        }
         const t = await named(server, () => mcp.tool(server, tool));
         const v = checkCall({ name: tool, annotations: t.annotations, server, args: parsed });
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);

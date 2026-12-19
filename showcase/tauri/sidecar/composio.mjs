@@ -140,3 +140,81 @@ export async function composioRead(mcp, slug, args = {}) {
   if (j && (j.successful === false || j.error)) throw new Error(String(j.error ?? 'Composio could not run that').slice(0, 160));
   return unwrap(out);
 }
+
+// ---------------------------------------------------------------- calendar_create (a virtual tool of use_connection on Composio)
+// Composio shows only meta-tools; the real Google Calendar slug is found once with COMPOSIO_SEARCH_TOOLS, run through
+// COMPOSIO_MULTI_EXECUTE_TOOL (arguments as in docs.composio.dev/toolkits/googlecalendar: summary, start_datetime ISO,
+// end_datetime or event_duration_*, timezone IANA, location, description), then read back before anything is reported.
+export const CALENDAR_CREATE = 'calendar_create';
+const slugs = { create: null, read: null };
+export const resetSlugCache = () => { slugs.create = null; slugs.read = null; };
+const ISO_LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})?$/;
+/** The Composio tools a call may name; anything else does not exist there. */
+export const NO_SUCH_COMPOSIO_TOOL = (tool) => `Composio has no tool called "${String(tool).slice(0, 60)}", so nothing ran and nothing was done. It has only COMPOSIO_SEARCH_TOOLS (finds the real action slug), COMPOSIO_GET_TOOL_SCHEMAS, COMPOSIO_MULTI_EXECUTE_TOOL (the slug goes inside tools[]), COMPOSIO_MANAGE_CONNECTIONS and COMPOSIO_WAIT_FOR_CONNECTIONS. Search first; never guess a slug. For a calendar event use tool "${CALENDAR_CREATE}" with args {"title":"…","start":"2026-12-20T15:00:00","end":"…","location":"…"}.`;
+/** "Sat 20 Dec 2026, 15:00" from an ISO local time, with no time-zone arithmetic. */
+export function whenText(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(iso));
+  if (!m) return String(iso);
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}, ${m[4]}:${m[5]}`;
+}
+const slugsIn = (out) => [...new Set(textOf(out).match(/\bGOOGLECALENDAR_[A-Z0-9_]+\b/g) ?? [])];
+/** The create and read-back slugs among those a search returned: { create, read } (either may be null). */
+export function pickSlugs(found) {
+  const f = (found ?? []).filter((s) => !/CALENDARS?_(LIST|GET|INSERT|DELETE|UPDATE)/.test(s));
+  const create = f.find((s) => /CREATE_EVENT$/.test(s)) ?? f.find((s) => /CREATE/.test(s) && /EVENT/.test(s)) ?? null;
+  const read = f.find((s) => /(EVENTS_GET|GET_EVENT)$/.test(s)) ?? f.find((s) => /(FIND_EVENT|EVENTS_LIST|LIST_EVENTS)$/.test(s)) ?? null;
+  return { create, read };
+}
+const failureOf = (out) => {
+  const j = jsonOf(out); let why = null;
+  if (j && (j.successful === false || (typeof j.error === 'string' && j.error))) why = String(j.error ?? 'it did not work');
+  walk(j, (o) => { if (!why && (o.successful === false || (typeof o.error === 'string' && o.error))) why = String(o.error ?? o.message ?? 'it did not work'); });
+  return why;
+};
+const eventIdIn = (out) => { let id = null; walk(unwrap(out), (o) => { if (!id && typeof o.id === 'string' && o.id.length > 5) id = o.id; }); return id; };
+/**
+ * Plan a calendar event: validates the arguments and finds (once, cached) the real slugs. run(metaToolName, args) → the tool's answer.
+ * → { call: { tools: [{ tool_slug, arguments }] }, create, read, title, start }. Throws plain messages.
+ */
+export async function calendarPlan({ run, args }) {
+  const title = String(args?.title ?? args?.summary ?? '').trim();
+  const start = String(args?.start ?? args?.start_datetime ?? '').trim();
+  if (!title) throw new Error('calendar_create needs a title. Nothing was added.');
+  if (!ISO_LOCAL.test(start)) throw new Error('calendar_create needs start as an exact date and time like 2026-12-20T15:00:00 (work out "tomorrow at 3" yourself, in his time zone). Nothing was added.');
+  const end = String(args?.end ?? args?.end_datetime ?? '').trim();
+  if (end && !ISO_LOCAL.test(end)) throw new Error('calendar_create needs end in the same form as start, like 2026-12-20T16:00:00. Nothing was added.');
+  if (!slugs.create) {
+    const out = await run('COMPOSIO_SEARCH_TOOLS', { queries: [{ use_case: 'create an event in Google Calendar' }, { use_case: 'get a Google Calendar event by id' }], session: { generate_id: true } });
+    const p = pickSlugs(slugsIn(out));
+    if (!p.create) throw new Error("Composio's search found no Google Calendar action to create an event (Google Calendar may not be connected: call connect_app with app calendar). Nothing was added.");
+    slugs.create = p.create; slugs.read = p.read;
+  }
+  const arguments_ = { summary: title, start_datetime: start, timezone: String(args?.timezone ?? '').trim() || (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'), create_meeting_room: false };
+  if (end) arguments_.end_datetime = end;
+  else { const m = Math.max(1, Math.round(Number(args?.minutes) || 60)); if (m >= 60) arguments_.event_duration_hour = Math.floor(m / 60); if (m % 60) arguments_.event_duration_minutes = m % 60; }
+  if (args?.location) arguments_.location = String(args.location).slice(0, 200);
+  if (args?.description) arguments_.description = String(args.description).slice(0, 1000);
+  return { call: { tools: [{ tool_slug: slugs.create, arguments: arguments_ }] }, create: slugs.create, read: slugs.read, title, start };
+}
+/** Run the planned create, read the event back, and say only what was verified. */
+export async function calendarFinish({ run, plan }) {
+  const out = await run('COMPOSIO_MULTI_EXECUTE_TOOL', { ...plan.call, sync_response_to_workbench: false });
+  const cv = calendarWriteVerdict(out, plan.call);
+  if (cv) throw new Error(`${cv.say} (capability calendar.create: ${cv.status})`);
+  const why = failureOf(out);
+  if (why) throw new Error(`The calendar event was NOT created: ${why.replace(/\s+/g, ' ').slice(0, 200)}`);
+  const id = eventIdIn(out);
+  let seen = false;
+  if (plan.read) {
+    try {
+      const day = plan.start.slice(0, 10);
+      const rargs = /EVENTS_GET$|GET_EVENT$/.test(plan.read) && id ? { calendar_id: 'primary', event_id: id } : { calendar_id: 'primary', timeMin: `${day}T00:00:00Z`, timeMax: `${day}T23:59:59Z`, q: plan.title };
+      const back = await run('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: plan.read, arguments: rargs }], sync_response_to_workbench: false });
+      seen = !failureOf(back) && (id ? textOf(back).includes(id) : false) || (!failureOf(back) && textOf(back).toLowerCase().includes(plan.title.toLowerCase()));
+    } catch { seen = false; }
+  }
+  const when = whenText(plan.start);
+  if (seen) return `Added to your Google Calendar on ${when}: "${plan.title}" (checked: I read the event back from Google Calendar).`;
+  return `Google Calendar accepted "${plan.title}" for ${when}, but I could not read it back to check, so it is NOT confirmed. Say that, and do not say it was added.`;
+}

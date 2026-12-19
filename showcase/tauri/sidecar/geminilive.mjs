@@ -231,6 +231,10 @@ export function partialDone(results) {
   if (r.length === 1 && !/\b(all|every|others|everything)\b/i.test(r[0]) && !/\b(\d+) of \1\b/.test(r[0])) return 1;
   return null;
 }
+/** Says it put something on the calendar (added, scheduled, created, booked). */
+export const claimsCalendar = (t) => /\b(?:added|scheduled|created|booked|put)\b[^.!?]*\b(?:calendar|event|meeting|appointment)\b|\b(?:on|in|to) (?:your|the) calendar\b.*\b(?:added|done|set)\b/.test(norm(t));
+/** A successful calendar create this turn: the calendar_create answer after its read-back (nothing else counts). */
+export const calendarCreated = (results) => (results ?? []).some((r) => /^Added to your Google Calendar on /.test(String(r)));
 export const NOT_MYSELF = ' I did not do that myself.';
 
 // A queue the socket pushes into and a turn pulls from.
@@ -556,7 +560,7 @@ export class GeminiLive {
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let partialNoted = false, refusedPts = null, effectOk = [], toolReturned = false, resent = false, lastResults = null, screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
+      let calNoted = false, partialNoted = false, refusedPts = null, effectOk = [], toolReturned = false, resent = false, lastResults = null, screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
@@ -798,6 +802,8 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
               }
               // "all of them" said when the results cover only part of it (one close of several).
               if (!partialNoted && acted && claimsAll(said)) { const n = partialDone(effectOk); if (n != null) { partialNoted = true; this.log('live_guard', { kind: 'partial_claim', n }); yield { type: 'text', text: ` Only part of that is done: ${n} so far.` }; } }
+              // "Added / scheduled / created" with no calendar create that was read back this turn.
+              if (!calNoted && claimsCalendar(said) && !calendarCreated(effectOk)) { calNoted = true; this.log('live_guard', { kind: 'calendar_claim' }); yield { type: 'text', text: ' I did not add that to your calendar.' }; }
               // He claimed it again after the note and still no tool succeeded: the spoken claim is corrected in his own reply.
               if (claimed && !acted && claimsAction(tail)) { this.log('live_guard', { kind: 'claim_unkept' }); yield { type: 'text', text: ' I did not actually do that: nothing was clicked or run.' }; }
               // The last action ran but nothing confirmed it, and he was told it is done: one note, then an honest line of its own.
