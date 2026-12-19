@@ -169,10 +169,11 @@ export function runLiveTool(tools, call, opts = {}) {
   let args; try { args = JSON.stringify(call.args ?? {}); } catch { return runLiveToolOnce(tools, call, opts); }
   const key = `${opts.takes ? 'take' : ''}|${name}|${args}`;
   const hit = recent.get(key);
-  if (hit && now - hit.at <= win) return hit.promise.then((r) => ({ ...r, text: r.isError ? r.text : `${r.text}\n(This identical call was already made a moment ago; the result above is from that one. It was not run twice.)` }));
+  // Only while the first is still running (or the very same call id arrives again): once its result is back, an identical call is a new request ("click it twice"), and it runs.
+  if (hit && now - hit.at <= win && (!hit.settled || (call.id != null && hit.id === call.id))) return hit.promise.then((r) => ({ ...r, text: r.isError ? r.text : `${r.text}\n(This identical call was already made a moment ago; the result above is from that one. It was not run twice.)` }));
   const promise = runLiveToolOnce(tools, call, opts);
-  const entry = { at: now, promise };
+  const entry = { at: now, promise, id: call.id ?? null, settled: false };
   recent.set(key, entry);
-  promise.then((r) => { if (r.isError) recent.delete(key); else entry.at = Date.now(); }, () => recent.delete(key));
+  promise.then((r) => { entry.settled = true; if (r.isError) recent.delete(key); else entry.at = Date.now(); }, () => recent.delete(key));
   return promise;
 }

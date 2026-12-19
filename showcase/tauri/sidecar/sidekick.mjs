@@ -1977,6 +1977,7 @@ function freshSession(why) {
 }
 
 const toolT = new Map(); // tool call id → start time, for the activity log
+let turnToolEnds = 0; // tool results that came back in the current turn: such a turn is never "not caught"
 const toolNames = new Map(); // tool call id → tool name (tool_call_end doesn't carry it)
 
 // Activity log: ~/Roamies/Data/logs/YYYY-MM-DD.log, one line per event, kept 7 days. What Sidekick did and how it
@@ -2245,6 +2246,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // "Send an agent to…": the agents' corner hatches one instead of the thought cloud while the brief is written.
   const agentish = !intro && !news && wantsAgent(text);
   turnImage = image;
+  turnToolEnds = 0;
   ui({ kind: 'agent', e: { type: 'start', ...silentFlag(text), ...(agentish ? { agentish: true } : {}) } });
   istate('thinking', true);
   let hatching = agentish;
@@ -2398,6 +2400,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}), label: statusFor(e.name, e.args ?? {}) } });
         { const a = activity.start(e.toolCallId, e.name, e.args ?? {}), c = taskCard.start(e.toolCallId, e.name, e.args ?? {}, text === AUDIO_TURN_TEXT ? '' : text); if (a || c) panel(); }
       } else if (e.type === 'tool_call_end') {
+        turnToolEnds++;
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); taskCard.end(e.toolCallId, e.isError, e.result); panel(); istate('toolEnd', e.toolCallId);
@@ -2432,7 +2435,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (!stalled && !controller.signal.aborted) reminders.commitPresented().catch(() => {}); // the reply that read the unread reminders out was given
     rated = !stalled && !controller.signal.aborted && !!turnWords && learn.ok + learn.bad > 0;
     const rate = rated && learningOn();
-    ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), ...silentFlag(text), speech: voice?.id ?? null } : { type: 'done', ...silentFlag(text), speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
+    try { logLine('turn_end', { turn: requestNo, tools: turnToolEnds, aborted: controller.signal.aborted, replyChars: String(lastReply ?? '').length, spoke: !!voice }); } catch { /* a log line never blocks */ }
+    ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), ...silentFlag(text), speech: voice?.id ?? null } : { type: 'done', ...silentFlag(text), speech: voice?.id ?? null, ...(controller.signal.aborted ? { quiet: true } : {}), ...(turnToolEnds > 0 ? { ran: true } : {}), ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });

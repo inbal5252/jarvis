@@ -80,6 +80,14 @@ export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-
 export const shellFor = (command, platform = process.platform, env = process.env) => (platform === 'win32'
   ? ['cmd.exe', ['/d', '/s', '/c', `"${command}"`], { windowsVerbatimArguments: true }]
   : [env.SHELL || (platform === 'linux' ? '/bin/bash' : '/bin/zsh'), ['-lc', command], {}]);
+const BROWSER_APP = /\b(safari|chrome|chromium|firefox|arc|brave|edge|opera|vivaldi|browser)\b/i;
+const CLOSE_WORDS = /^\s*(close|close tab|quit|delete|remove|x|×|✕)\s*$/i;
+/** A bare "Close"-like click_text in a browser would hit the ACTIVE tab's close button: refuse and point at close_tab with explicit text|url|index. null when fine. */
+export function activeTabCloseProblem(app, steps) {
+  if (!BROWSER_APP.test(String(app ?? ''))) return null;
+  const bad = (steps ?? []).find((s) => s?.do === 'click_text' && CLOSE_WORDS.test(String(s.text ?? '')) && !s.near && s.index == null);
+  return bad ? `Not run: clicking "${bad.text}" in a browser closes the CURRENT tab. To close other tabs use the close_tab step with explicit text, url or index of that tab, never the active tab unless the user said so. Nothing was clicked.` : null;
+}
 const NOT_CHECKED = 'ran; not confirmed, the effect was not checked';
 const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : 'this computer';
 const LINUX = process.platform === 'linux';
@@ -1170,7 +1178,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
           }
           const res = await hands('wm', JSON.stringify(args));
           if (res.ok === false) throw new Error(res.error || 'That did not work.');
-          return args.action === 'list' ? formatWindows(res) : res.text || res.done || 'Done.';
+          return args.action === 'list' ? formatWindows(res) : res.text || res.done || 'The window helper ran it with no error; I did not check the result (take_screenshot to confirm).';
         },
       }, {
         name: 'pointer_drag',
@@ -1257,6 +1265,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
           // Delete, pay, send, sign out: ask first, whatever the request was. The helper refuses these clicks without it.
           if (allowedClicks.turn !== turn) allowedClicks = { turn, keys: new Set() };
           const appName = sameApp && lastRead.app ? lastRead.app : asked;
+          const tabGuard = activeTabCloseProblem(appName, mapped); if (tabGuard) throw new Error(tabGuard);
           const inThisPlan = new Set(); // one plan acts in one window, so its own steps share an Allow even when the app isn't known yet
           for (const s of mapped) {
             const label = s.do === 'click_text' ? s.text : s.do === 'click' ? s.label : s.do === 'choose' ? s.option : null;
@@ -1303,7 +1312,8 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
             const win = res.window ?? lastRead ?? { id: null, app: asked, title: '' };
             const appName = win.app ?? asked;
             // A click or key press is only posted to the app; nothing checks it landed. Say so, and never a bare "done".
-            const done = (Array.isArray(res.done) ? res.done : []).map((d) => (/^(clicked|click|pressed|press)\b/i.test(String(d)) ? `${d} (${NOT_CHECKED})` : d));
+            const done = (Array.isArray(res.done) ? res.done : []).map((d) => (/^(clicked|click|double-clicked|right-clicked|pressed|press|tapped|dragged)\b/i.test(String(d)) ? `${d} (${NOT_CHECKED})` : d));
+            if (list.some((s) => /click|press|tap|key/i.test(String(s?.do))) && done.length && !done.some((d) => String(d).includes(NOT_CHECKED))) done.push(`(${NOT_CHECKED})`); // whatever the helper called its steps, a click or key is never reported as checked
             const controls = Array.isArray(res.controls) ? res.controls : [];
             if (!controls.length) return `In ${appName}: ${done.join(', ') || NOT_CHECKED}.`;
             lastRead = { win: win.id, app: appName, controls, turn, title: win.title ?? '' };

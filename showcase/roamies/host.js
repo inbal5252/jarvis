@@ -510,7 +510,7 @@
         const onRate = e.rate ? (good) => send({ type: 'feedback', good }) : null;
         const wasSilent = silentTurn; silentTurn = false;
         if (wasSilent) { /* a guide check: the capsule was never opened for it */ }
-        else if (notchOn()) { N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(e.silent ? { silent: true } : {}), ...(onRate ? { rate: onRate } : {}), ...(turnToolFailed ? { toolFailed: true } : {}) }); turnToolFailed = false; }
+        else if (notchOn()) { N().done({ speech: e.speech, ...(e.quiet ? { quiet: true } : {}), ...(e.silent ? { silent: true } : {}), ...(onRate ? { rate: onRate } : {}), ...(turnToolFailed ? { toolFailed: true } : {}), ...(e.ran ? { ran: true } : {}) }); turnToolFailed = false; }
         else if (onRate && inBubble) a.rate?.(onRate);
         if (e.listen) waitThenListen(e.listen);
         reportSaid(e.speech);

@@ -177,10 +177,12 @@ export function promisesAction(transcript, { scheduled = false } = {}) {
   return !!t && !CONDITIONAL.test(t) && !(LATER.test(t) && SCHEDULED_VERBS.test(t)) && !(scheduled && SCHEDULED_VERBS.test(t)) && announcesAction(t);
 }
 // Past-tense claims of something he did on the Mac ("I clicked it", "I've sent it"): only true when a tool did it.
-const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed)';
+const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed|paused|resumed|tapped|toggled|double-clicked)';
 const CLAIM_DID = new RegExp(`\\bi(?:'ve| have)? (?:just |already |now |successfully )?${DID_VERBS}\\b|\\bi (?:just |already |now )?followed (?:the|that|this) link\\b`);
 // "Done" claims about an outcome (clicked, pressed play, it's playing, done): only true after a check.
 const CLAIM_OUTCOME = /\b(i(?:'ve| have)? (?:just |already |now |successfully )?(?:clicked|pressed|tapped|selected|played|started|opened|typed|sent)|i did it|it'?s done|all done|done|now playing|it'?s playing|playing now|is now playing|that worked|it worked)\b/;
+/** What he said this turn, for the log only: 80 characters, anything key-like or numeric-long removed. */
+export const liveSaid = (t) => String(t ?? '').replace(/\s+/g, ' ').replace(/\b[A-Za-z0-9_\-]{24,}\b/g, '[redacted]').replace(/\d[\d\s-]{7,}\d/g, '[number]').trim().slice(0, 80);
 /** True when the text says an action is done or has worked (stronger than claimsAction: also "done", "playing now"). Used only against unconfirmed results. */
 export function claimsDone(transcript) { const t = norm(transcript); return !!t && (CLAIM_DID.test(t) || CLAIM_OUTCOME.test(t)); }
 /** True when a tool result says the action ran but was not confirmed by any check. */
@@ -759,11 +761,13 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
               }
               // He said he did something (clicked, opened, sent...) and no tool succeeded this turn: it is not true. Any length.
               if (!claimed && !acted && claimsAction(said)) {
-                claimed = true;
+                claimed = true; tailStart = held.length + transcript.length + modelText.length + 2;
                 this.log('live_guard', { kind: 'claim', screenIntent: intent });
                 sendNote('[system note: no tool ran for that; do not say you did it. Say plainly that you have not done it yet, or call the tool now.]');
                 continue;
               }
+              // He claimed it again after the note and still no tool succeeded: the spoken claim is corrected in his own reply.
+              if (claimed && !acted && claimsAction(tail)) { this.log('live_guard', { kind: 'claim_unkept' }); yield { type: 'text', text: ' I did not actually do that: nothing was clicked or run.' }; }
               // The last action ran but nothing confirmed it, and he was told it is done: one note, then an honest line of its own.
               if (unconfirmed && claimsDone(unconfNoted ? tail : said)) {
                 if (!unconfNoted) { unconfNoted = true; tailStart = held.length + transcript.length + modelText.length + 2; this.log('live_guard', { kind: 'unconfirmed_claim' }); sendNote('[system note: the last action ran but was NOT confirmed (no fresh screenshot or state check). Do not say it is done, clicked or playing. Call take_screenshot to check it, or say plainly it is not confirmed.]'); continue; }
@@ -796,7 +800,7 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
         this.turning = false; if (this.shotTurn === shotToken) this.shotTurn = null;
         for (const c of calls.values()) c.ctl.abort();
         if (this.goAway && this.ws) this.rotateSoon();
-        if (!retry) { diag.got = got; diag.ms = Date.now() - t0; try { this.log('live_turn', diag); } catch { /* logging never fails a turn */ } }
+        if (!retry) { diag.got = got; diag.ms = Date.now() - t0; diag.said = liveSaid(heard); diag.replyChars = (transcript + modelText).length; diag.tools = called.size; try { this.log('live_turn', diag); } catch { /* logging never fails a turn */ } }
       }
     }
   }

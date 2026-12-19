@@ -84,7 +84,7 @@ const mk = (WS, extra = {}) => new GeminiLive({ getKey: async () => 'k', model: 
   // one diagnostic line per turn, no text in it
   const l = logs.filter(([k]) => k === 'live_turn');
   assert.equal(l.length, 1);
-  assert.deepEqual(Object.keys(l[0][1]).sort(), ['audio', 'ended', 'firstMs', 'got', 'interrupted', 'kind', 'ms', 'tools']);
+  assert.deepEqual(Object.keys(l[0][1]).sort(), ['audio', 'ended', 'firstMs', 'got', 'interrupted', 'kind', 'ms', 'replyChars', 'said', 'tools']);
   assert.equal(l[0][1].ended, 'end'); assert.equal(l[0][1].audio, true); assert.equal(l[0][1].got, true); assert.equal(l[0][1].tools, 0);
   assert.ok(typeof l[0][1].firstMs === 'number');
   assert.ok(!JSON.stringify(l).includes('Real answer'));

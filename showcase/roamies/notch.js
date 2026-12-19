@@ -922,7 +922,7 @@
       if (!st.folded && st.mode !== 'talk') setMode('reply', 'Answering');
       render(); show();
     },
-    done({ speech, rate: onRate, quiet, silent, toolFailed } = {}) {
+    done({ speech, rate: onRate, quiet, silent, toolFailed, ran } = {}) {
       // A guide check that said nothing: the capsule was never opened for it, so there is nothing to close or flash.
       if (silent && !st.open && !st.text) return;
       // A turn cut short by talking again ends while the mic is already on: the capsule stays listening.
@@ -938,7 +938,8 @@
         // Nothing to show and nothing playing: only a deliberate quiet end, or a reply that was heard (voice only), closes
         // without a word. Anything else is a turn that produced nothing, and he is told so instead of the capsule vanishing.
         const heard = (R.voiceOut?.played?.() ?? 0) > 0;
-        if (quiet || heard) settle(); else this.fail("I didn't catch an answer. Ask me again?");
+        if (quiet || heard || ran) settle(); // a turn whose tools ran and answered, or one he talked over, is never "not caught"
+        else this.fail("I didn't catch an answer. Ask me again?");
         return;
       }
       if (talking) { setMode('talk'); show(); }
