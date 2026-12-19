@@ -7,7 +7,7 @@
 import { redactSensitive } from './sensitive.mjs';
 import { checkFact } from './safety.mjs';
 import { runInput } from './secrets.mjs';
-import { APP_TITLES, COMPOSIO_KEY_HEADER, COMPOSIO_NAME, COMPOSIO_URL, TOOLKITS, capabilityOf, composioRow, isComposioLink, linkIn, needsWriteReconnect, noToolkit, noteReconnected, resolveApp, stateIn } from './composio.mjs';
+import { CALENDAR_CREATE, APP_TITLES, COMPOSIO_KEY_HEADER, COMPOSIO_NAME, COMPOSIO_URL, TOOLKITS, capabilityOf, composioRow, isComposioLink, linkIn, needsWriteReconnect, noToolkit, noteReconnected, resolveApp, stateIn } from './composio.mjs';
 
 const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose', 'https://www.googleapis.com/auth/gmail.modify'];
 const CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar.calendarlist.readonly', 'https://www.googleapis.com/auth/calendar.events.freebusy', 'https://www.googleapis.com/auth/calendar.events.readonly', 'https://www.googleapis.com/auth/calendar.events'];
@@ -343,6 +343,13 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
       const hit = resolveApp(app);
       if (!hit) return noToolkit(app);
       app = hit.app;
+    }
+    if (app && statusOnly && TOOLKITS[app] && !(PRESETS[app] && mcp.has(PRESETS[app].name))) { // a Composio app: ask Composio itself (no sign-in is opened), so the model never loops on a status
+      const title = APP_TITLES[app], row = composioRow(mcp);
+      let st = null;
+      if (row) { try { st = stateIn(await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [TOOLKITS[app]] }), TOOLKITS[app]); } catch { st = null; } }
+      if (st === 'active') return `${title} is connected through Composio.${app === 'calendar' ? ` Connected. To add the event call use_connection with tool ${CALENDAR_CREATE} and args {title,start,end}.` : ''}`;
+      return `${title} is not connected yet. Call connect_app with app "${title}" and status_only false: it opens the sign-in. Do not call status_only again.`;
     }
     if (!app || statusOnly) {
       const list = app ? [app] : CONNECT_APPS;

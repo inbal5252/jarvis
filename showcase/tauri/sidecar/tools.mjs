@@ -8,6 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/gg-engine';
 import { z } from 'zod';
+import { asksBlank } from './turnguard.mjs';
+import { getTurnWords } from './turnctx.mjs';
+import { toolbarNotes, profileButton, asksProfileIcon, axTabs, axOtherTabs, AUTOMATION_HELP } from './chromeui.mjs';
 import { clickAtCheck, clickVerdict, windowSignature, gridMixupProblem, pointBoundsProblem, parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkQuit, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
@@ -87,9 +90,9 @@ const CLOSE_WORDS = /^\s*(close|close tab|quit|delete|remove|x|×|✕)\s*$/i;
  *  dictionary (no System Events). mode: others (keep the active tab) | text (title or address contains needle) | url | index. */
 export function closeTabsScript(app) {
   const safari = /safari/i.test(String(app));
-  const name = safari ? 'Safari' : 'Google Chrome';
+  const name = safari ? 'application id "com.apple.Safari"' : 'application id "com.google.Chrome"'; // by bundle id: a duplicate "Google Chrome 2" is not matched by name
   const [keep, title] = safari ? ['index of current tab of w', 'name of t'] : ['active tab index of w', 'title of t'];
-  return ['on run argv', 'set mode to item 1 of argv', 'set needle to item 2 of argv', `tell application "${name}"`, 'set w to front window', 'set n0 to count of tabs of w', `set keepIdx to ${keep}`, 'set k to 0', 'set gone to ""',
+  return ['on run argv', 'set mode to item 1 of argv', 'set needle to item 2 of argv', `tell ${name}`, 'set w to front window', 'set n0 to count of tabs of w', `set keepIdx to ${keep}`, 'set k to 0', 'set gone to ""',
     'repeat with i from n0 to 1 by -1', 'set t to tab i of w', 'set doIt to false', 'if mode is "others" then', 'set doIt to (i is not keepIdx)', 'else if mode is "text" then', `set doIt to ((${title}) contains needle) or ((URL of t) contains needle)`,
     'else if mode is "url" then', 'set doIt to ((URL of t) contains needle)', 'else if mode is "index" then', 'set doIt to (i is (needle as integer))', 'end if', 'if doIt then', `set gone to gone & (${title}) & " | "`, 'close tab i of w', 'set k to k + 1', 'end if', 'end repeat',
     'return (n0 as text) & "," & ((count of tabs of w) as text) & "," & (k as text) & "," & gone', 'end tell', 'end run'];
@@ -279,7 +282,8 @@ function controlList(controls, texts = []) {
   if (typeof texts === 'string') texts = [texts];
   if (!Array.isArray(texts)) texts = [];
   const vis = controls.filter((c) => !c.offscreen), off = controls.filter((c) => c.offscreen).slice(0, 15);
-  const line = (c) => `${c.id} ${c.role}${c.label ? ` "${c.label}"` : ''}${c.value ? ` = "${c.value}"` : ''}${c.focused ? ' (focused)' : ''}${c.current ? ' (current tab)' : ''}`;
+  const notes = toolbarNotes(controls);
+  const line = (c) => `${c.id} ${c.role}${c.label ? ` "${c.label}"` : ''}${notes.has(c.id) ? ` ${notes.get(c.id)}` : ''}${c.value ? ` = "${c.value}"` : ''}${c.focused ? ' (focused)' : ''}${c.current ? ' (current tab)' : ''}`;
   const labels = new Set(controls.map((c) => c.label));
   const words = texts.filter((t) => !labels.has(t));
   return vis.map(line).join('\n')
@@ -1041,11 +1045,31 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     return /chrome|safari/i.test(String(loc?.window?.app ?? '')) ? loc.window.app : null;
   }
   // close_tab in Chrome or Safari through the browser's own AppleScript dictionary (the helper has no such step there).
+  // Apple events denied: press each inactive tab's own Close button through Accessibility, then count again.
+  async function closeOthersViaAx(app) {
+    const spec = `app:${/chrome/i.test(app) ? 'Google Chrome' : app}`;
+    const read = async () => { const seen = await hands('ui', spec, 'controls').catch(() => null); return { controls: Array.isArray(seen?.controls) ? seen.controls : [], win: seen?.window }; };
+    let { controls, win } = await read();
+    const before = axTabs(controls).length;
+    if (!before || win?.id == null) throw new Error(`Closing tabs was refused by macOS and I could not read Chrome's tabs either. Tell the user exactly: "${AUTOMATION_HELP}". Nothing was closed.`);
+    let closed = 0;
+    for (let i = 0; i < 60; i++) {
+      const t = axOtherTabs(controls)[0]; if (!t) break;
+      await hands('act', JSON.stringify({ window: win.id, steps: [{ do: 'click', id: t.close.id }] })).catch(() => null);
+      closed++; await new Promise((r) => setTimeout(r, 200));
+      ({ controls, win } = await read()); if (win?.id == null) break;
+    }
+    const after = axTabs(controls).length;
+    if (after >= before) throw new Error(`Closing tabs was refused by macOS and pressing their Close buttons did not work. Tell the user exactly: "${AUTOMATION_HELP}". Tabs before ${before}, after ${after}.`);
+    return `Closed ${before - after} of ${before} tabs in Chrome's front window by pressing their Close buttons (kept the active tab); tabs now ${after}.`;
+  }
   async function closeTabStep(s, app) {
     if (process.platform !== 'darwin') return "Closing tabs this way works only on a Mac, so nothing was closed.";
     const a = closeTabsArgs(app, s);
     if (a.error) return a.error;
     const r = await run('osascript', a.args, { timeout: 20_000 });
+    if (r.err && /-1743|not authori[sz]ed to send apple events/i.test(String(r.stderr || r.err.message)) && a.args.at(-2) === 'others' && !/safari/i.test(app)) return closeOthersViaAx(app);
+    if (/-1743|not authori[sz]ed to send apple events/i.test(String(r.stderr || r.err?.message || ''))) throw new Error(`Closing tabs was refused by macOS. Tell the user exactly: "${AUTOMATION_HELP}". Nothing was closed.`);
     if (r.err) throw new Error(`Closing tabs failed: ${String(r.stderr || r.err.message).trim().slice(0, 200)}. Nothing may have been closed; read the tabs again before saying anything.`);
     return closeTabsReport(app, r.stdout, a.args.at(-2));
   }
@@ -1320,7 +1344,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
           for (const [i, s] of steps.entries()) {
             if ((s.do === 'click_at' || s.do === 'hover') && s.x != null && s.y != null) {
               let [x, y] = await shotPoint(s.x, s.y);
-              const chk = lastShot && !lastShot.unmapped ? clickAtCheck(lastShot, s.x, s.y, preControls) : null;
+              const chk = lastShot && !lastShot.unmapped ? clickAtCheck(lastShot, s.x, s.y, preControls, { blank: asksBlank(getTurnWords()), words: getTurnWords() }) : null;
               if (chk?.use && s.do === 'click_at') [x, y] = chk.use;
               try { clickLog({ do: s.do, target: asked, shot: lastShot?.size, scale: lastShot?.scale, area: lastShot?.bounds, origin: lastShot?.origin, model: [s.x, s.y], screen: [x, y], asGrid: chk?.asGrid, hit: chk?.hit ? describeHit(chk.hit) : null, hitGrid: chk?.hitGrid ? describeHit(chk.hitGrid) : null, controls: preControls.length, refused: !!chk?.refuse }); } catch { /* logging never fails a click */ }
               if (chk?.refuse && s.do === 'click_at') throw new Error(chk.refuse);
@@ -1328,6 +1352,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
               mapped.push({ ...s, x, y, global: true, rel: [s.x, s.y] });
             }
             else if (live && i < upTo && s.id != null) { const c = live(s.id); mapped.push({ ...s, id: c.id, label: c.label }); }
+            else if (s.do === 'click_text' && asksProfileIcon(s.text) && profileButton(preControls)) { const p = profileButton(preControls); clickNotes.push(`"${s.text}" is the profile icon, button "${p.label}" (id ${p.id})`); mapped.push({ ...s, do: 'click', id: p.id, label: p.label }); }
             else mapped.push(s);
           }
           // Delete, pay, send, sign out: ask first, whatever the request was. The helper refuses these clicks without it.

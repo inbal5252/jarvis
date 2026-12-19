@@ -19,6 +19,8 @@
 // - Microphone: audioStart()/sendAudio()/audioEnd() stream 16 kHz PCM as realtimeInput.audio; the server's own activity
 //   detection decides when the owner has finished. turn(null, { audio: true }) then waits for the answer.
 
+import { TurnGuard } from './turnguard.mjs';
+import { setTurnWords } from './turnctx.mjs';
 import dns from 'node:dns/promises';
 import { isRetryWords, lookupIntent, normText as normWords, textFromThisTurn, unknownDo } from './actions.mjs';
 
@@ -559,8 +561,9 @@ export class GeminiLive {
       const calls = new Map(); // id → { ctl, name, started, group }
       const called = new Set(); // names of the tools called this turn
       const self = this;
+      let tguard = null; // built from this turn's words at the first call
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let calNoted = false, partialNoted = false, refusedPts = null, effectOk = [], toolReturned = false, resent = false, lastResults = null, screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
+      let calNoted = false, partialNoted = false, refusedPts = null, effectOk = [], toolReturned = false, awaitCont = false, resent = false, lastResults = null, screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
@@ -617,7 +620,11 @@ export class GeminiLive {
           return !(isRetryWords(words) && hit === recent.at(-1) && self.clock() - hit.at < 120_000);
         }) : null;
         if (stale) { entry.blocked = true; self.log('live_guard', { kind: 'stale_text' }); }
+        if (tguard) tguard.update(words); else tguard = new TurnGuard(words); setTurnWords(words);
+        const scope = bad || stale ? null : tguard.check(c);
+        if (scope) { entry.blocked = true; self.log('live_guard', { kind: 'scope', name: c.name }); }
         const run = bad ? Promise.resolve({ text: bad, isError: true, images: [] })
+          : scope ? Promise.resolve({ text: scope, isError: true, images: [] })
           : stale ? Promise.resolve({ text: `Not typed: "${String(stale).slice(0, 60)}" is the text of an earlier request that failed, and he did not say it this turn (he said: "${words.slice(-120)}"). Ask him what exactly to type; do not reuse the old phrase.`, isError: true, images: [] })
           : needsPicture(c.name, c.args) && refusedPts && samePoints(refusedPts, pointsOf(c.args)) ? Promise.resolve({ text: SAME_NUMBERS, isError: true, images: [] })
           : needsPicture(c.name, c.args) && !shotDone && !reuse() ? autoShot(c, entry)
@@ -627,7 +634,7 @@ export class GeminiLive {
       // A group's steps that were waiting for its screenshot go when it is done; the group's results go when every call has answered.
       const settle = function* (group, inbox) {
         if (group.held.length && group.shotsDone >= group.shots) for (const h of group.held.splice(0)) yield* launch(h, inbox);
-        if (!group.sent && group.n > 0 && group.done.length >= group.n) { group.sent = true; toolReturned = true; lastResults = group.done; self.sendToolResults(group.done); }
+        if (!group.sent && group.n > 0 && group.done.length >= group.n) { group.sent = true; toolReturned = true; awaitCont = true; lastResults = group.done; self.sendToolResults(group.done); }
       };
       this.turning = true;
       try {
@@ -674,6 +681,7 @@ export class GeminiLive {
           if (it.t === 'silence') { diag.ended = 'silence'; this.closeSocket(); throw liveError('Gemini Live stopped answering. Try again.', { kind: 'silence', got }); }
           if (it.t === 'close') { diag.ended = 'close'; throw Object.assign(liveError(closeMessage(it.code, it.reason).text, { kind: closeMessage(it.code, it.reason).kind, got }), { dropped: true }); }
           if (it.t === 'error') throw liveError(this.errorLine(it), { kind: 'error', got });
+          if (awaitCont && (it.t === 'audio' || it.t === 'text' || it.t === 'modelText' || it.t === 'toolCall')) awaitCont = false; // the model went on after the tool result
           if (it.t === 'audio') { got = true; first(); if (!holding()) yield { type: 'audio', pcm: it.pcm, rate: it.rate }; }
           else if (it.t === 'text') { got = true; first(); if (holding()) held += it.text; else { transcript += it.text; yield { type: 'text', text: it.text }; } }
           else if (it.t === 'modelText') { if (holding()) held += it.text; else modelText += it.text; } // only used when there's no transcript
@@ -684,7 +692,7 @@ export class GeminiLive {
             for (const c of it.calls) {
               const ctl = new AbortController();
               signal?.addEventListener('abort', () => ctl.abort(), { once: true });
-              calls.set(c.id, { ctl, name: c.name, started: Date.now(), group });
+              calls.set(c.id, { ctl, name: c.name, args: c.args, started: Date.now(), group });
               if (needsPicture(c.name, c.args) && !shotDone && !reuse() && group.shots) { group.held.push(c); continue; } // waits for the group's screenshot
               yield* launch(c, inbox);
             }
@@ -700,6 +708,7 @@ export class GeminiLive {
             const c = calls.get(it.id);
             if (!c) continue; // cancelled meanwhile: the answer isn't sent
             calls.delete(it.id);
+            if (!c.blocked) tguard?.record({ name: c.name, args: c.args }, it.r);
             it.r = this.tagShot(it.r, c.name);
             if (SHOT_TOOLS.has(c.name)) shotRan = true;
             if (SHOT_TOOLS.has(c.name) && !it.r.isError) unconfirmed = false; // a fresh look after the action is the check
@@ -731,6 +740,7 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
             if (it.interrupted && !got && Date.now() - this.sentAt < this.staleEndMs) continue; // an interrupt of the old answer, not of this one
             if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) { c.ctl.abort(); markFailed(c); } calls.clear(); { const tail0 = `${held} ${transcript} ${modelText}`.slice(tailStart); if (promisesAction(tail0, { scheduled: [...called].some((n) => SCHEDULING_TOOLS.has(n)) })) { this.carry = tail0.trim().slice(-160); this.carryAt = Date.now(); } } if (!this.micOn && promiseNote(`${held} ${transcript} ${modelText}`)) { diag.interrupted = false; diag.ended = 'abort'; continue; } if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
             if (calls.size) continue; // not over while a tool is still running
+            if (awaitCont) { this.log('live_guard', { kind: 'end_before_continuation' }); continue; } // a turnComplete of the tool-call segment, raced by a fast tool: the answer after the result is still coming (the silence fallback is the backstop)
             if (!got && !modelText && Date.now() - this.sentAt < this.staleEndMs) continue; // empty and too early to be this turn's: a leftover
             if (guard && !signal?.aborted) {
               const said = `${held} ${transcript} ${modelText}`, intent = asked();

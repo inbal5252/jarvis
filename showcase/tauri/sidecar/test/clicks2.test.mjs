@@ -49,12 +49,12 @@ test('B2: identical coordinates after a refused call are recognised', () => {
 });
 test('C: close_tab script uses the browser dictionary, not System Events, and keeps the active tab', () => {
   const chrome = closeTabsScript('Google Chrome').join('\n');
-  assert.match(chrome, /tell application "Google Chrome"/);
+  assert.match(chrome, /tell application id "com.google.Chrome"/);
   assert.match(chrome, /active tab index of w/);
   assert.match(chrome, /repeat with i from n0 to 1 by -1/);
   assert.match(chrome, /close tab i of w/);
   assert.doesNotMatch(chrome, /System Events|whose/);
-  assert.match(closeTabsScript('Safari').join('\n'), /tell application "Safari"[\s\S]*index of current tab/);
+  assert.match(closeTabsScript('Safari').join('\n'), /tell application id "com.apple.Safari"[\s\S]*index of current tab/);
   const a = closeTabsArgs('Google Chrome', { do: 'close_tab', others: true });
   assert.deepEqual(a.args.slice(-2), ['others', '']);
   assert.deepEqual(closeTabsArgs('Google Chrome', { text: 'Gmail' }).args.slice(-2), ['text', 'Gmail']);

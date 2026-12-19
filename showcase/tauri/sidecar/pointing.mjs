@@ -1,3 +1,4 @@
+import { profileMixup } from './chromeui.mjs';
 // Screenshots reach the model resized (Retina pixels, then capped), so its x/y are image pixels, not screen points.
 // scale 'norm1000': the model answers on a 0–1000 grid over the image whatever its size (Qwen3-VL, Qwen3.5), so
 // size is that grid and the bounds checks match it.
@@ -152,7 +153,7 @@ export function pointReadings(map, x, y) {
  *  Grid models (Gemini): the grid reading is primary; if it lands on no control but the pixel reading lands on a labelled one,
  *  `use` is that point (and the note says so); if neither lands on a control the click is refused. No controls known: the
  *  primary reading is clicked and the note says "not verified". Pixel models: refuse when only the grid reading lands. */
-export function clickAtCheck(map, x, y, controls) {
+export function clickAtCheck(map, x, y, controls, opts = {}) {
   const { asPixels, asGrid } = pointReadings(map, x, y);
   const gridFirst = map.scale === 'norm1000';
   const main = gridFirst ? asGrid : asPixels;
@@ -161,6 +162,12 @@ export function clickAtCheck(map, x, y, controls) {
   const hitOther = other ? targetAt(controls, other) : null;
   const near = () => (controls ?? []).filter((c) => c.bounds && !c.offscreen && c.label).map((c) => ({ c, d: Math.hypot(c.bounds[0] + c.bounds[2] / 2 - main[0], c.bounds[1] + c.bounds[3] / 2 - main[1]) })).sort((a, b) => a.d - b.d).slice(0, 3).map((n) => describeControl(n.c)).join(', ');
   const base = { point: main, asGrid, hit: hitMain, hitGrid: gridFirst ? hitMain : hitOther };
+  if (opts.blank) { // he asked for an empty spot: no control is wanted there
+    if (hitMain) return { ...base, refuse: `Nothing was clicked: that spot is on ${describeControl(hitMain)}, not empty space. Pick a spot on no control (blank page area).` };
+    return { ...base, note: 'clicked an empty spot, as asked' };
+  }
+  const mix = opts.words ? profileMixup(hitMain, controls, opts.words) : null;
+  if (mix) return { ...base, refuse: `Nothing was clicked. ${mix}` };
   if (!(controls ?? []).length) return { ...base, note: 'not verified: the window listed no controls, so what is under that point is unknown' };
   if (!hitMain && hitOther?.label) {
     if (gridFirst) return { ...base, use: other, hit: hitOther, note: `the 0–1000 grid point was on no control, but read as pixels it is on ${describeControl(hitOther)}, so I clicked that` };
