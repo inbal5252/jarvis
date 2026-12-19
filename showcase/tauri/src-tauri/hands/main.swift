@@ -1175,6 +1175,14 @@ func pressKey(_ combo: String) -> Bool {
     Thread.sleep(forTimeInterval: 0.05)
     return true
 }
+/// What the accessibility tree has under a global point, as `role "label"` (for the click diagnostics and the result).
+func underPoint(_ p: CGPoint) -> String {
+    var el: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &el) == .success, let e = el else { return "nothing readable" }
+    let role = (str(e, kAXRoleAttribute) ?? "unknown").replacingOccurrences(of: "AX", with: "")
+    let label = (str(e, kAXTitleAttribute) ?? str(e, kAXDescriptionAttribute) ?? "").replacingOccurrences(of: "\"", with: "'")
+    return label.isEmpty ? role : "\(role) \"\(String(label.prefix(40)))\""
+}
 func click(_ p: CGPoint) {
     if inBackground {
         if bgClick(bgPid!, p) { return }
@@ -2084,7 +2092,12 @@ case "act":
             guard let x = s["x"] as? Double, let y = s["y"] as? Double else { out(["ok": false, "error": "Step \(i + 1): click_at needs x and y", "done": done]) }
             let global = s["global"] as? Bool ?? false
             emitStep(i, "click_at", nil, at: global ? CGPoint(x: x, y: y) : CGPoint(x: w.x + x, y: w.y + y))
-            click(global ? CGPoint(x: x, y: y) : CGPoint(x: w.x + x, y: w.y + y)); done.append("clicked at \(Int(x)),\(Int(y))")
+            let aimed = global ? CGPoint(x: x, y: y) : CGPoint(x: w.x + x, y: w.y + y)
+            let seenBefore = underPoint(aimed)
+            click(aimed)
+            // Diagnostics for the log and the result: where the pointer really is now and what sits under the aimed point.
+            let curNow = CGEvent(source: nil)?.location ?? aimed
+            done.append("clicked at \(Int(x)),\(Int(y)) [aimed \(Int(aimed.x)),\(Int(aimed.y)); pointer now \(Int(curNow.x)),\(Int(curNow.y)); under it: \(seenBefore)]")
             clickedSpot = true
         case "hover":
             // Rests the pointer on something without clicking, so controls that only show on hover (a card's ⋯ menu)

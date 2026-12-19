@@ -30,7 +30,7 @@ assert.ok(!/sk-[A-Za-z0-9]{20}/.test(liveSaid('my key is sk-abcdefghijklmnopqrst
 assert.ok(!/4111/.test(liveSaid('card 4111 1111 1111 1111 please')));
 
 // Tab guard: bare Close in a browser is refused; with near/index, other apps, other words are fine.
-assert.match(activeTabCloseProblem('Google Chrome', [{ do: 'click_text', text: 'Close' }]), /close_tab/);
+assert.match(activeTabCloseProblem('Google Chrome', [{ do: 'click_text', text: 'Close' }]), /tabs before/);
 assert.match(activeTabCloseProblem('Safari', [{ do: 'click_text', text: 'close tab' }]), /CURRENT tab/);
 assert.equal(activeTabCloseProblem('Chrome', [{ do: 'click_text', text: 'Close', near: 'Inbox' }]), null);
 assert.equal(activeTabCloseProblem('Chrome', [{ do: 'close_tab', text: 'Inbox' }]), null);

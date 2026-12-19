@@ -810,6 +810,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink
   askShell: (msg) => shellCall(msg),
   workdir: WORKDIR,
   pointScale: () => pointScale(config.model ?? ''),
+  clickLog: (d) => logLine('click_diag', d),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
   // Looked up when a tool runs (the real scheduler is made further down, once the missions exist).
   scheduler: { schedule: async (a) => { const id = await scheduler.schedule(a); scheduleJobs(); panel(); return id; }, get: (id) => scheduler.get(id), list: () => scheduler.list(), cancel: async (id) => { const j = await scheduler.cancel(id); scheduleJobs(); panel(); return j; } },

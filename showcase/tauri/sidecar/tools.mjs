@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/gg-engine';
 import { z } from 'zod';
-import { gridMixupProblem, pointBoundsProblem, parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { clickAtCheck, clickVerdict, windowSignature, gridMixupProblem, pointBoundsProblem, parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkQuit, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
@@ -83,11 +83,16 @@ export const shellFor = (command, platform = process.platform, env = process.env
 const BROWSER_APP = /\b(safari|chrome|chromium|firefox|arc|brave|edge|opera|vivaldi|browser)\b/i;
 const CLOSE_WORDS = /^\s*(close|close tab|quit|delete|remove|x|×|✕)\s*$/i;
 /** A bare "Close"-like click_text in a browser would hit the ACTIVE tab's close button: refuse and point at close_tab with explicit text|url|index. null when fine. */
+/** Chrome's AppleScript for "close every tab but this one". It counts the tabs before and after, so the report is what really happened. */
+export const CHROME_CLOSE_OTHERS_SCRIPT = `osascript -e 'tell application "Google Chrome"' -e 'set w to front window' -e 'set keepId to id of active tab of w' -e 'set n0 to count of tabs of w' -e 'repeat with i from n0 to 1 by -1' -e 'if id of tab i of w is not keepId then close tab i of w' -e 'end repeat' -e 'return "tabs before: " & n0 & ", after: " & (count of tabs of w)' -e 'end tell'`;
+/** Appended to a failed Chrome-tab osascript: the variables "active"/"selected" do not exist; this one works. */
+export const chromeTabsHint = (cmd, err) => (/google chrome/i.test(cmd) && /\btabs?\b/i.test(cmd) && /not defined|-2753|syntax error/i.test(err) ? `\nThat script is wrong (tabs have no "active"/"selected" property to filter on). Use this, and report the before/after counts it prints:\n${CHROME_CLOSE_OTHERS_SCRIPT}` : '');
 export function activeTabCloseProblem(app, steps) {
   if (!BROWSER_APP.test(String(app ?? ''))) return null;
   const bad = (steps ?? []).find((s) => s?.do === 'click_text' && CLOSE_WORDS.test(String(s.text ?? '')) && !s.near && s.index == null);
-  return bad ? `Not run: clicking "${bad.text}" in a browser closes the CURRENT tab. To close other tabs use the close_tab step with explicit text, url or index of that tab, never the active tab unless the user said so. Nothing was clicked.` : null;
+  return bad ? `Not run: clicking "${bad.text}" in a browser closes the CURRENT tab. To close the OTHER tabs in Chrome run run_command with this script (below); never click each tab. Nothing was clicked.\n${CHROME_CLOSE_OTHERS_SCRIPT}` : null;
 }
+const describeHit = (c) => `${c.role ?? 'control'}${c.label ? ` "${String(c.label).slice(0, 40)}"` : ''}`;
 const NOT_CHECKED = 'ran; not confirmed, the effect was not checked';
 const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : 'this computer';
 const LINUX = process.platform === 'linux';
@@ -379,7 +384,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ words = () => '', allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }) }) {
+export function createTools({ words = () => '', allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', clickLog = () => {}, skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }) }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -1257,8 +1262,21 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
             }
           }
           const mapped = [];
+          const clickNotes = []; // what each raw click_at point landed on, for the result
+          // The window as it is before any click: what a raw point lands on, and the "did it change" check afterwards.
+          const wantsClick = steps.some((s) => ['click_at', 'click', 'click_text'].includes(s.do));
+          const pre = wantsClick ? await hands('ui', spec, 'controls').catch(() => null) : null;
+          const preControls = Array.isArray(pre?.controls) ? pre.controls : [];
+          const preSig = pre ? windowSignature(pre.window?.title, preControls) : null;
           for (const [i, s] of steps.entries()) {
-            if ((s.do === 'click_at' || s.do === 'hover') && s.x != null && s.y != null) { const [x, y] = await shotPoint(s.x, s.y); mapped.push({ ...s, x, y, global: true, rel: [s.x, s.y] }); }
+            if ((s.do === 'click_at' || s.do === 'hover') && s.x != null && s.y != null) {
+              const [x, y] = await shotPoint(s.x, s.y);
+              const chk = lastShot && !lastShot.unmapped ? clickAtCheck(lastShot, s.x, s.y, preControls) : null;
+              try { clickLog({ do: s.do, target: asked, shot: lastShot?.size, scale: lastShot?.scale, area: lastShot?.bounds, origin: lastShot?.origin, model: [s.x, s.y], screen: [x, y], asGrid: chk?.asGrid, hit: chk?.hit ? describeHit(chk.hit) : null, hitGrid: chk?.hitGrid ? describeHit(chk.hitGrid) : null, controls: preControls.length, refused: !!chk?.refuse }); } catch { /* logging never fails a click */ }
+              if (chk?.refuse && s.do === 'click_at') throw new Error(chk.refuse);
+              if (chk?.note) clickNotes.push(`${s.do === 'hover' ? 'hover' : 'click_at'} ${Math.round(s.x)},${Math.round(s.y)}: ${chk.note}`);
+              mapped.push({ ...s, x, y, global: true, rel: [s.x, s.y] });
+            }
             else if (live && i < upTo && s.id != null) { const c = live(s.id); mapped.push({ ...s, id: c.id, label: c.label }); }
             else mapped.push(s);
           }
@@ -1312,9 +1330,13 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
             const win = res.window ?? lastRead ?? { id: null, app: asked, title: '' };
             const appName = win.app ?? asked;
             // A click or key press is only posted to the app; nothing checks it landed. Say so, and never a bare "done".
-            const done = (Array.isArray(res.done) ? res.done : []).map((d) => (/^(clicked|click|double-clicked|right-clicked|pressed|press|tapped|dragged)\b/i.test(String(d)) ? `${d} (${NOT_CHECKED})` : d));
-            if (list.some((s) => /click|press|tap|key/i.test(String(s?.do))) && done.length && !done.some((d) => String(d).includes(NOT_CHECKED))) done.push(`(${NOT_CHECKED})`); // whatever the helper called its steps, a click or key is never reported as checked
             const controls = Array.isArray(res.controls) ? res.controls : [];
+            // Music apps are checked against the app's own state elsewhere (it needs the "not confirmed" wording); others get the window-changed check.
+            const verdict = preSig && controls.length && !/spotify|music/i.test(String(res.window?.app ?? asked)) ? clickVerdict(preSig, windowSignature(win.title, controls)) : null;
+            const how = verdict ?? NOT_CHECKED;
+            const done = (Array.isArray(res.done) ? res.done : []).map((d) => (/^(clicked|click|double-clicked|right-clicked|pressed|press|tapped|dragged)\b/i.test(String(d)) ? `${d} (${how})` : d));
+            if (list.some((s) => /click|press|tap|key/i.test(String(s?.do))) && done.length && !done.some((d) => String(d).includes(how))) done.push(`(${how})`); // whatever the helper called its steps, a click or key is never reported as checked
+            if (clickNotes.length) done.push(`[${clickNotes.join('; ')}${list.some((s) => s.do === 'click_at') ? '. Raw coordinates are a last resort: in apps like Spotify and Chrome call read_window and click by id (or click_text)' : ''}]`);
             if (!controls.length) return `In ${appName}: ${done.join(', ') || NOT_CHECKED}.`;
             lastRead = { win: win.id, app: appName, controls, turn, title: win.title ?? '' };
             return `In ${appName}: ${done.join(', ') || NOT_CHECKED}.\nNow showing: ${win.title || appName}\n${controlList(controls, res.texts)}`;
@@ -1598,7 +1620,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const [sh, shArgs, shOpts] = shellFor(command);
         const r = await run(sh, shArgs, { ...shOpts, cwd: workdir, env: { ...process.env, ...GIT_SAFE } });
         const out = clip((r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : '')).trim() || '(no output)', 12_000);
-        if (r.err && r.err.code !== 0) throw new Error(`Exit ${r.err.code ?? r.err.signal}\n${out}`);
+        if (r.err && r.err.code !== 0) throw new Error(`Exit ${r.err.code ?? r.err.signal}\n${out}${chromeTabsHint(String(command ?? ''), out)}`);
         return out;
       },
     },

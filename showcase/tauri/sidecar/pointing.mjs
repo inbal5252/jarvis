@@ -111,3 +111,57 @@ export function gridMixupProblem(shot, x, y, drawn) {
   }
   return null;
 }
+
+// ---------- what a raw click_at point lands on, and whether the click did anything ----------
+// Gemini models answer image coordinates on a 0–1000 grid more often than in pixels, and a pixel reading of a grid answer
+// lands in the wrong place (976 of 1000 is the right edge; 976 px of 1568 is the middle). The window's controls tell which
+// reading hit something real.
+const NOT_A_TARGET = /^(window|group|scroll area|web area|application|splitter group|toolbar|tab group|list|outline|table|unknown|image|text)$/i;
+
+/** Controls (with bounds [x, y, w, h] in screen points) under a screen point, smallest first. */
+export function controlsAt(controls, [px, py]) {
+  return (controls ?? [])
+    .filter((c) => Array.isArray(c?.bounds) && c.bounds.length === 4 && !c.offscreen && px >= c.bounds[0] && px <= c.bounds[0] + c.bounds[2] && py >= c.bounds[1] && py <= c.bounds[1] + c.bounds[3])
+    .sort((a, b) => a.bounds[2] * a.bounds[3] - b.bounds[2] * b.bounds[3]);
+}
+/** The smallest control under the point that can be clicked on purpose (not a window, group or plain text), or null. */
+export function targetAt(controls, pt) {
+  return controlsAt(controls, pt).find((c) => !NOT_A_TARGET.test(String(c.role ?? '')) || (c.label && /button|link|tab/i.test(String(c.role ?? '')))) ?? null;
+}
+export const describeControl = (c) => (c ? `${c.role ?? 'control'}${c.label ? ` "${String(c.label).slice(0, 40)}"` : ''}${c.id != null ? ` (id ${c.id})` : ''}` : 'nothing readable');
+
+/** Both readings of a model's x, y on a screenshot, as screen points: as image pixels and as a 0–1000 grid over the area. */
+export function pointReadings(map, x, y) {
+  const w = map.sx * map.size[0], h = map.sy * map.size[1]; // the area the picture covers, in screen points
+  const grid = [Math.round(map.origin[0] + (x / 1000) * w), Math.round(map.origin[1] + (y / 1000) * h)];
+  return map.scale === 'norm1000' ? { asPixels: null, asGrid: toScreen(map, x, y) } : { asPixels: toScreen(map, x, y), asGrid: grid };
+}
+
+/** Judges a raw click_at before it runs. controls: the window's controls with bounds. Returns { go, note, refuse }:
+ *  refuse is set only when the pixel reading lands on nothing while the 0–1000 reading lands on a labelled control. */
+export function clickAtCheck(map, x, y, controls) {
+  const { asPixels, asGrid } = pointReadings(map, x, y);
+  const main = asPixels ?? asGrid;
+  const hitMain = targetAt(controls, main);
+  const hitGrid = asPixels ? targetAt(controls, asGrid) : null;
+  const near = () => (controls ?? []).filter((c) => c.bounds && !c.offscreen && c.label).map((c) => ({ c, d: Math.hypot(c.bounds[0] + c.bounds[2] / 2 - main[0], c.bounds[1] + c.bounds[3] / 2 - main[1]) })).sort((a, b) => a.d - b.d).slice(0, 3).map((n) => describeControl(n.c)).join(', ');
+  const base = { point: main, asGrid, hit: hitMain, hitGrid };
+  if (!(controls ?? []).length) return { ...base, note: 'the window listed no controls, so what is under that point is unknown' };
+  if (!hitMain && hitGrid?.label) return { ...base, refuse: `Nothing was clicked: ${Math.round(x)}, ${Math.round(y)} read as pixels is on no control, but read as a 0–1000 grid it is on ${describeControl(hitGrid)}. Click that by its id (read_window first), or give x, y in this screenshot's pixels.` };
+  if (!hitMain) return { ...base, note: `nothing readable is under that point (nearest: ${near() || 'none'})` };
+  const alt = hitGrid && hitGrid !== hitMain && hitGrid.label && hitGrid.label !== hitMain.label ? `; read as a 0–1000 grid it would have been ${describeControl(hitGrid)}` : '';
+  return { ...base, note: `that point is on ${describeControl(hitMain)}${alt}` };
+}
+
+const TIMEY = /\b\d{1,2}:\d{2}\b/;
+/** What a window shows, minus what changes by itself (clock-like text, sliders): a click "did something" when this differs. */
+export function windowSignature(title, controls) {
+  return JSON.stringify([String(title ?? ''), (controls ?? []).filter((c) => !c.offscreen && !/slider|progress|scroll/i.test(String(c.role ?? '')) && !TIMEY.test(`${c.label ?? ''} ${c.value ?? ''}`)).map((c) => [c.role, c.label ?? '', c.value ?? '', !!c.focused, !!c.current])]);
+}
+/** The honest line for a click: verified only when the window's state really differs afterwards. */
+export function clickVerdict(before, after) {
+  if (!before || !after) return null;
+  return before === after
+    ? 'NOT verified: nothing in the window changed after it, so it may not have worked'
+    : 'verified only that the window changed afterwards, not that it was the intended effect';
+}

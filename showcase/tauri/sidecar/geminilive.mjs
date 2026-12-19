@@ -60,6 +60,7 @@ export function stateStamp(n, now = new Date()) {
 }
 
 const HISTORY_TURNS = 8;
+export const UNSURE_NOTE = '[Jarvis system note, not said by him: your last action request was cut off or its result was never confirmed. It does not count as done. Do not say you pressed, clicked, opened, closed or played anything unless a tool succeeded in THIS turn; if he asks about it, say you are not sure it was done.]';
 const IDLE_MS = 5 * 60_000;
 const CONNECT_MS = 12_000;
 const LOOK_MS = 15_000; // an automatic take_screenshot that has not answered by then is given up on
@@ -207,8 +208,10 @@ export function foldMusicState(resultText, want, stateText) {
   if (ok) return { text: `${String(resultText).replace(/ \(ran; not confirmed, the effect was not checked\)/g, '')}\nChecked with Spotify afterwards: ${st.trim()}`, confirmed: true };
   return { text: `${resultText}\nChecked with Spotify afterwards: it says ${state}, which is not what was asked, so it may not have worked.`, confirmed: false };
 }
+// "Pressed it." / "Clicked the button." / "I hit it.": the same claim without the "I".
+const CLAIM_BARE = new RegExp(`(?:^|[.!?,] ?)(?:yes,? |ok(?:ay)?,? )?${DID_VERBS} (?:it|that|them|the|your|both|all|twice|once)\\b|\\bi (?:just |already )?(?:hit|did) (?:it|that|the)\\b`);
 /** True when the model says it already did something on the Mac (clicked, opened, pressed, sent, typed, saved, deleted, closed, followed the link). */
-export function claimsAction(transcript) { const t = norm(transcript); return !!t && CLAIM_DID.test(t); }
+export function claimsAction(transcript) { const t = norm(transcript); return !!t && (CLAIM_DID.test(t) || CLAIM_BARE.test(t)); }
 
 // A queue the socket pushes into and a turn pulls from.
 class Inbox {
@@ -254,8 +257,11 @@ export class GeminiLive {
   /** A promise the model made before he cut in and never kept: said once at the next opportunity (never while an answer is generating), dropped after two minutes. */
   takeCarry() {
     const c = this.carry; this.carry = '';
-    if (!c || Date.now() - (this.carryAt ?? 0) > 120_000) return '';
-    return `[Jarvis system note, not said by him: before he cut in you said "${c}" but never did it. If he still wants it, do it now with a tool, or say plainly that you could not. Do not just promise it again.]`;
+    const parts = [];
+    if (c && Date.now() - (this.carryAt ?? 0) <= 120_000) parts.push(`[Jarvis system note, not said by him: before he cut in you said "${c}" but never did it. If he still wants it, do it now with a tool, or say plainly that you could not. Do not just promise it again.]`);
+    // The last action was cut off or never confirmed: whatever he says next, a claim about it needs a tool result in THAT turn.
+    if (this.carryDid && Date.now() - (this.carryDidAt ?? 0) <= 300_000) { this.carryDid = false; parts.push(UNSURE_NOTE); }
+    return parts.join('\n');
   }
 
   get open() { return !!this.ws && this.ws.readyState === 1 && !this.goAway; }
@@ -800,7 +806,7 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
         this.turning = false; if (this.shotTurn === shotToken) this.shotTurn = null;
         for (const c of calls.values()) c.ctl.abort();
         if (this.goAway && this.ws) this.rotateSoon();
-        if (!retry) { diag.got = got; diag.ms = Date.now() - t0; diag.said = liveSaid(heard); diag.replyChars = (transcript + modelText).length; diag.tools = called.size; try { this.log('live_turn', diag); } catch { /* logging never fails a turn */ } }
+        if (!retry) { if (diag.ended !== 'end' || (called.size && (unconfirmed || !acted))) { this.carryDid = true; this.carryDidAt = Date.now(); } else if (acted && !unconfirmed) this.carryDid = false; diag.got = got; diag.ms = Date.now() - t0; diag.said = liveSaid(heard); diag.replyChars = (transcript + modelText).length; diag.tools = called.size; try { this.log('live_turn', diag); } catch { /* logging never fails a turn */ } }
       }
     }
   }
