@@ -60,6 +60,24 @@ console.log('an unknown step "do" is refused in plain words, be');
   s.close();
 }
 
+console.log('refused click: auto screenshot names the window, identical retry rejected');
+// ---- 2026-12-19 15:42: the auto screenshot after a refusal is of the window the call named, and the same numbers are not accepted again ----
+{
+  let n = 0;
+  const WS = mockWS((sock, m) => {
+    if (m.setup) return sock.server({ setupComplete: {} });
+    if (m.clientContent?.turnComplete) return calls(sock, ['a1', 'act_in_app', { target: 'Google Chrome', steps: [{ do: 'click_at', x: 756, y: 715 }] }]);
+    if (m.toolResponse) { n++; if (n === 1) return calls(sock, ['a2', 'act_in_app', { target: 'Google Chrome', steps: [{ do: 'click_at', x: 756, y: 715 }] }]); say(sock, 'I could not.'); }
+  });
+  const s = mk(WS), ran = [];
+  await collect(s.turn('click the profile icon', { runTool: async (c) => { ran.push(c); return c.name === 'take_screenshot' ? SHOT : { text: 'In Chrome: clicked' }; } }));
+  assert.deepEqual(ran.map((c) => c.name), ['take_screenshot'], 'only the screenshot ran; the identical retry did not');
+  assert.equal(ran[0].args.target, 'Google Chrome');
+  const rs = WS.made[0].sent.filter((m) => m.toolResponse).map((m) => m.toolResponse.functionResponses[0]);
+  assert.match(rs[1].response.error, /same numbers as before the new screenshot/);
+  s.close();
+}
+
 console.log('a click by coordinates without a screenshot: one i');
 // ---- a click by coordinates without a screenshot: one is taken for it, the click is not run, the retry runs ----
 {
@@ -67,7 +85,7 @@ console.log('a click by coordinates without a screenshot: one i');
   const WS = mockWS((sock, m) => {
     if (m.setup) return sock.server({ setupComplete: {} });
     if (m.clientContent?.turnComplete) return calls(sock, ['a1', 'act_in_app', { target: 'Notes', steps: [{ do: 'click_at', x: 1, y: 2 }] }]);
-    if (m.toolResponse) { n++; if (n === 1) return calls(sock, ['a2', 'act_in_app', { target: 'Notes', steps: [{ do: 'click_at', x: 1, y: 2 }] }]); say(sock, 'Clicked.'); }
+    if (m.toolResponse) { n++; if (n === 1) return calls(sock, ['a2', 'act_in_app', { target: 'Notes', steps: [{ do: 'click_at', x: 3, y: 4 }] }]); say(sock, 'Clicked.'); }
   });
   const s = mk(WS), ran = [];
   const ev = await collect(s.turn('click the box', { runTool: async (c) => { ran.push(c.name); return c.name === 'take_screenshot' ? SHOT : { text: 'In Notes: clicked' }; } }));
@@ -268,4 +286,13 @@ console.log('a screenshot frame is given a moment before the to');
   assert.ok(resp._t - frame._t >= 70, `the tool answer came ${resp._t - frame._t} ms after the frame`);
   s.close();
 }
+console.log('first-person claim with no tool: suffix');
+{
+  const WS = mockWS((sock, m) => { if (m.setup) return sock.server({ setupComplete: {} }); if (m.clientContent?.turnComplete) return say(sock, 'I clicked the profile icon.'); });
+  const s = mk(WS);
+  const ev = await collect(s.turn('click the profile icon', { runTool: async () => ({ text: 'x' }) }));
+  assert.match(texts(ev), /I did not do that myself\./);
+  s.close();
+}
+
 console.log('actions guard tests: passed');

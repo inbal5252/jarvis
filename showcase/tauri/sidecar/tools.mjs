@@ -83,14 +83,41 @@ export const shellFor = (command, platform = process.platform, env = process.env
 const BROWSER_APP = /\b(safari|chrome|chromium|firefox|arc|brave|edge|opera|vivaldi|browser)\b/i;
 const CLOSE_WORDS = /^\s*(close|close tab|quit|delete|remove|x|×|✕)\s*$/i;
 /** A bare "Close"-like click_text in a browser would hit the ACTIVE tab's close button: refuse and point at close_tab with explicit text|url|index. null when fine. */
-/** Chrome's AppleScript for "close every tab but this one". It counts the tabs before and after, so the report is what really happened. */
-export const CHROME_CLOSE_OTHERS_SCRIPT = `osascript -e 'tell application "Google Chrome"' -e 'set w to front window' -e 'set keepId to id of active tab of w' -e 'set n0 to count of tabs of w' -e 'repeat with i from n0 to 1 by -1' -e 'if id of tab i of w is not keepId then close tab i of w' -e 'end repeat' -e 'return "tabs before: " & n0 & ", after: " & (count of tabs of w)' -e 'end tell'`;
-/** Appended to a failed Chrome-tab osascript: the variables "active"/"selected" do not exist; this one works. */
-export const chromeTabsHint = (cmd, err) => (/google chrome/i.test(cmd) && /\btabs?\b/i.test(cmd) && /not defined|-2753|syntax error/i.test(err) ? `\nThat script is wrong (tabs have no "active"/"selected" property to filter on). Use this, and report the before/after counts it prints:\n${CHROME_CLOSE_OTHERS_SCRIPT}` : '');
+/** AppleScript lines (for osascript -e, args: mode, needle) that close tabs of the front window in Chrome or Safari. Uses each app's own
+ *  dictionary (no System Events). mode: others (keep the active tab) | text (title or address contains needle) | url | index. */
+export function closeTabsScript(app) {
+  const safari = /safari/i.test(String(app));
+  const name = safari ? 'Safari' : 'Google Chrome';
+  const [keep, title] = safari ? ['index of current tab of w', 'name of t'] : ['active tab index of w', 'title of t'];
+  return ['on run argv', 'set mode to item 1 of argv', 'set needle to item 2 of argv', `tell application "${name}"`, 'set w to front window', 'set n0 to count of tabs of w', `set keepIdx to ${keep}`, 'set k to 0', 'set gone to ""',
+    'repeat with i from n0 to 1 by -1', 'set t to tab i of w', 'set doIt to false', 'if mode is "others" then', 'set doIt to (i is not keepIdx)', 'else if mode is "text" then', `set doIt to ((${title}) contains needle) or ((URL of t) contains needle)`,
+    'else if mode is "url" then', 'set doIt to ((URL of t) contains needle)', 'else if mode is "index" then', 'set doIt to (i is (needle as integer))', 'end if', 'if doIt then', `set gone to gone & (${title}) & " | "`, 'close tab i of w', 'set k to k + 1', 'end if', 'end repeat',
+    'return (n0 as text) & "," & ((count of tabs of w) as text) & "," & (k as text) & "," & gone', 'end tell', 'end run'];
+}
+/** The osascript arguments for one close_tab step, or an error text. */
+export function closeTabsArgs(app, step) {
+  let mode, needle = '';
+  if (step?.others) mode = 'others';
+  else if (step?.index != null) { mode = 'index'; needle = String(step.index); }
+  else if (step?.url) { mode = 'url'; needle = String(step.url); }
+  else if (step?.text) { mode = 'text'; needle = String(step.text); }
+  else return { error: "close_tab needs others:true (keeps the active tab), or text, url or index." };
+  return { args: [...closeTabsScript(app).flatMap((l) => ['-e', l]), mode, needle] };
+}
+/** The result sentence from osascript's "before,after,closed,titles" answer. */
+export function closeTabsReport(app, out, mode) {
+  const [n0, n1, k, ...rest] = String(out).trim().split(',');
+  const titles = rest.join(',').split(' | ').map((x) => x.trim()).filter(Boolean).slice(0, 12);
+  const name = /safari/i.test(String(app)) ? 'Safari' : 'Chrome';
+  if (!(Number(k) > 0)) return `No tab in ${name}'s front window matched, so none was closed (tabs before ${n0}, after ${n1}).`;
+  return `Closed ${k} of ${n0} tabs in ${name}'s front window${mode === 'others' ? ' (kept the active tab)' : ''}; tabs now ${n1}. Closed: ${titles.join('; ') || 'untitled'}.`;
+}
+/** Appended to a failed Chrome-tab osascript: the variables "active"/"selected" do not exist; the act_in_app step works. */
+export const chromeTabsHint = (cmd, err) => (/google chrome/i.test(cmd) && /\btabs?\b/i.test(cmd) && /not defined|-2753|syntax error|-1728/i.test(err) ? `\nThat script is wrong (tabs have no "active"/"selected" property to filter on). Instead call act_in_app with target "Google Chrome" and steps [{do:'close_tab', others:true}]; it keeps the active tab and reports the before/after counts.` : '');
 export function activeTabCloseProblem(app, steps) {
   if (!BROWSER_APP.test(String(app ?? ''))) return null;
   const bad = (steps ?? []).find((s) => s?.do === 'click_text' && CLOSE_WORDS.test(String(s.text ?? '')) && !s.near && s.index == null);
-  return bad ? `Not run: clicking "${bad.text}" in a browser closes the CURRENT tab. To close the OTHER tabs in Chrome run run_command with this script (below); never click each tab. Nothing was clicked.\n${CHROME_CLOSE_OTHERS_SCRIPT}` : null;
+  return bad ? `Not run: clicking "${bad.text}" in a browser closes the CURRENT tab. To close the OTHER tabs in Chrome call act_in_app with steps [{do:'close_tab', others:true}] (all at once, keeps the active tab); to close one tab give text, url or index. Never click each tab. Nothing was clicked.` : null;
 }
 const describeHit = (c) => `${c.role ?? 'control'}${c.label ? ` "${String(c.label).slice(0, 40)}"` : ''}`;
 const NOT_CHECKED = 'ran; not confirmed, the effect was not checked';
@@ -391,6 +418,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
   let axNudged = 0;
   const ledger = createTypedLedger(); // typed text per window and field: one that may have landed is never typed blindly a second time
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
+  const appWindows = new Map(); // app name (lower case) -> id of the window its last read_window or screenshot used
   let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
   let turn = 0;
@@ -479,6 +507,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     const elsewhere = Array.isArray(res.elsewhere) ? res.elsewhere : res.elsewhere ? [String(res.elsewhere)] : [];
     const appName = win.app ?? t;
     lastRead = { win: win.id, app: appName, controls, turn, title: win.title ?? '' };
+    if (win.id != null) appWindows.set(String(appName).toLowerCase(), win.id);
     const others = (all?.windows ?? []).filter((w) => w.app === appName && w.id !== win.id).length;
     const head = `${appName}${win.title ? ` — ${win.title}` : ''}${others ? ` (front window; ${appName} has ${others} more, which draw with text also searches)` : ''}`;
     if (!controls.length && !texts.length) return `${head}\n${res.note || 'No accessibility tree was available and no text was read from it (OCR found nothing). Use take_screenshot and click_at, or click_text with the visible words.'}`;
@@ -526,6 +555,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     // The model's way of pointing (pixels or a 0–1000 grid), read once per screenshot: the model can change between requests.
     const scale = pointScale();
     lastShot = !size || !bounds ? null : shotFits(area, ...size) ? { ...shotMap(area, ...size, scale), bounds, win: res.window?.id ?? null, turn, at: Date.now() } : { unmapped: true, turn, at: Date.now() };
+    if (res.window?.id != null && res.window.app) appWindows.set(String(res.window.app).toLowerCase(), res.window.id);
     const what = res.window ? `the ${res.window.app} window${res.window.title ? ` "${res.window.title}"` : ''}` : 'the whole screen';
     const dims = lastShot?.unmapped ? ` (it doesn't line up with the window on screen, so don't point or click by its pixels; use visible words)` : size ? shotUnits(...size, scale) : '';
     const blankNote = blank ? ' The capture came back empty or flat even after a second try (the window may still be switching, or it is protected). Say it looks blank; never describe contents you cannot see.' : '';
@@ -1005,6 +1035,20 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     return { steps, notes };
   }
   // Long text, or a place where keystrokes don't reach (Google Docs, a web page): clipboard, cmd+v, read back. The clipboard is put back when it held text.
+  async function browserTabApp(appKey, asked, spec) {
+    for (const c of [appKey, lastRead?.app, asked]) if (/chrome|safari/i.test(String(c ?? ''))) return String(c);
+    const loc = await hands('locate', spec).catch(() => null);
+    return /chrome|safari/i.test(String(loc?.window?.app ?? '')) ? loc.window.app : null;
+  }
+  // close_tab in Chrome or Safari through the browser's own AppleScript dictionary (the helper has no such step there).
+  async function closeTabStep(s, app) {
+    if (process.platform !== 'darwin') return "Closing tabs this way works only on a Mac, so nothing was closed.";
+    const a = closeTabsArgs(app, s);
+    if (a.error) return a.error;
+    const r = await run('osascript', a.args, { timeout: 20_000 });
+    if (r.err) throw new Error(`Closing tabs failed: ${String(r.stderr || r.err.message).trim().slice(0, 200)}. Nothing may have been closed; read the tabs again before saying anything.`);
+    return closeTabsReport(app, r.stdout, a.args.at(-2));
+  }
   async function pasteStep(s, { t, spec, ctx }) {
     const text = String(s.text ?? '');
     if (!text) return 'Nothing to paste.';
@@ -1219,7 +1263,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
             id: z.number().int().optional(), field: z.string().optional(), text: z.string().optional(), option: z.string().optional(), near: z.string().optional(),
             key: z.string().optional(), direction: z.enum(['down', 'up', 'left', 'right']).optional(), amount: z.number().int().optional(), to_end: z.boolean().optional(),
             x: z.number().optional(), y: z.number().optional(), seconds: z.number().optional(),
-            workspace: z.string().optional(), index: z.number().int().optional(), url: z.string().optional(), to: z.string().optional(), name: z.string().optional(), current: z.string().optional(),
+            workspace: z.string().optional(), others: z.boolean().optional(), index: z.number().int().optional(), url: z.string().optional(), to: z.string().optional(), name: z.string().optional(), current: z.string().optional(),
           })).min(1, ARRAYS_ONLY).max(40, ARRAYS_ONLY)),
         }),
         executionMode: 'sequential',
@@ -1239,7 +1283,12 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
           }
           // Stay on the exact window read for this request: an app can have several, and keystrokes must land in this one.
           const sameApp = lastRead?.turn === turn && (asked === 'front' || (lastRead.app ?? '').toLowerCase().includes(asked.toLowerCase()) || (asked.toLowerCase() === 'browser'));
-          const t = sameApp ? `window:${lastRead.win}` : asked;
+          let t = sameApp ? `window:${lastRead.win}` : asked;
+          // Not read this turn, but this app's window was read or shot before: use it if it still exists (not "any window of the app").
+          if (!sameApp && !/^(front|screen)$/i.test(asked) && !asked.startsWith('window:')) {
+            const key = [...appWindows.keys()].find((k) => k === asked.toLowerCase() || k.includes(asked.toLowerCase()) || asked.toLowerCase().includes(k));
+            if (key && (await hands('locate', `window:${appWindows.get(key)}`).catch(() => null))?.window?.id === appWindows.get(key)) t = `window:${appWindows.get(key)}`;
+          }
           // Ids up to the first click (or hover) come from read_window; after one the helper re-reads the page itself.
           const firstClick = steps.findIndex((s) => ['click', 'click_text', 'hover'].includes(s.do));
           const upTo = firstClick < 0 ? steps.length : firstClick + 1;
@@ -1270,8 +1319,9 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
           const preSig = pre ? windowSignature(pre.window?.title, preControls) : null;
           for (const [i, s] of steps.entries()) {
             if ((s.do === 'click_at' || s.do === 'hover') && s.x != null && s.y != null) {
-              const [x, y] = await shotPoint(s.x, s.y);
+              let [x, y] = await shotPoint(s.x, s.y);
               const chk = lastShot && !lastShot.unmapped ? clickAtCheck(lastShot, s.x, s.y, preControls) : null;
+              if (chk?.use && s.do === 'click_at') [x, y] = chk.use;
               try { clickLog({ do: s.do, target: asked, shot: lastShot?.size, scale: lastShot?.scale, area: lastShot?.bounds, origin: lastShot?.origin, model: [s.x, s.y], screen: [x, y], asGrid: chk?.asGrid, hit: chk?.hit ? describeHit(chk.hit) : null, hitGrid: chk?.hitGrid ? describeHit(chk.hitGrid) : null, controls: preControls.length, refused: !!chk?.refuse }); } catch { /* logging never fails a click */ }
               if (chk?.refuse && s.do === 'click_at') throw new Error(chk.refuse);
               if (chk?.note) clickNotes.push(`${s.do === 'hover' ? 'hover' : 'click_at'} ${Math.round(s.x)},${Math.round(s.y)}: ${chk.note}`);
@@ -1364,10 +1414,11 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
             }
           };
           try {
-            let seg = [];
+            let seg = [], tabApp;
             const flush = async () => { if (seg.length) outs.push(await execSeg(seg)); seg = []; };
             for (const s of prep.steps) {
-              if (s.do === 'paste') { await flush(); outs.push(await pasteStep(s, { t, spec, ctx })); }
+              if (s.do === 'close_tab' && (tabApp ??= await browserTabApp(appKey, asked, spec))) { await flush(); outs.push(await closeTabStep(s, tabApp)); }
+              else if (s.do === 'paste') { await flush(); outs.push(await pasteStep(s, { t, spec, ctx })); }
               else if (s.do === 'search') { await flush(); outs.push(await searchStep(s, { t, spec, ctx })); }
               else seg.push(s);
             }

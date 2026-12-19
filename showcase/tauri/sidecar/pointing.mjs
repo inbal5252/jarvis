@@ -3,7 +3,14 @@
 // size is that grid and the bounds checks match it.
 export function shotMap([x, y, w, h], imgW, imgH, scale = 'pixels') {
   const [gw, gh] = scale === 'norm1000' ? [1000, 1000] : [imgW, imgH];
-  return { origin: [x, y], sx: w / gw, sy: h / gh, size: [gw, gh], scale };
+  return { origin: [x, y], sx: w / gw, sy: h / gh, size: [gw, gh], scale, img: [imgW, imgH] };
+}
+
+/** How a model gives image coordinates: Gemini models answer on a 0–1000 grid (logged 2026-12-19: [966,53] hit nothing as
+ *  pixels but is the profile button as a grid); Qwen3-VL/3.5 do too. Everything else: pixels. base: gg-core's pointScale. */
+export const GEMINI_MODEL = /gemini/i;
+export function pointScaleFor(model, base = 'pixels') {
+  return GEMINI_MODEL.test(String(model ?? '')) ? 'norm1000' : base;
 }
 
 /** What a screenshot's result says about giving x, y: its size, and image pixels or the 0–1000 grid. */
@@ -134,22 +141,36 @@ export const describeControl = (c) => (c ? `${c.role ?? 'control'}${c.label ? ` 
 export function pointReadings(map, x, y) {
   const w = map.sx * map.size[0], h = map.sy * map.size[1]; // the area the picture covers, in screen points
   const grid = [Math.round(map.origin[0] + (x / 1000) * w), Math.round(map.origin[1] + (y / 1000) * h)];
-  return map.scale === 'norm1000' ? { asPixels: null, asGrid: toScreen(map, x, y) } : { asPixels: toScreen(map, x, y), asGrid: grid };
+  if (map.scale === 'norm1000') {
+    const [iw, ih] = map.img ?? [];
+    return { asPixels: iw && ih ? [Math.round(map.origin[0] + (x / iw) * w), Math.round(map.origin[1] + (y / ih) * h)] : null, asGrid: toScreen(map, x, y) };
+  }
+  return { asPixels: toScreen(map, x, y), asGrid: grid };
 }
 
-/** Judges a raw click_at before it runs. controls: the window's controls with bounds. Returns { go, note, refuse }:
- *  refuse is set only when the pixel reading lands on nothing while the 0–1000 reading lands on a labelled control. */
+/** Judges a raw click_at before it runs. controls: the window's controls with bounds. Returns { note, refuse, use }.
+ *  Grid models (Gemini): the grid reading is primary; if it lands on no control but the pixel reading lands on a labelled one,
+ *  `use` is that point (and the note says so); if neither lands on a control the click is refused. No controls known: the
+ *  primary reading is clicked and the note says "not verified". Pixel models: refuse when only the grid reading lands. */
 export function clickAtCheck(map, x, y, controls) {
   const { asPixels, asGrid } = pointReadings(map, x, y);
-  const main = asPixels ?? asGrid;
+  const gridFirst = map.scale === 'norm1000';
+  const main = gridFirst ? asGrid : asPixels;
+  const other = gridFirst ? asPixels : asGrid;
   const hitMain = targetAt(controls, main);
-  const hitGrid = asPixels ? targetAt(controls, asGrid) : null;
+  const hitOther = other ? targetAt(controls, other) : null;
   const near = () => (controls ?? []).filter((c) => c.bounds && !c.offscreen && c.label).map((c) => ({ c, d: Math.hypot(c.bounds[0] + c.bounds[2] / 2 - main[0], c.bounds[1] + c.bounds[3] / 2 - main[1]) })).sort((a, b) => a.d - b.d).slice(0, 3).map((n) => describeControl(n.c)).join(', ');
-  const base = { point: main, asGrid, hit: hitMain, hitGrid };
-  if (!(controls ?? []).length) return { ...base, note: 'the window listed no controls, so what is under that point is unknown' };
-  if (!hitMain && hitGrid?.label) return { ...base, refuse: `Nothing was clicked: ${Math.round(x)}, ${Math.round(y)} read as pixels is on no control, but read as a 0–1000 grid it is on ${describeControl(hitGrid)}. Click that by its id (read_window first), or give x, y in this screenshot's pixels.` };
-  if (!hitMain) return { ...base, note: `nothing readable is under that point (nearest: ${near() || 'none'})` };
-  const alt = hitGrid && hitGrid !== hitMain && hitGrid.label && hitGrid.label !== hitMain.label ? `; read as a 0–1000 grid it would have been ${describeControl(hitGrid)}` : '';
+  const base = { point: main, asGrid, hit: hitMain, hitGrid: gridFirst ? hitMain : hitOther };
+  if (!(controls ?? []).length) return { ...base, note: 'not verified: the window listed no controls, so what is under that point is unknown' };
+  if (!hitMain && hitOther?.label) {
+    if (gridFirst) return { ...base, use: other, hit: hitOther, note: `the 0–1000 grid point was on no control, but read as pixels it is on ${describeControl(hitOther)}, so I clicked that` };
+    return { ...base, refuse: `Nothing was clicked: ${Math.round(x)}, ${Math.round(y)} read as pixels is on no control, but read as a 0–1000 grid it is on ${describeControl(hitOther)}. Click that by its id (read_window first), or give x, y in this screenshot's pixels.` };
+  }
+  if (!hitMain) {
+    if (gridFirst) return { ...base, refuse: `Nothing clickable there (${Math.round(x)}, ${Math.round(y)} on the 0–1000 grid is on no control; nearest: ${near() || 'none'}). Nothing was clicked; use read_window ids.` };
+    return { ...base, note: `clicked an unidentified spot; the target was probably missed (nearest: ${near() || 'none'})` };
+  }
+  const alt = hitOther && hitOther !== hitMain && hitOther.label && hitOther.label !== hitMain.label ? `; read the other way (${gridFirst ? 'pixels' : 'a 0–1000 grid'}) it would have been ${describeControl(hitOther)}` : '';
   return { ...base, note: `that point is on ${describeControl(hitMain)}${alt}` };
 }
 

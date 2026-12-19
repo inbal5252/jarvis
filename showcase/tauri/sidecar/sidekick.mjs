@@ -9,6 +9,7 @@ import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
 import { createCamera, previewSettings, PREVIEW_CORNERS, PREVIEW_SIZES } from './camera.mjs';
 import { createCoach, intervalFromConfig, silentFlag } from './coach.mjs';
+import { pointScaleFor } from './pointing.mjs';
 import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, dnsProbe, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
 import { liveDeclarations, runLiveTool } from './livetools.mjs';
 import { errorClass, stopWhy } from './toolerrors.mjs';
@@ -809,7 +810,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, coachShot, ink
   onInkGone: (why) => { inkGone = true; logLine('ink_gone', { why }); },
   askShell: (msg) => shellCall(msg),
   workdir: WORKDIR,
-  pointScale: () => pointScale(config.model ?? ''),
+  pointScale: () => pointScaleFor(config.model ?? '', pointScale(config.model ?? '')),
   clickLog: (d) => logLine('click_diag', d),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
   // Looked up when a tool runs (the real scheduler is made further down, once the missions exist).

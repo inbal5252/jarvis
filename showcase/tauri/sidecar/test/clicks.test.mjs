@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { clickAtCheck, clickVerdict, controlsAt, pointReadings, shotMap, targetAt, toScreen, windowSignature } from '../pointing.mjs';
-import { CHROME_CLOSE_OTHERS_SCRIPT, chromeTabsHint, activeTabCloseProblem } from '../tools.mjs';
+import { chromeTabsHint, activeTabCloseProblem } from '../tools.mjs';
 import { GeminiLive, UNSURE_NOTE, claimsAction } from '../geminilive.mjs';
 
 // Logged 2026-12-19: Chrome window 1440×777 pt at (0, 30), screenshot 1568×846 px.
@@ -33,7 +33,7 @@ test('a click on a real control proceeds and says what is under it', () => {
 });
 test('a click on nothing readable proceeds with an honest note', () => {
   const c = clickAtCheck(map, 500, 400, [controls[0]]);
-  assert.match(c.note, /nothing readable/);
+  assert.match(c.note, /unidentified spot/);
 });
 test('hit testing prefers the smallest real control and skips groups', () => {
   assert.equal(controlsAt(controls, [20, 60])[0].id, 1);
@@ -48,9 +48,9 @@ test('click verdict: unchanged window is NOT verified, a changed one only says i
   assert.equal(clickVerdict(null, diff), null);
 });
 test('close other tabs: the refusal carries a working Chrome script, and the failed filter script is corrected', () => {
-  assert.match(activeTabCloseProblem('Google Chrome', [{ do: 'click_text', text: 'Close' }]), /tabs before/);
-  assert.match(CHROME_CLOSE_OTHERS_SCRIPT, /keepId/);
-  assert.match(chromeTabsHint(`osascript -e 'tell application "Google Chrome" to close (every tab of front window whose active is false)'`, 'The variable active is not defined. (-2753)'), /count it prints|before\/after/);
+  assert.match(activeTabCloseProblem('Google Chrome', [{ do: 'click_text', text: 'Close' }]), /close_tab/);
+  assert.match(activeTabCloseProblem('Google Chrome', [{ do: 'click_text', text: 'Close' }]), /close_tab.*others:true/);
+  assert.match(chromeTabsHint(`osascript -e 'tell application "Google Chrome" to close (every tab of front window whose active is false)'`, 'The variable active is not defined. (-2753)'), /close_tab.*others:true/);
   assert.equal(chromeTabsHint('ls', 'x'), '');
 });
 test('a cut-off or unconfirmed action leaves a note that bans claims in the next turn', () => {
@@ -60,6 +60,6 @@ test('a cut-off or unconfirmed action leaves a note that bans claims in the next
   assert.equal(s.takeCarry(), '');
 });
 test('claims without "I" are caught too', () => {
-  for (const t of ['I pressed it.', 'Pressed it.', 'Closed all the other tabs.']) assert.equal(claimsAction(t), true, t);
-  for (const t of ["Hey, I'm good!", 'I am closing all the other tabs', 'Press the pause button twice.']) assert.equal(claimsAction(t), false, t);
+  for (const t of ['I pressed it.', 'Pressed it.', 'Closed all the other tabs.', 'I am closing all the other tabs']) assert.equal(claimsAction(t), true, t);
+  for (const t of ["Hey, I'm good!", 'Press the pause button twice.']) assert.equal(claimsAction(t), false, t);
 });

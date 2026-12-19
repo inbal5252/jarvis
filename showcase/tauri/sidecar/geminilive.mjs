@@ -111,6 +111,15 @@ export function needsPicture(name, args) {
   if (name === 'draw') return hasPoint(args?.beats) || hasPoint(args?.edit);
   return false;
 }
+/** The x, y points a call places by coordinates, as "x,y" strings in order. */
+export function pointsOf(args) {
+  const out = [];
+  const walk = (v) => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (Number.isFinite(v.x) && Number.isFinite(v.y) && v.text == null && v.id == null) out.push(`${Math.round(v.x)},${Math.round(v.y)}`); else if (Number.isFinite(v.x) && Number.isFinite(v.y)) out.push(`${Math.round(v.x)},${Math.round(v.y)}`); Object.values(v).forEach((x) => { if (x && typeof x === 'object') walk(x); }); } };
+  walk(args);
+  return out;
+}
+export const samePoints = (a, b) => a.length > 0 && a.length === b.length && a.every((p, i) => p === b[i]);
+export const SAME_NUMBERS = 'Not run: those are the same numbers as before the new screenshot; aim again from the new one, or use a read_window id.';
 export const STALE_LOOK = /Look again first|before the user's latest message/i; // a tool refused to act on an old picture
 const NEEDS_SHOT = 'You have not looked at his screen this turn, so this was not run. Call take_screenshot first, then redo it using what you see.';
 // Tools that type, fill or paste text: what they were given is remembered when they fail or are cancelled (see failedTyped).
@@ -178,7 +187,7 @@ export function promisesAction(transcript, { scheduled = false } = {}) {
   return !!t && !CONDITIONAL.test(t) && !(LATER.test(t) && SCHEDULED_VERBS.test(t)) && !(scheduled && SCHEDULED_VERBS.test(t)) && announcesAction(t);
 }
 // Past-tense claims of something he did on the Mac ("I clicked it", "I've sent it"): only true when a tool did it.
-const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed|paused|resumed|tapped|toggled|double-clicked)';
+const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed|paused|resumed|tapped|toggled|double-clicked|played|scrolled|added|scheduled|created)';
 const CLAIM_DID = new RegExp(`\\bi(?:'ve| have)? (?:just |already |now |successfully )?${DID_VERBS}\\b|\\bi (?:just |already |now )?followed (?:the|that|this) link\\b`);
 // "Done" claims about an outcome (clicked, pressed play, it's playing, done): only true after a check.
 const CLAIM_OUTCOME = /\b(i(?:'ve| have)? (?:just |already |now |successfully )?(?:clicked|pressed|tapped|selected|played|started|opened|typed|sent)|i did it|it'?s done|all done|done|now playing|it'?s playing|playing now|is now playing|that worked|it worked)\b/;
@@ -187,7 +196,7 @@ export const liveSaid = (t) => String(t ?? '').replace(/\s+/g, ' ').replace(/\b[
 /** True when the text says an action is done or has worked (stronger than claimsAction: also "done", "playing now"). Used only against unconfirmed results. */
 export function claimsDone(transcript) { const t = norm(transcript); return !!t && (CLAIM_DID.test(t) || CLAIM_OUTCOME.test(t)); }
 /** True when a tool result says the action ran but was not confirmed by any check. */
-export const UNCONFIRMED_RESULT = /\bnot confirmed\b|could not confirm|not checked|may not have worked/i;
+export const UNCONFIRMED_RESULT = /\bnot confirmed\b|could not confirm|not checked|may not have worked|unidentified spot|probably missed|not verified/i;
 /** A tool that changed something (not a look, not neutral): after it starts, what he says is after it. */
 const effectTool = (n) => !NEUTRAL_TOOLS.has(n) && !SCREEN_TOOLS.has(n) && !SHOT_TOOLS.has(n);
 /** An act_in_app play/pause/next click in a music app, as the state it should leave: 'playing' | 'paused' | 'any', else null. */
@@ -211,7 +220,18 @@ export function foldMusicState(resultText, want, stateText) {
 // "Pressed it." / "Clicked the button." / "I hit it.": the same claim without the "I".
 const CLAIM_BARE = new RegExp(`(?:^|[.!?,] ?)(?:yes,? |ok(?:ay)?,? )?${DID_VERBS} (?:it|that|them|the|your|both|all|twice|once)\\b|\\bi (?:just |already )?(?:hit|did) (?:it|that|the)\\b`);
 /** True when the model says it already did something on the Mac (clicked, opened, pressed, sent, typed, saved, deleted, closed, followed the link). */
-export function claimsAction(transcript) { const t = norm(transcript); return !!t && (CLAIM_DID.test(t) || CLAIM_BARE.test(t)); }
+const CLAIM_NOW = /\bi(?:'m| am) (?:now |just |right now )?(?:closing|clicking|opening|pressing|pausing|playing|scrolling|typing|sending|adding|deleting|scheduling|creating)\b/;
+export function claimsAction(transcript) { const t = norm(transcript); return !!t && (CLAIM_DID.test(t) || CLAIM_BARE.test(t) || CLAIM_NOW.test(t)); }
+/** Said as done for everything: "all of them", "every tab", "them all", "closing all". */
+export const claimsAll = (transcript) => /\b(?:all of (?:them|it|those)|them all|every (?:one|tab|single)|all (?:the |your |other )?(?:other )?(?:tabs|of them)|(?:closing|closed|closes|clicked|clicking|did|doing|done with) all)\b/.test(norm(transcript));
+/** The number done so far when this turn's successful results cover only part of it (an "n of m" with n < m, or one lone step), else null. */
+export function partialDone(results) {
+  const r = (results ?? []).filter(Boolean);
+  for (const t of r) { const m = /\b(\d+) of (\d+)\b/.exec(t); if (m && Number(m[1]) < Number(m[2])) return Number(m[1]); }
+  if (r.length === 1 && !/\b(all|every|others|everything)\b/i.test(r[0]) && !/\b(\d+) of \1\b/.test(r[0])) return 1;
+  return null;
+}
+export const NOT_MYSELF = ' I did not do that myself.';
 
 // A queue the socket pushes into and a turn pulls from.
 class Inbox {
@@ -536,7 +556,7 @@ export class GeminiLive {
       const called = new Set(); // names of the tools called this turn
       const self = this;
       const pictured = images.some((i) => i?.data); // an area he circled came with the message: that is what he is asking about
-      let toolReturned = false, resent = false, lastResults = null, screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
+      let partialNoted = false, refusedPts = null, effectOk = [], toolReturned = false, resent = false, lastResults = null, screenDone = pictured, shotDone = pictured, shotRan = pictured, otherDone = false, staleLook = false, autoLooks = 0, nudges = 0, lookNudged = false, claimed = false, acted = false, unconfirmed = false, unconfNoted = false, tailStart = 0, searched = false, msgOutcome = null, msgNoted = false; const openedTargets = []; // acted: a tool other than a look ran and succeeded this turn
       const asked = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.() });
       const askedScreen = () => screenIntent(audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''), { camera: !!this.frames?.on?.(), explicit: true }); // names the screen: no other tool can answer it
       const userWords = () => (audio ? heard : String(text ?? '').replace(/<live-state>[\s\S]*?<\/live-state>/g, ''));
@@ -545,7 +565,9 @@ export class GeminiLive {
       // A screen-dependent step with no screenshot this turn: take one now (so the call is not a wasted round trip), send it, and tell the model to redo the step with it.
       const reuse = () => { try { return !!this.canReuseShot?.(); } catch { return false; } }; // a young, unused screenshot of his screen from just before: it serves this step
       const autoShot = async (c, entry) => {
-        const call = { id: `auto-shot-${c.id}`, name: 'take_screenshot', args: {} };
+        const tgt = typeof c.args?.target === 'string' && c.args.target.trim() && !/^screen$/i.test(c.args.target.trim()) ? { target: c.args.target.trim() } : {}; // the window the call named, not the whole screen
+        const call = { id: `auto-shot-${c.id}`, name: 'take_screenshot', args: tgt };
+        refusedPts = pointsOf(c.args);
         this.shotTurn = shotToken;
         let r, timer;
         try {
@@ -593,6 +615,7 @@ export class GeminiLive {
         if (stale) { entry.blocked = true; self.log('live_guard', { kind: 'stale_text' }); }
         const run = bad ? Promise.resolve({ text: bad, isError: true, images: [] })
           : stale ? Promise.resolve({ text: `Not typed: "${String(stale).slice(0, 60)}" is the text of an earlier request that failed, and he did not say it this turn (he said: "${words.slice(-120)}"). Ask him what exactly to type; do not reuse the old phrase.`, isError: true, images: [] })
+          : needsPicture(c.name, c.args) && refusedPts && samePoints(refusedPts, pointsOf(c.args)) ? Promise.resolve({ text: SAME_NUMBERS, isError: true, images: [] })
           : needsPicture(c.name, c.args) && !shotDone && !reuse() ? autoShot(c, entry)
           : runTool ? runTool({ id: c.id, name: c.name, args: c.args ?? {} }, entry.ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
         run.catch((e) => ({ text: String(e?.message ?? e), isError: true, images: [] })).then((r) => inbox.push({ t: 'toolDone', id: c.id, r }));
@@ -688,7 +711,7 @@ export class GeminiLive {
             else if (!NEUTRAL_TOOLS.has(c.name)) otherDone = true; // he asked for something else: no guessing about the screen to guard
             if (SHOT_TOOLS.has(c.name)) { c.group.shotsDone++; if (!it.r.isError) { shotDone = true; staleLook = false; } }
             else if (it.r.isError && STALE_LOOK.test(String(it.r.text ?? ''))) staleLook = true; // it acted on an old picture: look again once
-            if (!it.r.isError && !SCREEN_TOOLS.has(c.name) && !SHOT_TOOLS.has(c.name) && !NEUTRAL_TOOLS.has(c.name)) acted = true;
+            if (!it.r.isError && !SCREEN_TOOLS.has(c.name) && !SHOT_TOOLS.has(c.name) && !NEUTRAL_TOOLS.has(c.name)) { acted = true; effectOk.push(String(it.r.text ?? '')); }
             if (c.name === 'message_contact') msgOutcome = /^Outcome: (SENT NOT CONFIRMED|SENT|NOT SENT)\./.exec(String(it.r.text ?? ''))?.[1] ?? msgOutcome;
             tailStart = held.length + transcript.length + modelText.length + 2; // what he says from here on is after this tool
             if (TYPING_TOOLS.has(c.name) && c.typed?.length) {
@@ -769,9 +792,12 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
               if (!claimed && !acted && claimsAction(said)) {
                 claimed = true; tailStart = held.length + transcript.length + modelText.length + 2;
                 this.log('live_guard', { kind: 'claim', screenIntent: intent });
+                if (![...called].some(effectTool)) yield { type: 'text', text: NOT_MYSELF }; // no effect tool ran at all: it was not done by me (he may have done it)
                 sendNote('[system note: no tool ran for that; do not say you did it. Say plainly that you have not done it yet, or call the tool now.]');
                 continue;
               }
+              // "all of them" said when the results cover only part of it (one close of several).
+              if (!partialNoted && acted && claimsAll(said)) { const n = partialDone(effectOk); if (n != null) { partialNoted = true; this.log('live_guard', { kind: 'partial_claim', n }); yield { type: 'text', text: ` Only part of that is done: ${n} so far.` }; } }
               // He claimed it again after the note and still no tool succeeded: the spoken claim is corrected in his own reply.
               if (claimed && !acted && claimsAction(tail)) { this.log('live_guard', { kind: 'claim_unkept' }); yield { type: 'text', text: ' I did not actually do that: nothing was clicked or run.' }; }
               // The last action ran but nothing confirmed it, and he was told it is done: one note, then an honest line of its own.
