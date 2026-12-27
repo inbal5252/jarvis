@@ -144,6 +144,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     const night = (s.overnight?.report?.jobs ?? []).length ? tile('While you slept', rows(s.overnight.report.jobs.map((j, i) => row(j.short || j.outcome || j.text, j.report ? button('Open', () => dash({ do: 'nightreport', id: String(i) }), { k: `night-${i}`, cls: 'quiet' }) : null)), 'Night reports')) : null;
         // What the chief of staff prepared, first: each card waits for his Approve.
         const ready = d.prepared?.length ? more(s, { ...d, area: 'prepared', more: { cards: d.prepared } }) : [];
+        for (const c of [next, todo]) c?.classList.add('d-first');
         return [today(s, d), quicks(d.away), ...ready, desk(s.card ? work : null, focus, next, todo, weatherCard(d), healthToday(d), s.card ? null : work, f ? null : habits, due, night, music)];
   }
   const hmin = (v) => { const m = Math.round(v * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
@@ -201,7 +202,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     const late = old > 2 ? tile('These numbers are old', el('p', { className: 'd-none', textContent: `The newest day is ${old} days ago. ${d.health?.at ? 'Unlock your iPhone and run Jarvis Health in Shortcuts, and check its daily automation is on.' : 'Connect your iPhone below, and new days come in by themselves.'}` }), { cls: 'wide' }) : null;
     // Refresh from iPhone: the iPhone gets a notification that opens Jarvis's Refresh health button (only the iPhone can read Health).
     const sent = d.health?.at ? Math.round((Date.now() - d.health.at) / 60000) : null, ask = d.health?.made ? el('div', { className: 'd-tile wide d-link' }, el('p', { className: 'd-none', textContent: sent == null ? 'Your iPhone has not sent health yet.' : `Your iPhone last sent health ${sent < 1 ? 'just now' : sent < 60 ? `${sent} min ago` : sent < 1440 ? `${Math.round(sent / 60)} h ago` : `${Math.round(sent / 1440)} days ago`}.` }), button('Refresh from iPhone', () => dash({ do: 'health', what: 'ask' }), { k: 'hl-ask', name: 'refresh' })) : null;
-    return [ask, late ? grid(late) : null, days, el('div', { className: 'd-small' }, small.length > 1 ? small : null, r?.any ? tile('Reading', stat(String(r.today), 'min today', '')) : null), v.metrics.length > 6 ? el('div', { className: 'd-fold' }, button(all ? 'Show less' : `Show all ${v.metrics.length} measures`, () => { ui.dAll = !all; render('l-all'); }, { k: 'l-all', cls: 'quiet' })) : null, sport ? grid(sport) : null, grid(hero), list ? grid(list) : null, moves ? grid(moves) : null, link, ...(ui.dLink ? [] : (d.problems ?? []).map((p) => el('p', { className: 'd-warn', textContent: p })))].filter(Boolean);
+    return [ask, late ? grid(late) : null, days, el('div', { className: 'd-small' }, small.length > 1 ? small : null, r?.any ? tile('Reading', stat(String(r.today), 'min today', '')) : null), v.metrics.length > 6 ? el('div', { className: 'd-fold' }, button(all ? 'Show less' : `Show all ${v.metrics.length} measures`, () => { ui.dAll = !all; render('l-all'); }, { k: 'l-all', cls: 'quiet' })) : null, sport ? grid(sport) : null, (hero?.classList.add('d-first'), grid(hero)), list ? grid(list) : null, moves ? grid(moves) : null, link, ...(ui.dLink ? [] : (d.problems ?? []).map((p) => el('p', { className: 'd-warn', textContent: p })))].filter(Boolean);
   }
   function spark(values) {
     const W = 100, H = 26, have = values.filter((v) => v != null); if (have.length < 2) return null;
@@ -266,6 +267,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     const list = (items, label) => el('ul', { className: 'd-list', 'aria-label': label }, items.map(line));
     const box = (a) => { const k = `m:${a.do}`, i = el('input', { type: 'text', maxLength: 300, placeholder: a.hint, 'aria-label': a.hint, 'data-k': k, value: ui[k] ?? '', on: { input: (e) => { ui[k] = e.target.value; } } }), send1 = () => { const t = i.value.trim(); if (!t) return i.focus(); ui[k] = ''; i.value = ''; go(a.do, t); }; i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send1(); } }); return el('div', { className: 'd-add' }, i, button(a.button ?? 'Add', send1, { k: `mb:${a.do}` })); };
     const sw = (on, label, press, k) => el('button', { type: 'button', role: 'switch', className: 'd-switch', 'aria-checked': String(!!on), 'aria-label': label, 'data-k': k, on: { click: press } });
+    const lead = (d.more?.cards ?? []).find((c) => c.zone === 'main' && !c.columns); // the one card this screen is about
     const draw = (c) => tile(c.title, [
       c.big ? el('p', { className: `d-big${c.big.length > 8 ? ' words' : ''}`, textContent: c.big }) : null,
       c.time ? (() => { // his clock is a 24-hour one, whatever the Mac's own field would show; "8" and "8:30" are read too
@@ -281,7 +283,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
       c.starts?.length && c.wide ? starts(c.starts, true) : null, c.note ? el('p', { className: `d-none${/^(Not |No |None|Nothing)/.test(c.note) && !(c.big || c.time || c.bar || c.choice || c.switches || c.add || c.lines?.length || c.groups || c.talk?.length) ? ' d-empty' : ''}`, dir: 'auto', textContent: c.note }) : null, c.starts?.length && !c.wide ? starts(c.starts) : null,
       c.buttons?.length ? el('div', { className: 'd-row' }, c.buttons.map((b) => button(b.label, () => go(b.do), { k: `m:${b.do}`, cls: b.stop ? 'd-stop' : c.tone === 'lit' ? 'main' : '' }))) : null,
       c.add && !c.add.first ? box(c.add) : null,
-    ].filter(Boolean), { cls: `${c.tone ?? ''}${c.columns ? ' wide' : ''}`, head: c.aside ? el('span', { className: 'd-aside', textContent: c.aside }) : null });
+    ].filter(Boolean), { cls: `${c.tone ?? ''}${c === lead ? ' d-first' : ''}${c.columns ? ' wide' : ''}`, head: c.aside ? el('span', { className: 'd-aside', textContent: c.aside }) : null });
     const cards = d.more?.cards ?? [], main = cards.filter((c) => c.zone !== 'side' && !c.columns), side = cards.filter((c) => c.zone === 'side' && !c.columns);
     const turns = [...Array(Math.max(main.length, side.length))].flatMap((_, i) => [main[i], side[i]]).filter(Boolean);
     const out = desk([...turns, ...cards.filter((c) => c.columns)].map(draw)); if (d.area === 'connect' || d.area === 'brain') out.classList.add('pairs');

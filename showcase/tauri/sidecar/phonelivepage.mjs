@@ -23,7 +23,7 @@ export const INTERP_SCREEN = `<div id="interp" class="screen" role="dialog" aria
 
 export const CSS = String.raw`
 /* The calm glass of mobilepage.mjs: flat smoked panes with one thin rim, pill buttons that give when pressed. This comes after that file's style. */
-header #interp-open { width: 44px; height: 44px; min-height: 44px; }
+header #interp-open { width: 44px; height: 44px; min-height: 48px; }
 #cam[hidden], #interp[hidden], #interp-over[hidden], #interp-sum[hidden], #interp-help[hidden] { display: none; }
 
 /* ---- the call screen: time, the lamp, one status line, what is being said, the buttons on one pane. No empty stretch. */
@@ -52,7 +52,7 @@ header #interp-open { width: 44px; height: 44px; min-height: 44px; }
 #cam::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, rgba(5,7,10,.7), transparent 22%, transparent 52%, rgba(5,7,10,.82)); }
 .calling p#cam-state { position: absolute; z-index: 1; left: 16px; top: calc(62px + env(safe-area-inset-top)); right: 16px; width: max-content; max-width: calc(100% - 32px); margin: 0 auto; padding: 7px 14px; border-radius: 18px; background: rgba(10,13,17,.72); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.16); color: var(--ink); font-size: 15px; font-weight: 500; }
 #cam-state::before { content: '●'; color: #7ee2a0; margin-right: 8px; }
-#cam button#cam-flip { position: absolute; z-index: 1; right: 12px; top: calc(10px + env(safe-area-inset-top)); min-height: 44px; padding: 0 16px; border-radius: 22px; background: rgba(10,13,17,.72); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.24); color: var(--ink); font-size: 15px; font-weight: 500; }
+#cam button#cam-flip { position: absolute; z-index: 1; right: 12px; top: calc(10px + env(safe-area-inset-top)); min-height: 48px; padding: 0 16px; border-radius: 24px; background: rgba(10,13,17,.72); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.24); color: var(--ink); font-size: 15px; font-weight: 500; }
 .calling:has(#cam:not([hidden])) > :not(#cam) { position: relative; z-index: 1; }
 .calling:has(#cam:not([hidden])) #call-time { align-self: flex-start; margin-left: 16px; min-height: 44px; display: flex; align-items: center; background: rgba(10,13,17,.72); color: var(--ink); margin-top: 10px !important; }
 .calling:has(#cam:not([hidden])) #call-tap { margin-top: auto; padding: 4px; }
@@ -64,53 +64,53 @@ header #interp-open { width: 44px; height: 44px; min-height: 44px; }
 .calling:has(#cam:not([hidden])) #call-ask { margin-block: 0; background: rgba(10,13,17,.9); }
 
 /* ---- the interpreter: languages, one status line, the transcript filling the middle, two switches, two buttons */
-#interp { position: fixed; inset: 0; z-index: 6; background: var(--bg); gap: 10px; padding-left: 16px; padding-right: 16px; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+#interp { position: fixed; inset: 0; z-index: 6; background: var(--bg); gap: 8px; padding-left: 16px; padding-right: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 #interp > * { flex: none; }
 #interp p, #interp h2, #interp h3 { margin: 0; }
 .interp-top { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; }
 .interp-top h2 { font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
-.interp-top button, #interp-sum button, #interp-past button { min-height: 44px; border-radius: 22px; padding: 0 16px; font-size: 15px; }
-.interp-langs { display: flex; align-items: center; gap: 10px; }
+.interp-top button, #interp-sum button, #interp-past button { min-height: 48px; border-radius: 24px; padding: 0 16px; font-size: 15px; }
+.interp-langs { display: flex; align-items: center; gap: 8px; }
 .interp-langs select { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; min-height: 48px; border-radius: 24px; padding: 0 12px; font: inherit; text-align: center; text-align-last: center; background: var(--glass); color: var(--ink); border: 0; box-shadow: var(--rim); }
 .interp-langs select:disabled { opacity: .6; }
 .interp-langs span { color: var(--ink-3); }
 #interp-state { text-align: center; font-weight: 600; min-height: 1.4em; }
-#interp #interp-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding: 10px; border-radius: 22px; background: var(--pane); box-shadow: var(--pane-rim); }
+#interp #interp-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 24px; background: var(--pane); box-shadow: var(--pane-rim); }
 #interp-scroll > * { flex: none; }
-#interp #interp-help { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 8px 12px; }
+#interp #interp-help { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 8px 12px; }
 #interp-help[hidden] { display: none !important; }
-#interp-help svg { width: 112px; height: 78px; stroke-width: 2.4; color: var(--accent); margin-bottom: 6px; }
+#interp-help svg { width: 112px; height: 78px; stroke-width: 2.4; color: var(--accent); margin-bottom: 8px; }
 #interp-help svg .two { color: var(--ink-3); }
 #interp-help h3 { font-size: 18px; font-weight: 600; }
 #interp-help p { color: var(--ink-2); font-size: 15px; max-width: 18rem; text-wrap: balance; }
 #interp-help #interp-tell { font-size: 13.5px; color: var(--ink-3); }
 #interp-help[hidden] ~ #interp-rows:empty:has(~ #interp-sum[hidden]):has(~ #interp-past:empty) { flex: 1 0 auto; display: grid; place-items: center; align-content: center; }
 #interp-help[hidden] ~ #interp-rows:empty:has(~ #interp-sum[hidden]):has(~ #interp-past:empty)::after { content: 'Words appear here as people talk.'; color: var(--ink-3); font-size: 16px; text-align: center; }
-@media (max-height: 700px) { #interp-help svg { display: none; } #interp #interp-help { gap: 6px; } .calling .orb.huge { width: 88px; height: 88px; } }
+@media (max-height: 700px) { #interp-help svg { display: none; } #interp #interp-help { gap: 8px; } .calling .orb.huge { width: 88px; height: 88px; } }
 #interp-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; align-content: start; }
-#interp-rows li { background: rgba(255,255,255,.055); border-radius: 18px; padding: 10px 14px; overflow-wrap: anywhere; }
+#interp-rows li { background: rgba(255,255,255,.055); border-radius: 16px; padding: 8px 16px; overflow-wrap: anywhere; }
 #interp-rows small { display: block; color: var(--ink-2); font-size: 14px; }
 #interp-rows b { display: block; font-size: 19px; font-weight: 600; }
-#interp-sum, #interp-past { display: grid; gap: 10px; }
+#interp-sum, #interp-past { display: grid; gap: 8px; }
 #interp-past:empty { display: none; }
 #interp-past h3, #interp-sum h3 { font-size: 13px; font-weight: 600; color: var(--ink-3); padding: 0 4px; }
 #interp-sum-text { white-space: pre-wrap; }
-#interp-follow label { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+#interp-follow label { display: flex; gap: 8px; align-items: center; min-height: 48px; }
 #interp-follow input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
 #interp-past button { text-align: left; min-height: 48px; padding: 8px 16px; }
-.interp-opts { border-radius: 18px; background: var(--pane); box-shadow: var(--pane-rim); }
-.interp-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 50px; padding: 0 14px 0 16px; text-align: left; font-size: 16px; }
+.interp-opts { border-radius: 16px; background: var(--pane); box-shadow: var(--pane-rim); }
+.interp-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; padding: 0 16px 0 16px; text-align: left; font-size: 16px; }
 .interp-toggle + .interp-toggle { box-shadow: inset 0 .5px 0 rgba(255,255,255,.11); }
 .interp-toggle::after { content: ''; flex: none; width: 51px; height: 31px; border-radius: 16px; background: radial-gradient(circle 13.5px at 15.5px 50%, #fff 96%, transparent) , rgba(255,255,255,.2); }
 .interp-toggle[aria-pressed=true]::after { background: radial-gradient(circle 13.5px at 35.5px 50%, #fff 96%, transparent), var(--accent); }
 .interp-toggle.pressed, .interp-toggle:active { background: rgba(255,255,255,.08); transform: scale(.985) !important; }
-.interp-actions { display: flex; gap: 10px; }
-.interp-actions button { min-height: 60px; border-radius: 30px; }
-#interp-hand { padding: 0 20px; font-size: 16px; font-weight: 500; }
+.interp-actions { display: flex; gap: 8px; }
+.interp-actions button { min-height: 64px; border-radius: 30px; }
+#interp-hand { padding: 0 24px; font-size: 16px; font-weight: 500; }
 #interp #interp-go { flex: 1; font-size: 20px; font-weight: 700; }
 #interp.on #interp-go { background: #c0362c; color: #fff; }
-#interp-over { position: fixed; inset: 0; z-index: 7; background: #000; color: #fff; display: flex; flex-direction: column; padding: calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom)); gap: 14px; }
-#interp-big { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 18px; font-size: clamp(28px, 8vw, 46px); font-weight: 700; line-height: 1.25; }
+#interp-over { position: fixed; inset: 0; z-index: 7; background: #000; color: #fff; display: flex; flex-direction: column; padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); gap: 16px; }
+#interp-big { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 16px; font-size: clamp(28px, 8vw, 46px); font-weight: 700; line-height: 1.25; }
 #interp-big:has(> p:only-child) { justify-content: center; text-align: center; }
 #interp-big p:not(:last-child) { opacity: .5; }
 #interp-back { min-height: 56px; border-radius: 28px; flex: none; font-size: 17px; }
