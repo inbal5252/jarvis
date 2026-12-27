@@ -18,7 +18,7 @@ const dayOf = (t) => { const d = new Date(t); return `${d.getFullYear()}-${Strin
  */
 export function createEveryday(d) {
   const { config, now = Date.now, log = () => {}, changed = () => {} } = d;
-  const undo = createUndo({ now });
+  const undo = createUndo({ now, store: d.undoStore ?? null, restore: d.undoRestore ?? null });
   const timers = createTimers({ load: () => d.files.load('timers'), save: (x) => { void d.files.save('timers', x); changed(); }, show: (l) => d.pill?.(l), now,
     ring: (t, { late }) => { log('timer', { rang: true, late: Math.round(late / 1000) }); d.alert({ title: titleOf(t), body: late > 60_000 ? `${titleOf(t)} went off ${Math.round(late / 60_000)} minutes ago, while I was closed.` : `${titleOf(t)} is done.`, timer: true }); } });
   const watches = createWatches({ load: () => d.files.load('watches'), save: (x) => { void d.files.save('watches', x); changed(); }, page: d.page, alert: d.alert, now, ...(d.wait ? { wait: d.wait } : {}) });
@@ -63,7 +63,7 @@ export function createEveryday(d) {
     if (study.active()) return { quiet: true, aloud: true, later: late(async () => { await study.answer(t); return take(); }, 'I lost that answer. Say it again.') };
     let c;
     if ((c = parseStudy(t))) return { now: c.kind === 'test' ? 'Writing the questions, then Builder makes the page.' : 'Writing your questions. One moment.', aloud: true, later: late(() => quiz(c, phone), 'I could not make the quiz just now.') };
-    if (!phone && isUndo(t) && undo.last()) return { quiet: true, aloud: true, later: late(() => undo.run(), 'I could not undo that.') };
+    if (!phone && isUndo(t) && undo.last()) return { quiet: true, aloud: true, later: late(() => undo.run(t), 'I could not undo that.') };
     if (!phone && (c = parseLayout(t))) return { now: 'Moving it.', later: late(async () => {
       const r = await runLayout(c, { place: d.place, launch: d.launch, ...(d.wait ? { wait: d.wait } : {}) }); log('layout', { moved: r.moved.length, asked: c.length });
       if (r.moved.length) undo.push(`moved ${r.moved.map((m) => m.app).join(' and ')}`, async () => { for (const m of [...r.moved].reverse()) if (m.before) await d.place(`window:${m.id}`, m.before, true); return `${r.moved.map((m) => m.app).join(' and ')} ${r.moved.length > 1 ? 'are' : 'is'} back where ${r.moved.length > 1 ? 'they were' : 'it was'}.`; });
@@ -100,7 +100,7 @@ export function createEveryday(d) {
         else undo.push(`${old === null ? 'made' : 'changed'} the file ${clip(p.split('/').pop(), 50)}`, async () => {
           if (await fs.read(p).catch(() => undefined) !== a.content) throw new Error('the file was changed since, so I left it alone');
           if (old === null) { await fs.trash(p); return `${clip(p.split('/').pop(), 50)} is in the Trash.`; } await fs.write(p, old); return `${clip(p.split('/').pop(), 50)} is back to how it was.`;
-        });
+        }, { kind: 'file', path: p, old, now: a.content });
         return out;
       };
       else if (t.name === 'remember_commitment') t.execute = async (a, ...rest) => { const out = await run(a, ...rest), id = /^Saved as (\w+)/.exec(String(out))?.[1]; if (id) undo.push(`saved “${clip(a?.text, 50)}” on your list`, async () => { await dropCommitment(id); return `“${clip(a?.text, 50)}” is off your list.`; }); return out; };

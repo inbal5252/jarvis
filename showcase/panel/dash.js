@@ -3,14 +3,14 @@
 // is missing gets one line and a button, never a zero that looks real. panel.js owns the page; this only draws, from the tools it is handed.
 window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: taskCard, fill }) => {
   const NS = 'http://www.w3.org/2000/svg';
-  const AREAS = [['home', 'Home'], ['life', 'Life'], ['goals', 'Goals'], ['people', 'People'], ['calls', 'Calls'], ['recall', 'Recall'], ['brain', 'Brain'], ['connect', 'Connect']];
-  const NAME = Object.fromEntries(AREAS), GROUPS = [['home'], ['life', 'goals'], ['people', 'calls', 'recall', 'brain'], ['connect']], FIXED = ['home', 'connect'];
+  const AREAS = [['home', 'Home'], ['command', 'Command'], ['life', 'Life'], ['goals', 'Goals'], ['people', 'People'], ['calls', 'Calls'], ['recall', 'Recall'], ['brain', 'Brain'], ['connect', 'Connect']];
+  const NAME = Object.fromEntries(AREAS), GROUPS = [['home', 'command'], ['life', 'goals'], ['people', 'calls', 'recall', 'brain'], ['connect']], FIXED = ['home', 'connect'];
   // The screens he took off the bar: a choice of this window only, so it never needs the sidecar. Home and Connect always stay.
   const off = () => { try { return JSON.parse(localStorage.getItem('jarvis-off') ?? '[]').filter((x) => NAME[x] && !FIXED.includes(x)); } catch { return []; } };
   const setOff = (l) => { try { localStorage.setItem('jarvis-off', JSON.stringify(l)); } catch { /* this window then shows them all */ } };
   // Hand-drawn for this app: one 24-unit grid, one stroke width, round ends (panel.css sets the stroke).
   const PATHS = {
-    recall: 'M4 5h16v11H4ZM9 20h6M12 16v4M12 8v3l2 1.500', brain: 'M10.500 17a6.500 6.500 0 100-13 6.500 6.500 0 000 13M15.500 15.500L20 20', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500',
+    command: 'M5 5h5v5H5ZM14 5h5v5h-5ZM5 14h5v5H5ZM16.500 14v5M14 16.500h5', recall: 'M4 5h16v11H4ZM9 20h6M12 16v4M12 8v3l2 1.500', brain: 'M10.500 17a6.500 6.500 0 100-13 6.500 6.500 0 000 13M15.500 15.500L20 20', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500',
     business: 'M4 8h16v11H4ZM9 8V5.500h6V8M4 13h16', calls: 'M5 3.500h3.200l1.700 4.300-2 1.600a12 12 0 006.700 6.700l1.600-2 4.300 1.700V19a1.800 1.800 0 01-1.900 1.800A16.500 16.500 0 013.200 5.400 1.800 1.800 0 015 3.500Z', people: 'M9 11a3.500 3.500 0 100-7 3.500 3.500 0 000 7M2.500 20a6.500 6.500 0 0113 0M16 4.500a3.500 3.500 0 010 6.500M18 14.500a6.500 6.500 0 013.500 5.500', work: 'M5 6.500l1.500 1.500L9 5M5 12.500L6.500 14 9 11M5 18.500L6.500 20 9 17M12.500 7H20M12.500 13H20M12.500 19H20', connect: 'M9 3.500v4M15 3.500v4M6.500 7.500h11V11a5.500 5.500 0 01-11 0ZM12 16.500v4',
     web: 'M12 21a9 9 0 100-18 9 9 0 000 18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
     content: 'M4 6h16M4 12h10M4 18h7M17 13v6m-2.6-2.4L17 19.2l2.6-2.6', life: 'M3 12h4l2.2-5.5L13 18l2.6-6H21', money: 'M4 8h14a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h11M16.5 14h.1',
@@ -281,7 +281,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
       c.groups ? el('div', { className: `d-groups${c.columns ? ' columns' : ''}` }, c.groups.map((g) => el('section', {}, el('h3', {}, g.face ? el('span', { className: 'd-face', 'aria-hidden': 'true', textContent: g.face }) : null, g.name), list(g.lines, g.name)))) : null,
       c.talk?.length ? el('ul', { className: 'd-talk' }, c.talk.map((m) => el('li', { className: m.me ? 'me' : '', dir: 'auto', textContent: m.text }))) : null,
       c.starts?.length && c.wide ? starts(c.starts, true) : null, c.note ? el('p', { className: `d-none${/^(Not |No |None|Nothing)/.test(c.note) && !(c.big || c.time || c.bar || c.choice || c.switches || c.add || c.lines?.length || c.groups || c.talk?.length) ? ' d-empty' : ''}`, dir: 'auto', textContent: c.note }) : null, c.starts?.length && !c.wide ? starts(c.starts) : null,
-      c.buttons?.length ? el('div', { className: 'd-row' }, c.buttons.map((b) => button(b.label, () => go(b.do), { k: `m:${b.do}`, cls: b.stop ? 'd-stop' : c.tone === 'lit' ? 'main' : '' }))) : null,
+      c.buttons?.length ? el('div', { className: 'd-row' }, c.buttons.map((b) => button(b.label, () => go(b.do), { k: `m:${b.do}`, cls: b.stop ? 'd-stop' : c.tone === 'lit' && !b.plain ? 'main' : '' }))) : null,
       c.add && !c.add.first ? box(c.add) : null,
     ].filter(Boolean), { cls: `${c.tone ?? ''}${c === lead ? ' d-first' : ''}${c.columns ? ' wide' : ''}`, head: c.aside ? el('span', { className: 'd-aside', textContent: c.aside }) : null });
     const cards = d.more?.cards ?? [], main = cards.filter((c) => c.zone !== 'side' && !c.columns), side = cards.filter((c) => c.zone === 'side' && !c.columns);
@@ -289,7 +289,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     const out = desk([...turns, ...cards.filter((c) => c.columns)].map(draw)); if (d.area === 'connect' || d.area === 'brain') out.classList.add('pairs');
     return [out];
   }
-  const SCREENS = { home, life, money: moneyPage, goals: goalsPage, calls: more, people: more, recall: more, brain: more, connect: more };
+  const SCREENS = { home, life, money: moneyPage, goals: goalsPage, calls: more, people: more, recall: more, brain: more, command: more, connect: more };
 
   // ---- the header and the bar, kept between updates so the orb never restarts and a press is never lost
   let orb = null;

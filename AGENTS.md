@@ -102,3 +102,7 @@ stopping the release; `latest.json` lists Linux only when its AppImage is there.
 - Never commit with `--no-verify`.
 - Never commit experiments (prototypes, test pages, design tools). They stay local and are listed in `.git/info/exclude`; check `git status` before every commit.
 - Never commit secrets (Apple ID passwords, certificates, `~/.gg/auth.json`); signing credentials go in GitHub Actions secrets.
+
+## The workshop (27 Dec 2026)
+`workshop.mjs` is the Command screen and its phrases: projects (`projects.mjs`), ideas, the job queue, triggers (`triggers.mjs`), saved workspaces (`snapshots.mjs`), protocols (`protocols.mjs`), Mac checks (`macdoctor.mjs`) and 38 ready-made jobs (`playbooks.mjs`). To add a ready-made job, add one `P(...)` line in `playbooks.mjs` and its words in `FILL` in `workshop.mjs`; `test/workshop.test.mjs` then checks that the button's words reach it and that everyday talk does not.
+Rules it keeps: helpers get a packed copy of a project without secrets, never the project; changes go in only after his yes; a page a helper made opens with the internet blocked (`sealPage`); a trigger made from the phone or by a model can only remind.

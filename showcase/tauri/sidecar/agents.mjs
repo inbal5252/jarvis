@@ -548,7 +548,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const quota = a.state === 'failed' && a.reasonFull ? quotaFrom(a.reasonFull) : null;
     log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs, ...(quota ? { quota, error: a.reasonFull } : {}) });
   }
-  // The same work goes on with the next model, in the same folder. (His research at 06:00 failed on three days, each time because one model was at its limit. A mission's steps do it too: nine of ten missions ended on one full or silent model.)
+  // The same work goes on with the next model, in the same folder. (His research at 06:00 failed on three days, each time because one model was at its limit. A mission's steps do it too: several missions ended on one full or silent model.)
   async function hop(a, p) {
     if (!config.nextModel || (a.hops ?? 0) >= 2 || !p.start || !modelBroke(a.reasonFull ?? a.reason)) return false;
     a.hopStop = null; a.hopping = true; // stopped while the next model is looked for: it must not start again

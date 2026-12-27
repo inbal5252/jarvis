@@ -32,7 +32,7 @@ import { sendFailures } from './messages.mjs';
 import { createCalCache, EVERY_MS } from './calcache.mjs'; import { holdLine, parseWeatherAsk, planAsks, runAsks, weatherLine, withHold } from './quickturn.mjs'; import { createFailLog } from './failures.mjs';
 import { createBigJobs, isBigJob, parseJobTalk } from './bigjob.mjs';
 import { createRinger } from './ringer.mjs';
-import { createHey, HEY_LOOK, parseHey } from './hey.mjs';
+import { createHey, HEY_LOOK, parseHey, parseWatch } from './hey.mjs';
 import { createCallQuiet } from './callquiet.mjs'; import { createPresence, parsePresence, parseQuietTime } from './presence.mjs'; import { createHeads, moveLabel } from './heads.mjs'; import { calendarAdd, parseCalendarAdd } from './calendaradd.mjs';
 import { createLifeCalls } from './lifecalls.mjs';
 import { addressIn, createJarvisMail, parseJarvisMail } from './jarvismail.mjs';
@@ -111,6 +111,15 @@ import { applyMacro, macroName, parseMacro, runText as macroText } from './macro
 import { createSpeakEyes, takeTurns } from './speakeyes.mjs';
 import { createRecall } from './recallwire.mjs';
 import { createAssistant } from './chiefwire.mjs';
+import { createWorkshop } from './workshop.mjs';
+import { createRightClick } from './rightclick.mjs';
+import { readVideo } from './videoread.mjs';
+import { mailsOf } from './inbox.mjs';
+import { readBattery } from './macremote.mjs';
+import { secretText } from './cliphistory.mjs';
+import { parseSkillFile, screenSkill } from './skills.mjs';
+import { restorePoints } from './upgrade.mjs';
+import { addJob } from './jobs.mjs';
 import { createWorkflowRecorder, START_RE as WF_START, STOP_RE as WF_STOP } from './workflow.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords, withBackupLane } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -1318,6 +1327,9 @@ function macroRoute(text, opts = {}) {
     if (!c) return false;
     if (c.kind === 'run') {
       try { logLine('macro_run', { name: c.name, steps: c.steps.length }); } catch { /* best effort */ }
+      // Steps the workshop knows (a protocol, a ready-made job, the queue) are done by it, and the chat gets the others.
+      const known = MAC ? c.steps.filter((x) => workshop?.knows(x)) : [];
+      if (known.length) { void (async () => { for (const x of known) { const line = await Promise.resolve(workshop.said(x)).catch(() => `“${x}” did not work.`); if (line) deliverLocal(x, line, opts); } })(); c.steps = c.steps.filter((x) => !known.includes(x)); if (!c.steps.length) return true; }
       void enqueue(macroText(c), { byVoice: !opts.textOnly, textOnly: !!opts.textOnly, note: c.watched ? `(The workflow “${c.name}”, recorded by watching him.)` : `(His voice macro “${c.name}”: these are his own saved words.)` });
       return true;
     }
@@ -1369,6 +1381,11 @@ function tellBoth({ title, body, url = null, timer = false, say: line = null, qu
 function atNight(id) { try { return overnight.owns(id); } catch { return false; } }
 const dataFile = (name) => { let mem = null; const f = path.join(DATA_DIR, `${name}.json`); return { load: () => (mem ??= readJson(f) ?? {}), save: async (v) => { mem = v; await writeJson(f, v); } }; };
 const everyday = createEveryday({
+  undoStore: dataFile('undo'), undoRestore: async (k) => { // a file he can still get back after a restart
+    if (k?.kind !== 'file') throw new Error('I no longer know how'); const f = path.resolve(String(k.path).replace(/^~(?=\/)/, HOME)); if (checkWrite(f, HOME).level === 'block') throw new Error('that place is off limits');
+    if (await fs.readFile(f, 'utf8').catch(() => undefined) !== k.now) throw new Error('the file was changed since, so I left it alone');
+    if (k.old === null) { const e = path.extname(f); await fs.rename(f, path.join(HOME, '.Trash', `${path.basename(f, e)} ${Date.now()}${e}`)); return `${path.basename(f)} is in the Trash.`; } await fs.writeFile(f, k.old); return `${path.basename(f)} is back to how it was.`;
+  },
   config, save: () => saveConfig(), changed: () => { panel(); }, log: (k, v) => logLine(k, v), who: userName, mcp: null, read: (_mcp, slug, args) => composioRead(mcp, slug, args), ask: askSide, gmail: () => gmailThere(),
   files: { load: (n) => readJson(path.join(DATA_DIR, `${n}.json`)), save: (n, v) => writeJson(path.join(DATA_DIR, `${n}.json`), v) },
   front: () => frontFn(), page: async (url) => (await readPage(url, { check: checkFetch })).html, alert: (a) => { if (a.title === 'Price drop' && MAC) return ringNews(a, { why: a.title, line: a.body }); tellBoth(a); }, pill: (t) => istate('timer', t),
@@ -1527,6 +1544,7 @@ function workDo(text, { onPhone = false } = {}) {
   const t = String(text ?? '').trim(); if (!t || t.startsWith('(') || pending.size > 0 || missions.awaitingApproval()) return null;
   if (MAC && SKIP_WORDS.test(t)) return skipAdLine(t);
   const ahead = assistant?.said(t); if (ahead) return ahead;
+  const made = MAC && config.allowActions ? workshop?.said(t, { phone: onPhone }) : null; if (made) return made.catch((x) => { logLine('workshop', { error: String(x?.message ?? x).slice(0, 160) }); return /no model|answered/.test(String(x?.message)) ? 'No model answered just now. Try again in a minute.' : `That did not work: ${clipWords(String(x?.message ?? x), 140)}`; });
   const up = parseUpgrade(t, { recent: upgrade.recent }); if (up) return upgradeHeard(up, onPhone);
   const out = removedLine(t); if (out) return Promise.resolve(out);
   const e = parseJarvisMail(t); if (e) return jarvisMail.run(e).catch((x) => { logLine('jarvis_mail', { error: String(x?.message ?? x).slice(0, 120) }); return 'I could not do that with my email just now.'; });
@@ -2061,7 +2079,7 @@ const readTasks = async () => { recentTasks = (await listTasks({ limit: 60, even
 const moreData = () => ({
   memory: life.memory.view(),
   calls: { ...callMe.settings(), direct: config.ringDirect === true }, line: phoneLine.view(), presence: presence.view(), ring: ringer.view(), phoneOn: mobile.view().state === 'on' && mobile.view().phones > 0, people: { via: config.sendVia ?? {}, def: config.sendDefault ?? 'imessage' }, mail: jarvisMail.view(),
-  extraCalls: [...callout.cards(), ...announce.cards()], extraConnect: [announce.guide()], recall: recall?.view(), prepared: assistant?.chief.cards(), brain: assistant?.brain.cards(), instinct: MAC ? instinctLink.view() : null, job: bigJobs.view(), agents: agents.list().filter((a) => a.state === 'working' || a.state === 'waiting').slice(0, 6).map((a) => ({ title: String(a.title).slice(0, 80), waiting: a.state === 'waiting' })), overnight: overnight.view(), tasks: recentTasks, checkup: checkup.view(),
+  extraCalls: [...callout.cards(), ...announce.cards()], extraConnect: [announce.guide()], recall: recall?.view(), prepared: assistant?.chief.cards(), brain: assistant?.brain.cards(), command: workshop?.cards(), instinct: MAC ? instinctLink.view() : null, job: bigJobs.view(), agents: agents.list().filter((a) => a.state === 'working' || a.state === 'waiting').slice(0, 6).map((a) => ({ title: String(a.title).slice(0, 80), waiting: a.state === 'waiting' })), overnight: overnight.view(), tasks: recentTasks, checkup: checkup.view(),
 });
 function moreNow(area) { return moreCards(area, moreData()); }
 async function moreView(area) { return { cards: MORE.includes(area) ? moreCards(area, moreData()) : [] }; }
@@ -2070,6 +2088,7 @@ async function moreRun(area, what, text = '', from = 'mac') {
   if (!MORE.includes(area) || !offered(moreCards(area, moreData())).has(what)) return null;
   if (area === 'recall') return from === 'mac' ? recall?.button(what, text) ?? null : null;
   if (area === 'prepared' || area === 'brain') return assistant.button(area, what, text, from);
+  if (area === 'command') { const go = async () => workshop?.button(what, text, from) ?? null; if (from !== 'phone') return go(); void phoneAsks(go).then((line) => { if (line) mobile.note(line); }).catch(() => mobile.note('That did not work. Try again.')); return 'Working on it.'; }
   const [k, id] = what.split(/:(.*)/s), c = callMe.settings().daily;
   if (k === 'an') return announce.act(id, text);
   if (k === 'co') { const [op, x] = String(id).split(/:(.*)/s); if (op === 'hang') { callout.hang(); return null; } if (op === 'off') return (await callout.off()).say; if (op === 'del') { callout.remove(x); return null; } if (op === 'words') return callout.words(x); if (op === 'setup') { if (from !== 'mac') return 'Set this up on your Mac: Dashboard, Calls, Calling out.'; void calloutSetup().catch(() => panelNote('That did not work. Try again.', true)); } return null; }
@@ -2154,6 +2173,7 @@ const checkup = createCheckup({
     { id: 'bark', group: PH, name: 'Ringtone (Bark)', run: async () => (ringer.view().on ? ok('Saved. Press Test call on the Calls screen to hear it.') : off('Not set up.', 'On your iPhone: Dashboard, Calls, then paste the address from the Bark app.')) },
     { id: 'line', group: PH, name: 'Phone line', run: async () => { const v = phoneLine.view(); if (!v.on) return off('Not set up. With it I ring your iPhone like a real call, for free.', 'In the Jarvis app on your iPhone: Dashboard, Calls, Phone line.'); return v.state === 'on' ? ok(v.one ? 'I can ring you. To ring me, I need an account of my own.' : 'I can ring you, and you can ring me.') : v.state === 'refused' ? bad('The phone service does not accept my name or password.', 'On your iPhone: Dashboard, Calls, Phone line. Type them again.') : bad('I can’t reach the phone service just now.', 'It comes back by itself when the internet does. Until then calls go through the Jarvis app.'); } },
     { id: 'daily', group: PH, name: 'Daily call', run: async () => { const c = callMe.settings().daily; return c ? ok(`${c.weekdays ? 'Weekdays' : 'Every day'} at ${c.time}.`) : off('No time is set.', '', { label: 'Every day at 8:00', act: 'call8' }); } },
+    { id: 'watch', group: PH, name: 'Apple Watch', run: async () => (config.watchMadeAt ? ok('The shortcut “Ask Jarvis” was made.') : off('Only if you have an Apple Watch: ask me from your wrist.', 'Press Make it, then Add Shortcut.', { label: 'Make it', act: 'watch' })) },
     { id: 'hey', group: PH, name: 'Hey Jarvis', run: async () => {
       const v = hey.view(); if (!v.made) return off('Not made yet.', 'Press Make it, then Add Shortcut.', { label: 'Make it', act: 'hey' });
       const l = await sh('/usr/bin/shortcuts', ['list']), n = l.ok ? l.out.split('\n').filter((x) => /^hey jarvis(?: \d+)?$/i.test(x.trim())).length : null;
@@ -2269,6 +2289,7 @@ function mobileDo(what) {
   if (!MAC) return;
   if (what === 'on') void mobile.start().catch(() => panelNote('The phone app did not start. Try again.', true));
   else if (what === 'hey') { panelNote('Making “Hey Jarvis”…'); void hey.make().catch(() => ({ ok: false, say: 'I could not make the shortcut. Try again.' })).then((r) => panelNote(r.say, !r.ok)); }
+  else if (what === 'watch') { panelNote('Making “Ask Jarvis” for your Watch…'); void hey.makeWatch().catch(() => ({ ok: false, say: 'I could not make the shortcut. Try again.' })).then((r) => panelNote(r.say, !r.ok)); }
   else if (what === 'heyoff') { void hey.forget().then(() => panelNote('“Hey Jarvis” is off. Remove the shortcut on the iPhone too.')); }
   else if (what === 'screen') { config.mobileScreen = config.mobileScreen !== true; saveConfig(); panel(); }
   else if (what === 'off') void mobile.stop(); else if (what === 'code') mobile.code(); else if (what === 'forget') mobile.forget();
@@ -2276,6 +2297,7 @@ function mobileDo(what) {
   else if (what === 'link') { const l = mobile.view().link; if (l && l.startsWith('https://login.tailscale.com/')) openUrl(l); }
 }
 function mobileRoute(text, opts = {}) {
+  if (MAC && parseWatch(text)) { mobileDo('watch'); deliverLocal(String(text), 'I am making the Watch shortcut. Press Add Shortcut when it opens.', opts); return true; }
   if (MAC && parseHey(text)) { mobileDo('hey'); openPanel('general'); deliverLocal(String(text), 'I am making the Hey Jarvis shortcut. Press Add Shortcut when it opens.', opts); return true; }
   const what = MAC ? parseMobile(text) : null;
   if (!what) return false;
@@ -5763,15 +5785,50 @@ function armReminders() {
 scheduleReminders();
 
 // Chief of staff and second brain (chiefwire.mjs): drafts wait for his Approve; the search index stays in his data folder.
+/** Runs something he pressed on his iPhone: whatever it asks is asked there. */
+function phoneAsks(fn) { return phoneGate.run({ grants: new Set(), challenges: [], notes: [], origin: '', via: 'phone', approve: () => false, decide: (q, signal) => mobile.decide(q, signal) }, fn); }
 var assistant = createAssistant({
   config, save: () => saveConfig(), dir: DATA_DIR, file: dataFile, mac: MAC, home: HOME, who: () => userName, mcp, gmail: () => gmailThere(), ask: askSide,
   events: (from, to) => calendarRead(from, to), deadlines: () => wrapDeadlines(), facts: () => listFacts().map((f) => f.text), screen: () => recall?.screen ?? null,
   memory: async () => [...(await knowledge.list({ limit: 1000 })), ...listFacts().map((f) => ({ id: `fact-${f.id}`, text: f.text, at: Number(f.createdAt) || Date.now() }))],
   tool: (n) => tools.find((x) => x.name === n), openUrl: (u) => openUrl(u), log: (k, v) => logLine(k, v), changed: () => panel(), note: (t, from) => { panelNote(t); if (from === 'phone') mobile.note(t); },
-  phone: { run: (fn) => phoneGate.run({ grants: new Set(), challenges: [], notes: [], origin: '', via: 'phone', approve: () => false, decide: (q, signal) => mobile.decide(q, signal) }, fn) },
+  phone: { run: (fn) => phoneAsks(fn) },
   remind: async (text, due) => { await addCommitment(text, due, due ? 'reminder' : 'commitment'); scheduleReminders(); menu(); },
 });
 tools.push(...assistant.tools);
+// The desk behind the Command screen, for when he says it in words the fixed phrases do not know: the model puts them into one it does.
+if (MAC) tools.push({
+  name: 'command_desk',
+  description: 'His projects, ideas, job queue, workspaces, protocols, Mac health and ready-made jobs. Pass one plain command, like: my projects · what should I work on · idea: X · my ideas · add to the queue: X · check my mac · install X · find everything about X · plan my day · translate this · turn my screen into a task · where was I · save this workspace as X · run sentinel protocol · hunt bugs in X · validate: X · find gaps in X · competitor report on X · plan a trip to X · plan my weekend · what should I watch · make a small app that X · make a small game about X. Say the answer it gives.',
+  parameters: z.object({ command: z.string().max(600) }),
+  execute: async ({ command }) => (config.allowActions ? (await workshop.said(command, { phone: !!phoneGate.origin(), tool: true })) ?? 'No such command. Use your other tools.' : 'Actions are switched off.'),
+});
+// The workshop (workshop.mjs): projects, ideas, the queue, triggers, workspaces, protocols and the ready-made jobs, on the Command screen.
+const runTool = (cmd, args, { timeout = 20_000, cwd } = {}) => new Promise((res) => execFile(cmd, args, { timeout, cwd, maxBuffer: 16 << 20, env: { ...process.env, PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin`, GIT_TERMINAL_PROMPT: '0', HOMEBREW_NO_AUTO_UPDATE: '1' } }, (e, out, err) => res({ ok: !e, out: String(out ?? ''), err: String(err || e?.message || '') })));
+const TABS = ['if application "Google Chrome" is not running then return ""', 'set out to ""', 'tell application "Google Chrome"', 'repeat with w in windows', 'if mode of w is "normal" then', 'repeat with t in tabs of w', 'set out to out & (URL of t) & linefeed', 'end repeat', 'end if', 'end repeat', 'end tell', 'return out'];
+const pickOne = (question, choices) => ask({ placeholder: question, choices, always: true }).then((v) => (typeof v === 'string' && choices.includes(v) ? v : null));
+const rightClick = createRightClick({ home: HOME, box: path.join(DATA_DIR, 'right-click'), run: runTool, log: (k, v) => logLine(k, v), got: (t) => workshop.picked(t) });
+const shopFiles = {}, shopFile = (n) => (shopFiles[n] ??= dataFile(n)), mailNames = (raw) => mailsOf(raw).map((m) => String(m.from ?? '').replace(/<.*$/, '').replace(/"/g, '').trim()).filter(Boolean);
+var workshop = createWorkshop({
+  home: HOME, dir: jarvisDir, run: runTool, files: { load: (n) => shopFile(n).load(), save: (n, v) => shopFile(n).save(v) }, agents, ask: askSide, undo: everyday.undo, clipboard, secret: secretText,
+  thereSync: existsSync, there: async (p) => existsSync(p), choose: pickOne, yes: async (q) => { const v = await ask({ placeholder: q, choices: ['Yes', 'No'], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
+  front: () => frontFn(), isPrivate: (f) => frontIsPrivate(f), idle: macIdle, away: () => presence.away(), battery: async () => { const r = await runTool('pmset', ['-g', 'batt'], { timeout: 4000 }), b = r.ok ? readBattery(r.out) : null; return b && !b.charging ? b.percent : null; },
+  windows: async () => (HANDS_OK ? (await hands('windows'))?.windows ?? [] : []), tabs: async () => (await runTool('osascript', TABS.flatMap((l) => ['-e', l]), { timeout: 8000 })).out.split('\n').filter(Boolean),
+  launch: (a) => appctl.open(a), openUrl: (u) => runTool('open', ['-a', 'Google Chrome', u]), openFile: (f) => runTool('open', ['-a', 'Google Chrome', f]).then((r) => (r.ok ? r : runTool('open', [f]))),
+  place: async (app, box) => { const w = ((await hands('windows'))?.windows ?? []).find((x) => x.app === app && x.id != null); if (w) await hands('place', `window:${w.id}`, 'frame', ...box.map(String)); },
+  tell: (x) => tellBoth(x), say: (text) => { logLine('as_if_said', { chars: text.length }); enqueue(text); }, note: (t) => panelNote(t), phone: { on: () => mobile.view().state === 'on' && mobile.view().phones > 0, give: (x) => mobile.give(x) }, // his own words, done as if he said them now
+  material: async (from) => { if (from.source === 'screen') { const f = await frontFn().catch(() => null); if (!f || frontIsPrivate(f)) return { ok: false, say: 'I don’t read windows that may hold passwords or private things.' }; } return readSources.get(from); },
+  facts: () => listFacts(), addFact: (t) => addFact(t), dropFact: (id) => forgetFact(id), decisions: async () => (await life.memory.all()).filter((x) => x.kind === 'decision'), keepDecision: (t) => life.memory.save(t),
+  search: async (q) => (await knowledge.search(q, { limit: 5 })).slice(0, 5), notes: async () => knowledge.list({ limit: 300 }), findFiles: async (q) => (await runTool('mdfind', ['-onlyin', HOME, '-name', q], { timeout: 6000 })).out.split('\n').filter((f) => f && !/\/(?:Library|node_modules|\.[^/]+)\//.test(f)).slice(0, 8),
+  events: async (from, to) => (await calendarRead(from, to)).events ?? [], goals: () => goals.view().goals.map((g) => g.title), tasks: (n) => listTasks({ limit: n }), task: (id) => getTask(id), homePlace: () => (typeof config.homeLocation === 'string' ? config.homeLocation : config.homeLocation?.name ?? ''),
+  video: async (o) => readVideo({ ...o, key: (await voiceKey('gemini').catch(() => [null]))[0] }), parseSkill: (text, fallback) => ({ ...parseSkillFile(text, fallback), text, files: [] }), screenSkill, saveSkill: ({ name, description, steps }) => saveSkill({ name, description, steps }),
+  points: () => restorePoints(path.join(HOME, 'Developer', 'jarvis-upgrades')), changes: () => fs.readFile(path.join(HOME, 'Developer', 'JARVIS-CHANGES.md'), 'utf8'), addJob: async (j) => { const r = await addJob(j); scheduleJobs(); return r; },
+  mail: async () => (gmailThere() ? mailNames(await composioRead(mcp, 'GMAIL_FETCH_EMAILS', { query: 'in:inbox is:unread is:important newer_than:1d', max_results: 5, include_payload: false, verbose: true })) : []),
+  calendarAdd: async (j) => /^Added\b|accepted/.test(String(await toolRun('use_connection', { server: 'composio', tool: 'calendar_create', args: JSON.stringify({ title: j.title, start: localTime(j.start), end: localTime(j.end) }) }))),
+  remember: async (t) => { await addCommitment(t, null, 'commitment'); menu(); }, rightClick, ghost: async () => { clipKeep(false); const line = recall?.view?.().screen?.status === 'on' ? await recall.button('smpause') : ''; return `What you copy is no longer kept.${line ? ` ${line}` : ''} Talking to me still uses the internet, so say nothing secret.`; },
+  ready: () => !!config.onboarded && !onboarding && config.allowActions && [...signedIn.values()].some(Boolean), log: (k, v) => logLine(k, v), changed: () => panel(),
+});
+if (MAC) { agents.onEnd((a) => { void workshop.ended(a).catch((e) => logLine('workshop_end', { error: String(e?.message ?? e).slice(0, 160) })); }); void rightClick.there(); setInterval(() => { if (config.onboarded && !onboarding) void workshop.tick().catch(() => {}); }, 15_000).unref?.(); setInterval(() => void rightClick.look().catch(() => {}), 2000).unref?.(); setTimeout(() => void workshop.projects.all().then(() => panel(), () => {}), 20_000).unref?.(); }
 assistant.start({ ready: () => !!config.onboarded && !onboarding && [...signedIn.values()].some(Boolean) });
 // The timed morning briefing (brief.mjs): at briefTime, once a day, spoken unprompted as a system turn of its own (the
 // same path as a reminder's nudge, so it's spoken and shown like any reply). Weather from Open-Meteo, the calendar from

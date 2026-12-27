@@ -6,7 +6,7 @@
 //   starts: things to press that write a sentence for him: { text, fill } into the ask box, { text, put } into the box called `put`
 // A button sends back its `do`, and only what a screen offers right now is done. `fill` never sends anything by itself.
 import { memoryCard } from './lifememory.mjs';
-export const MORE = ['calls', 'people', 'connect', 'recall', 'brain', 'prepared'];
+export const MORE = ['calls', 'people', 'connect', 'recall', 'brain', 'prepared', 'command'];
 const day = (t) => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }), hm = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const SIGN = { ILS: '₪', USD: '$', EUR: '€' }, cash = (n, c) => `${n < 0 ? '-' : ''}${SIGN[c] ?? ''}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
 const ago = (t, now) => { const m = Math.round((now - t) / 6e4); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : day(t); };
@@ -23,6 +23,7 @@ export function moreCards(area, d, now = Date.now()) {
 }
 function ownCards(area, d, now) {
   if (area === 'prepared') return d.prepared?.length ? d.prepared : [{ title: 'I prepared these', zone: 'main', note: 'Nothing is waiting for you.' }];
+  if (area === 'command') return d.command?.length ? d.command : [{ title: 'Command', zone: 'main', note: 'Not ready yet.' }];
   if (area === 'brain') return d.brain?.length ? d.brain : [{ title: 'Ask anything', zone: 'main', note: 'Not ready yet.' }];
   if (area === 'calls') {
     const c = d.calls ?? {}, r = d.ring, on = !!c.daily, w = d.presence ?? {}, l = d.line ?? {};

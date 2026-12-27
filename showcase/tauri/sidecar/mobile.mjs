@@ -310,7 +310,7 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
       if (Number(said.n) === 1) hey.begin?.(); // "Yes?": a new conversation does not finish the message of an earlier one
       if (HEY_END.test(words.replace(/[‘’]/g, "'").replace(/[.!?]+$/, ''))) { hey.begin?.(); const had = asking.size > 0; if (had) dropAsked('he said stop'); return send(res, 200, { say: had ? 'OK. I did nothing.' : 'OK.', end: '1' }); }
       if (!hey.take()) return send(res, 200, { say: 'That is a lot for one hour. Ask me again later.', end: '1' });
-      return send(res, 200, await heyAnswer(words, res));
+      { const a = await heyAnswer(words, res); return req.headers['x-plain'] ? send(res, 200, String(a?.say || 'Done.'), 'text/plain; charset=utf-8') : send(res, 200, a); }
     }
     // Hey Jarvis, Back Tap, the Action button: the shortcut asks what to open. No key: all it does is let his own paired app start a conversation.
     if (p === HEY_OPEN && req.method === 'POST') {

@@ -30,6 +30,15 @@ export function buildHey({ url }) {
   return sealShortcut(HEY, [action('downloadurl', { UUID: got, WFURL: text(`${url.replace(/\/$/, '')}${HEY_OPEN}`), WFHTTPMethod: 'POST', ShowHeaders: true, WFHTTPBodyType: 'JSON', WFHTTPHeaders: fields({ 'X-Jarvis': 'hey' }), WFJSONValues: fields({ do: 'open' }) }),
     action('gettext', { UUID: said, WFTextActionText: filled('Contents of URL', got) }), action('url', { UUID: link, WFURLActionURL: filled('Text', said) }), action('openurl', { UUID: uuid(), WFInput: attach('URL', link) })], 1440408063);
 }
+/** For the Apple Watch (it has no Jarvis app): listens, sends the words, shows the answer. It has a key of its own, which only works inside his private network.
+ *  UNVERIFIED on a real Watch: that its requests go through Tailscale on the iPhone. */
+export const WATCH = 'Ask Jarvis';
+export function buildWatch({ url, key }) {
+  const heard = uuid(), got = uuid();
+  return sealShortcut(WATCH, [action('dictatetext', { UUID: heard, WFDictateTextStopListening: 'After Pause' }),
+    action('downloadurl', { UUID: got, WFURL: text(`${url.replace(/\/$/, '')}${HEY_PATH}`), WFHTTPMethod: 'POST', ShowHeaders: true, WFHTTPBodyType: 'JSON', WFHTTPHeaders: fields({ Authorization: `Bearer ${key}`, 'X-Plain': '1' }), WFJSONValues: fields({ text: filled('Dictated Text', heard) }) }),
+    action('showresult', { UUID: uuid(), Text: filled('Contents of URL', got) })], 1440408063);
+}
 /** settings heyKey (a hash), heyMadeAt, heyAt */
 export function createHey({ dir, secrets = null, getConfig, setConfig, address, run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 60_000 }, (e) => res({ ok: !e }))), now = Date.now, log = () => {}, changed = () => {}, begin = () => {} }) { // begin(): a conversation starts or is over
   const out = path.join(dir, `${HEY}.shortcut`), cfg = () => getConfig() ?? {}; let times = [], oldAt = null, wanted = 0, tried = 0, misses = 0;
@@ -48,7 +57,17 @@ export function createHey({ dir, secrets = null, getConfig, setConfig, address, 
         return { ok: true, say: 'The shortcut is open on this Mac. Press Add Shortcut, and Replace if it asks. It comes to your iPhone by itself through iCloud.' };
       } finally { await fs.rm(tmp, { recursive: true, force: true }).catch(() => {}); }
     },
-    allowed(header) { const k = /^Bearer ([A-Za-z0-9_-]{20,80})$/.exec(String(header ?? ''))?.[1], h = cfg().heyKey; const yes = !!k && !!h && crypto.timingSafeEqual(Buffer.from(hash(k)), Buffer.from(String(h).padEnd(64).slice(0, 64))); if (!yes) { oldAt = now(); log('hey', { event: 'old_copy' }); } return yes; },
+    async makeWatch({ open = true } = {}) {
+      const url = address(); if (!url) return { ok: false, say: 'Set up the Jarvis phone app first. The Watch uses the same private connection.' };
+      const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-watch-')), raw = path.join(tmp, `${WATCH}.shortcut`), to = path.join(dir, `${WATCH}.shortcut`), key = crypto.randomBytes(24).toString('base64url');
+      try {
+        await fs.mkdir(dir, { recursive: true }); await fs.writeFile(raw, buildWatch({ url, key }), { mode: 0o600 });
+        const r = await run('/usr/bin/shortcuts', ['sign', '--mode', 'people-who-know-me', '--input', raw, '--output', to]); if (!r.ok) return { ok: false, say: 'macOS did not sign the shortcut. Check that you are signed in to iCloud on this Mac and online, then try again.' };
+        setConfig({ watchKey: hash(key), watchMadeAt: now() }); log('hey', { event: 'watch_made' }); changed(); if (open) await run('/usr/bin/open', [to]);
+        return { ok: true, say: 'The shortcut “Ask Jarvis” is open on this Mac. Press Add Shortcut. Then on your iPhone: Shortcuts, hold Ask Jarvis, Details, Show on Apple Watch.' };
+      } finally { await fs.rm(tmp, { recursive: true, force: true }).catch(() => {}); }
+    },
+    allowed(header) { const k = /^Bearer ([A-Za-z0-9_-]{20,80})$/.exec(String(header ?? ''))?.[1], is = (h) => !!k && !!h && crypto.timingSafeEqual(Buffer.from(hash(k)), Buffer.from(String(h).padEnd(64).slice(0, 64))); if (is(cfg().watchKey)) return true; const yes = is(cfg().heyKey); if (!yes) { oldAt = now(); log('hey', { event: 'old_copy' }); } return yes; },
     /** The shortcut asks what to open. The one before never brought the app up, and that was not a moment ago: the next way is used from now on. */
     open() {
       const url = address(); if (!url) return null; const t = now(), c = cfg(); let way = Math.min(c.heyWay ?? 0, HEY_WAYS.length - 1);
@@ -88,4 +107,5 @@ export function createHey({ dir, secrets = null, getConfig, setConfig, address, 
 }
 /** What ends the conversation. */
 export const HEY_END = /^(?:(?:ok(?:ay)?|no|yes|and|that's|thats)[, ]+)*(?:stop|bye|good ?bye|bye bye|thanks|thank you|that's all|that is all|that's it|nothing(?: else)?|never ?mind|cancel|i'm done|we're done|done|go to sleep|good night)(?: (?:jarvis|for now|now|bye|very much|so much))*$/i;
+export const parseWatch = (said) => /^(?:set ?up|connect|make|create|add|install) (?:jarvis (?:on|for) )?(?:the |my )?(?:apple )?watch(?: shortcut| commands?)?$/i.test(tidy(said));
 export const parseHey = (said) => /^(?:set ?up|connect|make|create|turn on|install) (?:the |my )?[“"']?(?:hey jarvis|siri shortcut|car mode)[”"']?(?: shortcut)?(?: (?:on|for|to|with) (?:my |the )?(?:i?phone|car|speaker|siri))?$/i.test(tidy(said).replace(/^hey /i, 'hey '));
