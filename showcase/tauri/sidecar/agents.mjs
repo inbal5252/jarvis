@@ -393,7 +393,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}), ...(mission ? { mission } : {}), ...(config.originOf?.() ? { origin: config.originOf() } : {}) };
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
-    if (cont) { if (mission) a.mission = mission; else delete a.mission; }
+    if (cont) { a.hops = 0; if (mission) a.mission = mission; else delete a.mission; }
     if (config.originOf?.() === 'phone' || givenOrigin === 'phone') markPhone(a); // a phone text (or a phone-started mission or job) started or continued it: its asks are never auto-approved (it stays marked)
     a.returns = returnsOf(a);
     if (scheduled) a.scheduled = true; else delete a.scheduled; // a scheduled run (the daily briefing) may use the second Gemini key
@@ -433,7 +433,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const content = images.length ? [{ type: 'text', text }, ...images] : text;
     await saveState(a);
     agents.set(a.id, a);
-    spawn(a, { t: 'start', agent: { id: a.id, hop: !mission && md.route === 'api' && !!config.canHop?.(md), type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), screen: !!(a.mission && config.missionScreen?.()), maxTurns: LIMITS.turns, connections: config.connections?.names(a.sub ?? null) ?? [], skills: config.skills?.list(a.sub ?? null) ?? [] }, model: md, content });
+    spawn(a, { t: 'start', agent: { id: a.id, hop: md.route === 'api' && !!config.canHop?.(md), type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), screen: !!(a.mission && config.missionScreen?.()), maxTurns: LIMITS.turns, connections: config.connections?.names(a.sub ?? null) ?? [], skills: config.skills?.list(a.sub ?? null) ?? [] }, model: md, content });
     tell('launch', a);
     log('agent_start', { id: a.id, type: a.type, provider: md.provider, model: md.model, route: md.route, run: a.runs });
     // Task History: only an agent that really launched, and never a scheduled run (it belongs to no turn, so it would land in the user's current task).
@@ -548,10 +548,13 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const quota = a.state === 'failed' && a.reasonFull ? quotaFrom(a.reasonFull) : null;
     log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs, ...(quota ? { quota, error: a.reasonFull } : {}) });
   }
-  // The same work goes on with the next model, in the same folder. (His research at 06:00 failed on three days, each time because one model was at its limit. A mission does this by itself.)
+  // The same work goes on with the next model, in the same folder. (His research at 06:00 failed on three days, each time because one model was at its limit. A mission's steps do it too: nine of ten missions ended on one full or silent model.)
   async function hop(a, p) {
-    if (a.mission || !config.nextModel || (a.hops ?? 0) >= 2 || !p.start || !modelBroke(a.reasonFull ?? a.reason)) return false;
-    const why = a.reason, from = a.model?.model, md = await Promise.resolve().then(() => config.nextModel(a, a.reasonFull ?? a.reason)).catch(() => null); if (!md || a.state !== 'failed') return false;
+    if (!config.nextModel || (a.hops ?? 0) >= 2 || !p.start || !modelBroke(a.reasonFull ?? a.reason)) return false;
+    a.hopStop = null; a.hopping = true; // stopped while the next model is looked for: it must not start again
+    const why = a.reason, from = a.model?.model, md = await Promise.resolve().then(() => config.nextModel(a, a.reasonFull ?? a.reason)).catch(() => null); a.hopping = false;
+    if (a.hopStop) { Object.assign(a, a.hopStop, { reasonFull: null }); a.hopStop = null; return false; }
+    if (!md || a.state !== 'failed') return false;
     const { content } = p.start, parts = Array.isArray(content) ? content.filter((x) => x.type === 'text' || md.images !== false) : content;
     const note = (t) => (t.includes(TAKE_OVER) ? t : t + TAKE_OVER);
     Object.assign(a, { hops: (a.hops ?? 0) + 1, state: 'working', reason: null, reasonFull: null, result: null, ended: null, told: true, hasPlan: false, step: '', workFrom: now(), model: { provider: md.provider, model: md.model, route: md.route } });
@@ -575,6 +578,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
 
   function stop(id, { state = 'stopped', reason = 'Stopped by you' } = {}) {
     const a = agents.get(String(id)), p = procs.get(String(id));
+    if (a && !p && a.hopping) { a.hopStop = { state, reason }; return true; }
     if (!a || !p) return false;
     if (p.stopping) return true;
     p.stopping = { state, reason };

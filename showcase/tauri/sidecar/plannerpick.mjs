@@ -34,3 +34,17 @@ export function pickSide({ provider, model, isLive = () => false, canPlan = () =
   if (!isLive(model)) return { provider, model };
   return pickPlanner({ purpose: 'summarise and remember the conversation', liveHint: "Live voice models can't do this; sign in to a text model on the Model page.", ...rest, canPlan: (p, id) => !isLive(id) && canPlan(p, id), live: true });
 }
+
+/**
+ * Asks each planner in turn until one answers. routes: best first; call(route) → text; free(route): not known to be at its limit
+ * (the ones that are come last, not never); failed(route, error) hears of each miss. A stop ends it at once.
+ */
+export async function planWith(routes, call, { signal, free = () => true, failed = () => {} } = {}) {
+  let last = null;
+  for (const r of [...routes.filter((x) => free(x)), ...routes.filter((x) => !free(x))]) {
+    if (signal?.aborted) break;
+    try { const t = String((await call(r)) ?? ''); if (t.trim()) return t; last = new Error('The planner answered nothing.'); } catch (e) { last = e; }
+    if (!signal?.aborted) try { failed(r, last); } catch { /* a note never stops the planning */ }
+  }
+  throw last ?? new Error('No AI model could plan this.');
+}

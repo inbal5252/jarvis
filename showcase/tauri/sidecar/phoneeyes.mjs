@@ -8,7 +8,7 @@ export const EYES_NOTE = '(His iPhone camera is on: the video frames you get now
 const LOOK = /^(?:(?:hey|ok|okay|so|and)\s+)?(?:jarvis[,:]?\s+)?(?:(?:can|could) you\s+|please\s+)?(?:(?:take a )?look at (?:this|that|it|these)|see this|what(?:'s| is) this|what am i (?:looking at|holding|pointing at)|can you see (?:this|that|it|me)|turn (?:on )?(?:the |your )?camera(?: on)?)(?:\s+(?:for me|please|jarvis))*$|^(?:ג'רוויס[,:]?\s+)?(?:תסתכל על זה|מה זה|תדליק את המצלמה)$/i;
 /** Said on a call with the camera off: he wants Jarvis to see something. */
 export const wantsLook = (text) => LOOK.test(String(text ?? '').replace(/[‘’]/g, "'").replace(/[.!?]+\s*$/, '').trim());
-export const LOOK_SAY = 'Press the Camera button on the call screen and point your iPhone at it. I can’t turn the camera on by myself.';
+export const LOOK_SAY = 'Press the Camera button in the Jarvis app on your iPhone, in the Ask box on Home or on the call screen, and point it. I can’t turn the camera on by myself.';
 
 export function createPhoneEyes({ calling = () => true, changed = () => {}, log = () => {}, now = Date.now, every = 2000 } = {}) {
   let s = null, timer = null;

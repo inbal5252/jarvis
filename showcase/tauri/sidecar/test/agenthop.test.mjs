@@ -23,6 +23,11 @@ kids[2].emit('message', { t: 'end', ok: false, error: LIMIT }); kids[2].emit('cl
 next = [{ provider: 'local', model: 'm2', route: 'api' }];
 const b = await mgr.start({ type: 'maker', title: 'Page', brief: 'Make it.' }); kids[3].emit('message', { t: 'end', ok: false, error: 'Ended without a result' }); kids[3].emit('close', 0, null); await settle(); assert.equal(mgr.get(b.id).state, 'failed'); assert.equal(kids.length, 4);
 const c = await mgr.start({ type: 'maker', title: 'Page 2', brief: 'Make it.' }); mgr.stop(c.id); await settle(); assert.equal(mgr.get(c.id).state, 'stopped'); assert.equal(kids.length, 5);
-// A mission does its own trying again
-const d = await mgr.start({ type: 'maker', title: 'Step', brief: 'Do it.', mission: { id: 'm', stepId: 's' } }); assert.equal(kids[5].sent[0].agent.hop, false); kids[5].emit('message', { t: 'end', ok: false, error: LIMIT }); kids[5].emit('close', 0, null); await settle(); assert.equal(mgr.get(d.id).state, 'failed'); assert.equal(next.length, 1);
+// A mission's step goes on with the next model too, also when it hangs: the mission only hears of it when it is over
+const before = ends, d = await mgr.start({ type: 'maker', title: 'Step', brief: 'Do it.', mission: { id: 'm', stepId: 's' } }); assert.equal(kids[5].sent[0].agent.hop, true); T += 200_000; kids[5].emit('message', { t: 'beat' }); mgr.check(); await settle();
+assert.equal(mgr.get(d.id).state, 'working'); assert.equal(kids[6].sent[0].model.model, 'm2'); assert.equal(next.length, 0); assert.equal(ends, before);
+// Stopped in the moment between two models: it stays stopped
+let give; next = { length: 1, shift: () => new Promise((r) => { give = r; }) };
+kids[6].emit('message', { t: 'end', ok: false, error: LIMIT }); kids[6].emit('close', 0, null); await settle(); assert.equal(mgr.stop(d.id, { state: 'stopped', reason: 'Mission stopped' }), true); give({ provider: 'local', model: 'm3', route: 'api' }); await settle();
+assert.equal(mgr.get(d.id).state, 'stopped'); assert.equal(mgr.get(d.id).reason, 'Mission stopped'); assert.equal(kids.length, 7); assert.equal(ends, before + 1);
 fs.rmSync(home, { recursive: true, force: true }); console.log('agents: the next model goes on when one gives out: passed'); process.exit(0);

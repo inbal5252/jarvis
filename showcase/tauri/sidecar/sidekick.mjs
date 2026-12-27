@@ -171,7 +171,7 @@ import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals, ACTION_CLASSES } from './approvals.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
-import { pickPlanner, pickSide } from './plannerpick.mjs';
+import { pickPlanner, pickSide, planWith } from './plannerpick.mjs';
 import { loadPersonal, seedPersonal } from './personal.mjs';
 import { setOriginOf } from './origin.mjs';
 import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
@@ -1171,6 +1171,15 @@ function plannerRoute() {
     defaultModelOf: (p) => getDefaultModel(p)?.id, canPlan: crewSpec, tierOf: (id) => getModel(id)?.costTier, live: isLiveModel(config.model), panel: PANEL,
   });
 }
+// Everything that could plan, best first: one planner that was full or silent used to end a mission before it began.
+function plannerRoutes() {
+  const out = []; let none = null;
+  try { out.push(plannerRoute()); } catch (e) { none = e; }
+  const crew = ['builder', 'reviewer', 'writer'].map((id) => crewNow().find((s) => s.id === id)?.spec);
+  for (const p of [...(config.fallbacks ?? []).map(parseSpec), ...crew]) if (p?.provider && p.model && !isLiveModel(p.model) && crewSpec(p.provider, p.model) && !out.some((o) => o.provider === p.provider && o.model === p.model)) out.push({ provider: p.provider, model: p.model });
+  if (!out.length) throw none ?? new Error('No AI model is ready to plan a mission.');
+  return out;
+}
 // Gemini quotas are per model: an agent that ended on one marks that model (not the platform), so the next agent starts on a free one.
 agents.onEnd((a) => {
   try {
@@ -1203,9 +1212,10 @@ const orchestrator = createOrchestrator({
   }, screen: () => !!config.allowActions && config.missionScreen !== false,
   crewFor: (id) => crewNow().find((s) => s.id === id) ?? null,
   plan: async ({ system, text, signal }) => {
-    const r = plannerRoute();
-    const { text: out } = await oneShot({ system, text, signal, strong: true, provider: r.provider, model: r.model, cc: await claudeCodeRoute(r.provider), credsFor: (m) => credsFor(r.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING });
-    return out;
+    return planWith(plannerRoutes(), async (r) => (await oneShot({ system, text, signal, strong: true, provider: r.provider, model: r.model, cc: await claudeCodeRoute(r.provider), credsFor: (m) => credsFor(r.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING })).text, {
+      signal, free: (r) => !limits.infoFor({ provider: r.provider, spec: `${r.provider}:${r.model}` }),
+      failed: (r, e) => { const l = limitFrom(e); if (l) limits.mark(`${r.provider}:${r.model}`, l.until ?? Date.now() + SKIP_MS, l.kind); logLine('mission_plan', { model: r.model, error: String(e?.message ?? e).slice(0, 160) }); },
+    });
   },
   // (no `log`: missions.mjs already writes every progress event to Task History, and the orchestrator sends each one to both)
 });
@@ -2870,7 +2880,13 @@ async function agentModel(override) {
 async function nextAgentModel(a, reason) {
   const spec = `${a.model.provider}:${a.model.model}`, lim = limitFrom(new Error(reason)); limits.mark(spec, lim?.until ?? Date.now() + SKIP_MS, lim?.kind ?? 'busy');
   const s = a.sub && config.subagents ? findSubagent(a.sub, crewNow()) : null, m = await agentModel(s ? { spec: s.spec.spec, slot: s.slot, noTurn: true } : { noTurn: true }), next = `${m.provider}:${m.model}`;
-  return next === spec || limits.infoFor({ provider: m.provider, spec: next }) ? null : m;
+  if (next !== spec && !limits.infoFor({ provider: m.provider, spec: next })) return m;
+  // His backups are full too: any other helper's model that is free.
+  for (const id of ['writer', 'builder', 'reviewer', 'scout']) {
+    const o = crewNow().find((x) => x.id === id), sp = o ? `${o.spec.provider}:${o.spec.model}` : null; if (!sp || sp === spec || limits.infoFor({ provider: o.spec.provider, spec: sp })) continue;
+    const n = await agentModel({ spec: o.spec.spec, slot: o.slot, noTurn: true }).catch(() => null); if (n && `${n.provider}:${n.model}` === sp) return n;
+  }
+  return null;
 }
 let agentRoute = null;
 // The chat's thinking level (null: off); side calls never think harder than this.
