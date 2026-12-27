@@ -311,7 +311,7 @@ nav [aria-current] { background: none; color: var(--accent-hi); } nav [aria-curr
    and where iOS still says no ("short", set by fit() below) the bar gives up its own space for the home line, and the strip has the bar's colour,
    so the bar runs to the edge of the screen. Nothing is ever placed inside the strip: on some versions it is cut off there. */
 html { position: static; inset: auto; height: auto; min-height: calc(100% + env(safe-area-inset-top)); overflow: hidden; background: #0f1318; overscroll-behavior: none; touch-action: pan-x pan-y; }
-html:has(#app[hidden]), html:has(.calling:not([hidden])), html:has(#watch.full) { background: var(--bg); }
+html:has(#app[hidden]), html:has(.calling:not([hidden])), html:has(#watch.full), html:has(#interp:not([hidden])) { background: var(--bg); } html:has(#interp-over:not([hidden])) { background: #000; }
 html.short { --sb: 0px; } html.short .calling { background: radial-gradient(34rem 30rem at 50% 38%, oklch(52% var(--chroma) var(--hue) / .5), transparent 72%), var(--bg); }
 .page, #log, .calling { overscroll-behavior: contain; }
 html.home header { padding-top: 16px; } /* iOS blurs what is right under the clock */

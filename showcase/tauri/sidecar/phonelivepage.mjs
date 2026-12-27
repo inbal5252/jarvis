@@ -27,7 +27,7 @@ header #interp-open { width: 44px; height: 44px; min-height: 48px; }
 #cam[hidden], #interp[hidden], #interp-over[hidden], #interp-sum[hidden], #interp-help[hidden] { display: none; }
 
 /* ---- the call screen: time, the lamp, one status line, what is being said, the buttons on one pane. No empty stretch. */
-.calling { justify-content: flex-start; gap: 12px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.calling { justify-content: flex-start; gap: 12px; padding-bottom: calc(16px + var(--sb)); }
 .calling > * { flex: none; }
 .calling #call-time { margin-top: 12px !important; }
 .calling .orb.huge { width: 132px; height: 132px; }
@@ -64,7 +64,7 @@ header #interp-open { width: 44px; height: 44px; min-height: 48px; }
 .calling:has(#cam:not([hidden])) #call-ask { margin-block: 0; background: rgba(10,13,17,.9); }
 
 /* ---- the interpreter: languages, one status line, the transcript filling the middle, two switches, two buttons */
-#interp { position: fixed; inset: 0; z-index: 6; background: var(--bg); gap: 8px; padding-left: 16px; padding-right: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+#interp { position: fixed; inset: 0; z-index: 6; background: var(--bg); gap: 8px; padding-left: 16px; padding-right: 16px; padding-bottom: calc(16px + var(--sb)); }
 #interp > * { flex: none; }
 #interp p, #interp h2, #interp h3 { margin: 0; }
 .interp-top { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; }
@@ -109,7 +109,7 @@ header #interp-open { width: 44px; height: 44px; min-height: 48px; }
 #interp-hand { padding: 0 24px; font-size: 16px; font-weight: 500; }
 #interp #interp-go { flex: 1; font-size: 20px; font-weight: 700; }
 #interp.on #interp-go { background: #c0362c; color: #fff; }
-#interp-over { position: fixed; inset: 0; z-index: 7; background: #000; color: #fff; display: flex; flex-direction: column; padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); gap: 16px; }
+#interp-over { position: fixed; inset: 0; z-index: 7; background: #000; color: #fff; display: flex; flex-direction: column; padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + var(--sb)); gap: 16px; }
 #interp-big { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 16px; font-size: clamp(28px, 8vw, 46px); font-weight: 700; line-height: 1.25; }
 #interp-big:has(> p:only-child) { justify-content: center; text-align: center; }
 #interp-big p:not(:last-child) { opacity: .5; }
