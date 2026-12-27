@@ -2,6 +2,7 @@
 // morning finds, the drop shelf, writing by voice and snippets. Each lives in its own file and is tested there; here is only who is asked first, which screen shows what, and Stop.
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { createClipsIn } from './clipsin.mjs';
 import { createFlashcards } from './flashcards.mjs';
 import { createKeepWorking } from './keepworking.mjs';
 import { createLessonNotes } from './lessonnotes.mjs';
@@ -27,7 +28,7 @@ export function createFinder({ run, home, read }) {
 export function createHelpers(d) {
   const store = (n) => d.file(n), changed = d.changed, log = d.log, base = { changed, log }, shelf = createShelf({ ...base, home: d.home, checkRead: d.checkRead, checkWrite: d.checkWrite, exists: existsSync, move: d.move, open: d.open, undo: d.undo });
   const picked = async () => { const l = shelf.files(); return l.length ? l : d.selection(); };
-  const video = createVideoEditor({ ...base, dir: path.join(d.dir, 'Videos'), ...store('video-edits'), key: d.key, find: createFinder({ run: d.run, home: d.home, read: d.read }), picked, checkRead: d.checkRead, open: d.open, show: d.show, sips: d.sips, watch: d.watch, tell: d.tell });
+  const video = createVideoEditor({ ...base, dir: path.join(d.dir, 'Videos'), ...store('video-edits'), key: d.key, find: createFinder({ run: d.run, home: d.home, read: d.read }), picked, checkRead: d.checkRead, open: d.open, show: d.show, sips: d.sips, watch: d.watch, tell: d.tell, choose: d.choose }), clips = createClipsIn({ dir: path.join(d.dir, 'Videos', 'Your clips'), free: d.freeBytes, log, done: (p) => video.add([p]) });
   const cards = createFlashcards({ ...base, ...store('flashcards'), write: d.writeQuiz, quiz: d.quiz, tell: d.tell, material: async (from) => { const [f] = from === 'this' ? shelf.files() : []; if (f) return d.material({ source: 'file', target: f }); if (/^this(?: page| article| screen)?$/i.test(from)) return d.material({ source: 'page' }); if (/^this (?:file|pdf|document)$/i.test(from)) { const [g] = await picked(); return g ? d.material({ source: 'file', target: g }) : { ok: false, say: 'Which file? Drop it on me, or select it in Finder.' }; } return { ok: true, text: `Topic: ${from}`, title: from }; } });
   const notes = createLessonNotes({ ...base, dir: path.join(d.dir, 'Lessons'), ...store('lessons'), hear: d.hear, ask: d.ask, tell: d.tell, open: d.open, cards: (t, title) => cards.make(t, title), ...(d.start ? { start: d.start } : {}) });
   const goals = createKeepWorking({ ...base, ...store('keep-working'), ...d.agent, ready: d.ready, tell: d.tell, who: d.who, show: d.show, lastJob: d.lastJob });
@@ -45,6 +46,7 @@ export function createHelpers(d) {
   ] });
   const ALL = { video, notes, cards, picks: finds, check };
   return {
+    clips: { take: (m, b) => clips.take(m, b), edit: (i) => video.finished(i) },
     video, notes, flash: cards, goals, time, finds, snippets, check, shelf, today,
     /** His words → a promise of a line, or null. */
     said(text, { phone = false } = {}) {
@@ -57,11 +59,11 @@ export function createHelpers(d) {
     dictate: async (text) => snippets.expand(text) ?? await clean(text),
     cards: (area) => (area === 'studio' ? [...video.cards(), finds.card()] : area === 'brain' ? [notes.card(), cards.card()] : area === 'command' ? [goals.card(), time.card(), check.card()] : []),
     /** A button of those cards. → { line } or null when it is not one of them */
-    async button(what, from = 'mac') { const [k, rest] = String(what).split(/:(.*)/s); if (k === 'time') { if (rest === 'wipe') await time.wipe(); else { d.config.timeUse = d.config.timeUse === false; d.saveConfig(); changed(); } return { line: null }; } if (k === 'keep') return { line: await goals.button(rest) }; if (k === 'notes' && from === 'phone' && rest === 'start') return { line: 'Say that to me on your Mac: it listens with the Mac’s microphone.' }; if (!Object.hasOwn(ALL, k)) return null; return { line: await ALL[k].button(rest) ?? null }; },
+    async button(what, from = 'mac') { const [k, rest] = String(what).split(/:(.*)/s); if (k === 'time') { if (rest === 'wipe') await time.wipe(); else { d.config.timeUse = d.config.timeUse === false; d.saveConfig(); changed(); } return { line: null }; } if (k === 'keep') return { line: await goals.button(rest) }; if (k === 'video' && from === 'phone' && /^(?:add|song)$/.test(rest)) return { line: 'Close Jarvis on your iPhone and open it again, then you can choose them here.' }; if (k === 'notes' && from === 'phone' && rest === 'start') return { line: 'Say that to me on your Mac: it listens with the Mac’s microphone.' }; if (!Object.hasOwn(ALL, k)) return null; return { line: await ALL[k].button(rest) ?? null }; },
     lights() { const l = [], v = video.busy; if (notes.on) l.push({ id: 'notes', at: notes.on.at, soon: true, label: 'Taking notes' }); if (v) l.push({ id: 'video', label: `${v.say} · ${Math.round(v.part * 100)}%` }); return l; },
     stop(id) { if (id === 'notes') void notes.stop(); else if (id === 'video') video.stop(); else return false; return true; },
-    async tick() { await goals.tick().catch((e) => log('keep_working', { error: String(e?.message ?? e).slice(0, 100) })); await check.tick(); },
-    look: (f) => time.look(f, { priv: !!f && d.isPrivate(f) }), dropped: (l) => shelf.drop(l), context: (t) => shelf.context(t), /** For a Live model, which hears him itself. */ liveNote: () => shelf.context('this'),
+    async tick() { await clips.tidy().catch(() => {}); await goals.tick().catch((e) => log('keep_working', { error: String(e?.message ?? e).slice(0, 100) })); await check.tick(); },
+    look: (f) => time.look(f, { priv: !!f && d.isPrivate(f) }), dropped(l) { const line = shelf.drop(l), f = shelf.files(); if (f.length) void video.add(f).catch(() => {}); return line; }, context: (t) => shelf.context(t), /** For a Live model, which hears him itself. */ liveNote: () => shelf.context('this'),
     async brief() { const f = await finds.brief().catch(() => ''); return [cards.line(), goals.brief() && `Goals I work on every day: ${goals.brief()}`, f].filter(Boolean).join('. '); },
   };
 }

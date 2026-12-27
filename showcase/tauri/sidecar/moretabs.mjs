@@ -19,7 +19,7 @@ export const isWork = (t) => t.steps > 0 || t.status === 'running' || t.source =
 /** d: what the app knows: business, calls, ring, needs, people, job, overnight, tasks, agents, checkup, mail, instinct */
 export function moreCards(area, d, now = Date.now()) {
   const more = area === 'calls' ? d.extraCalls : area === 'connect' ? d.extraConnect : area === 'people' ? d.extraPeople : area === 'brain' ? d.extraBrain : null, own = ownCards(area, d, now);
-  if (area === 'studio' && d.extraStudio?.length) return [...d.extraStudio.slice(0, 1), ...own, ...d.extraStudio.slice(1)]; if (area === 'command' && d.extraCommand?.length) return [...own.slice(0, 1), ...d.extraCommand, ...own.slice(1)];
+  if (area === 'studio' && d.extraStudio?.length) return [...d.extraStudio.slice(0, 2), ...own, ...d.extraStudio.slice(2)]; if (area === 'command' && d.extraCommand?.length) return [...own.slice(0, 1), ...d.extraCommand, ...own.slice(1)];
   if (area === 'people' && more?.length) return [own[0], ...more, ...own.slice(1)];
   return more?.length ? [...own, ...more] : own; // calling out and the AirPods (callout.mjs, announce.mjs)
 }

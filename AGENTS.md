@@ -148,3 +148,4 @@ Rules it keeps:
 - Daily goals only prepare, one run a day, three at most, with a cap on tokens. Quiet checks are code, never a model, never at night, four messages a day at most.
 - `timeuse` keeps names of apps and sites, never titles; private windows only as "Private".
 - Files let go over Jarvis arrive as `{ type: 'dropped', paths }` from `main.rs`; only places `checkRead` allows, and nothing is read or moved until he says so. The model's tool may not type, rewrite a selection or move dropped files (`asked` in `helpers.mjs`).
+- His clips for an edit are a list in `videoeditor.mjs` (`tray`): paths only, from the Mac's file window, a drop, or the iPhone. `clipsin.mjs` takes them from a paired phone in pieces (`/api/clip`): media only, never over another file, 3 GB of the disk stay free. A card button with `pick` opens Photos on the phone. No downloading from YouTube, TikTok or Instagram, and no converter sites.
