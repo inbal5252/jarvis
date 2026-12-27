@@ -66,7 +66,7 @@ export function friction(tasks, now) {
 
 /**
  * d: { home, dir (~/Roamies), files, run, there, yes(q), ask(system, text), agents, front, idle, windows, tabs, launch, openUrl, openFile, place, isPrivate, tell({title, body}), say(text) = as if he said it,
- *      phone: { give, on }, clipboard: { read, write }, secret(text), material(from), facts, addFact, dropFact, decisions(), search(q), events(from, to), goals(), tasks(n), task(id), home(), country, away, battery, video({ url, ask }), saveSkill, screenSkill, points, addJob, calendarAdd, notes(), focusOn, ghost, now, log, changed }
+ *      phone: { give, on }, clipboard: { read, write }, secret(text), material(from), facts, addFact, dropFact, decisions(), search(q), events(from, to), goals(), tasks(n), task(id), home(), country, away, battery, video({ url, ask }), saveSkill, screenSkill, addJob, calendarAdd, notes(), focusOn, ghost, now, log, changed }
  */
 export function createWorkshop(d) {
   const now = d.now ?? Date.now, files = d.files, state = () => files.load('workshop') ?? {}, keep = (v) => { const p = files.save('workshop', { ...state(), ...v }); d.changed?.(); return p; };
@@ -270,7 +270,7 @@ export function createWorkshop(d) {
     const steps = (full?.events ?? []).filter((e) => e.type === 'step' || e.type === 'tool').slice(0, 12).map((e) => `${Math.max(0, Math.round((new Date(e.at ?? e.ts ?? t0) - t0) / 1000))}s ${clip(e.data?.label ?? e.data?.name ?? e.type, 60)}${e.data?.ok === false || e.data?.error ? ' (did not work)' : ''}`);
     return `“${clip(t.instruction, 90)}”, ${hm(t0)}: ${steps.length ? steps.join(', then ') : 'answered without any tool'}. It ended ${t.status === 'done' ? 'well' : `as ${t.status}`}.`;
   }
-  async function grown() { const pts = await d.points().catch(() => []), log = (await d.changes?.().catch(() => '') ?? '').split('\n').filter((l) => /^#{1,3} /.test(l)).map((l) => l.replace(/^#+ /, '')).slice(-5); return `${log.length ? `The last changes to me: ${log.map((x) => clip(x, 80)).join('; ')}.` : 'I have no list of changes.'} ${pts.length ? `I can go back to ${plural(pts.length, 'earlier version')}, the newest before “${clip(pts[0].title, 60)}”. Say “go back to the last version”.` : ''}`.trim(); }
+  async function grown() { const log = (await d.changes?.().catch(() => '') ?? '').split('\n').filter((l) => /^#{1,3} /.test(l)).map((l) => l.replace(/^#+ /, '')).slice(-5); return `${log.length ? `The last changes to me: ${log.map((x) => clip(x, 80)).join('; ')}.` : 'I have no list of changes.'} `.trim(); }
 
   /** His words → a promise of the line to say, or null. phone: they came from his iPhone. */
   function said(text, { phone = false, tool = false } = {}) {

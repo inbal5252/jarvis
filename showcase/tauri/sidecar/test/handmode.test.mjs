@@ -62,3 +62,10 @@ test('cards never cover each other and stand on the 8 point grid', () => {
     l.forEach((a, i) => { assert.ok([a.x, a.y, a.w, a.h].every((v) => v % 8 === 0), JSON.stringify(a)); assert.ok(a.x >= 24 && a.x + a.w <= 24 + w + 8 && a.y + a.h <= 88 + 560); for (const b of l.slice(i + 1)) assert.equal(M.covers(a, b), false, `${n} cards, ${w} wide`); });
   }
 });
+test('a shaky pinch: one odd picture neither presses nor lets go, and the bottom of the screen is reached with the hand still in the picture', () => {
+  const at = (gap) => { const p = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 })); p[0] = { x: 0.5, y: 0.75 }; for (const [i, x] of [[5, 0.46], [9, 0.49], [13, 0.52], [17, 0.55]]) { p[i] = { x, y: 0.55 }; p[i + 1] = { x, y: 0.48 }; p[i + 3] = { x, y: 0.36 }; } const size = Math.max(0.2, Math.hypot(0.09 * (16 / 9), 0) * 1.4); p[4] = { x: 0.46 - (gap * size) / (16 / 9), y: 0.36 }; return p; };
+  const h = M.createHands(), o = { video: { w: 1280, h: 720 }, screen: { w: 1440, h: 820 }, reach: M.NEAR }; let t = 0; const go = (gap) => { t += 33; const [x] = h.update([at(gap)], { ...o, now: t }); return x; };
+  for (let i = 0; i < 5; i++) go(0.9); assert.equal(go(0.27).started, false, 'one loose picture'); assert.equal(go(0.9).pose === 'pinch', false); go(0.27); assert.equal(go(0.27).started, true, 'two in a row');
+  assert.equal(go(0.5).pose, 'pinch', 'one picture apart'); assert.equal(go(0.2).ended, false); go(0.55); assert.equal(go(0.55).ended, true); assert.equal(go(0.1).started, true, 'a tight pinch counts at once');
+  assert.ok(M.toPointer(0.5, 0.74, o.screen, M.NEAR).y > 815, 'three quarters down the picture is the bottom of the screen');
+});

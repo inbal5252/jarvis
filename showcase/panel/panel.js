@@ -660,11 +660,11 @@
   }
   // ---------------------------------------------------------------- Abilities
   // What I can do beyond talking, a tab each: skills I know, apps I'm connected to, and what I do on my own.
-  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines'], ['change', 'Change Jarvis']];
+  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines']];
   function abilitiesPage() {
     const t = pageTab('abilities', ABILITY_TABS);
     const head = el('div', { className: 'mhead' }, tabRow('Abilities', 'ab-panel', ABILITY_TABS, t, (id) => { ui.tabs.abilities = id; }));
-    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : t === 'change' ? { body: [changeGroup()] } : skillList();
+    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : skillList();
     return [head, tabPanel('ab-panel', t, ...body), end];
   }
   // How-tos I learned (by asking me to remember how, or on my own after a long task that worked). View opens the file;
@@ -1449,27 +1449,7 @@
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' }))) : null,
     ];
   }
-  // Jarvis changes himself (sidecar/upgrade.mjs): what to change, the yes, the progress, the second yes, and the way back.
-  function changeGroup() {
-    const u = state.upgrade, desc = 'Say what should be different. I work on a copy of my code, test it, and ask before installing.';
-    if (!u) return group('Change Jarvis', desc, null, el('p', { className: 'empty', textContent: 'This works on the Mac.' }));
-    const tell = (what, more) => send({ type: 'upgrade', do: what, ...more });
-    const line = (text, extra = {}) => el('p', { className: 'empty', dir: 'auto', textContent: text, ...extra });
-    const yesNo = (yes, no) => el('div', { className: 'actions' }, btn(yes, () => tell('yes'), { kind: 'primary', k: 'up-yes' }), btn(no, () => tell('no'), { k: 'up-no' }));
-    let body;
-    if (u.phase === 'confirm') body = [line(u.title), yesNo('Yes, do it', 'No')];
-    else if (u.phase === 'working' || u.phase === 'installing') body = [line(`Working on: ${u.title}`, { role: 'status' }),
-      el('ul', { className: 'list', 'aria-label': 'Steps' }, u.steps.map((s) => el('li', { className: 'item mem' }, el('span', { className: 'text', textContent: s })))),
-      u.phase === 'working' ? el('div', { className: 'links' }, link('Stop', () => tell('stop'), { k: 'up-stop', danger: true })) : null];
-    else if (u.phase === 'ready') body = [line(u.summary), yesNo('Install it', 'Discard')];
-    else {
-      const input = el('input', { id: 'upgrade-text', value: ui.change ?? '', maxLength: 1500, autocomplete: 'off', dir: 'auto', placeholder: 'Add a button that…', 'aria-label': 'What should change', on: { input: (e) => { ui.change = e.target.value; } } });
-      body = [el('form', { className: 'keyform', on: { submit: (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return input.focus(); ui.change = ''; input.value = ''; input.blur(); tell('request', { text }); } } }, el('span', { className: 'px field' }, input), el('button', { className: 'px btn primary', type: 'submit', textContent: 'Change it', 'data-k': 'up-send' })),
-        u.message ? line(u.message, { role: 'status' }) : null,
-        u.canGoBack ? el('div', { className: 'links' }, link('Undo the last upgrade', () => tell('goback'), { k: 'up-back' })) : null];
-    }
-    return group('Change Jarvis', desc, null, ...body);
-  }
+  document.addEventListener('scroll', (e) => { if (e.target.classList?.contains('pane')) e.target.classList.toggle('up', e.target.scrollTop > 4); }, { capture: true, passive: true }); // the fade under the header (dash.css)
   // Update Jarvis (self-built copies only: state.jarvisUpdate is null elsewhere). Asks once, then the app pulls,
   // rebuilds and restarts itself; the last lines of progress show here meanwhile.
   function jarvisUpdateGroup() {
@@ -1584,7 +1564,8 @@
       if (input) input.value = draft;
     }
     if (activityScroll && $('activity')) $('activity').scrollTop = activityScroll;
-    scroller.scrollTop = focusKey?.startsWith('tab-') ? 0 : scroll;
+    const screen = tab === 'home' ? state.dash?.area : tab, other = render.screen !== screen; render.screen = screen; // another screen starts at its top
+    scroller.scrollTop = other || focusKey?.startsWith('tab-') ? 0 : scroll; pane.classList.toggle('up', pane.scrollTop > 4);
     if (same && !animate) for (const n of pane.querySelectorAll('[data-anim]')) if (shown(n) && !before.has(n.dataset.anim)) grow(n, true);
     // Rows fill in one after another (a page's worth; the rest come with the last), only when it opens or
     // the tab changes, never on the updates that arrive while it's open.
@@ -1719,7 +1700,7 @@
     render(null, true);
   };
   window.__panelShut = () => {
-    if (window.HandMode?.on) window.HandMode.leave(false); // the camera never runs behind a closed window
+    window.Rise?.end(); if (window.HandMode?.on) window.HandMode.leave(false); // the camera never runs behind a closed window
     disarm(); ui.key = null; unarmQuit();
     body.classList.remove('opening');
     if (REDUCED.matches) { body.classList.add('shut'); return; }
@@ -1744,7 +1725,7 @@
       const first = !state; state = m.state;
       if (m.state.mtab === 'facts' || m.state.mtab === 'commits') ui.mtab = m.state.mtab;
       if (ui.arm && !document.querySelector(`[data-k="${CSS.escape(ui.arm)}"]`)) ui.arm = null;
-      render(null, first);
+      render(null, first); if (!CARD) window.Rise?.state(state);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }
     else if (m.kind === 'asked') asked(m.id, m.error);
@@ -1758,6 +1739,7 @@
   };
   if (CARD) { document.documentElement.classList.add('in-card'); if (CARD.startsWith('tab:')) show(CARD.slice(4)); }
   else window.HandMode?.init({ send, act, icon: (n) => dashUi?.ic(n) ?? icon(n), areas: () => dashUi?.areas() ?? [], get: () => state });
+  if (!CARD) window.Rise?.init({ icon: (n) => dashUi?.ic(n) ?? icon(n), areas: () => dashUi?.areas() ?? [], go: (area) => { send({ type: 'dash', do: 'area', area }); if (state?.dash) state.dash.area = area; show('home'); render(); } });
   send({ type: 'panel_open' });
   // The first show: the window was made hidden, so the switch-on is played here (main.rs's call may land
   // before this script has run).

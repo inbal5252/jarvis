@@ -3,7 +3,7 @@
 (() => {
   const root = typeof window === 'undefined' ? globalThis : window;
   // A pinch starts when thumb and index are this close (against the size of the hand) and ends a good deal wider, so it never flickers.
-  const PINCH_ON = 0.24, PINCH_OFF = 0.4, HOLD_STILL = 60;
+  const PINCH_ON = 0.3, PINCH_OFF = 0.46, HOLD_STILL = 60;
   const TIPS = [8, 12, 16, 20], MIDS = [6, 10, 14, 18];
 
   /** Smooths a moving value: steady when the hand rests, quick when it moves (the 1€ filter). */
@@ -28,7 +28,7 @@
     if (gap < (was ? PINCH_OFF : PINCH_ON) && !(fist && !was)) return { pose: 'pinch', gap, size };
     if (fist) return { pose: 'fist', gap, size };
     if (out.every(Boolean) && gap > 0.72 && (gap > 1 || far(8, 20) / size > 0.55)) return { pose: 'palm', gap, size }; // clearly spread: a hand that only points is looser than this
-    if (far(4, 12) / size < PINCH_ON && gap > 0.34) return { pose: 'second', gap, size }; // thumb and middle finger: the other mouse button
+    if (far(4, 12) / size < 0.24 && gap > 0.4) return { pose: 'second', gap, size }; // thumb and middle finger: the other mouse button
     if (out[0] && out[1] && curled[2] && curled[3]) return { pose: 'two', gap, size }; // two fingers up: scrolling
     return { pose: 'free', gap, size };
   }
@@ -41,9 +41,12 @@
 
   /** The same point when the hand moves the real mouse: the comfortable middle of the picture reaches every corner of the screen. */
   const REACH = { l: 0.22, r: 0.78, t: 0.14, b: 0.7 };
-  function toPointer(x, y, screen, k = REACH) { const c = (v) => Math.min(1, Math.max(0, v)); return { x: c((1 - x - k.l) / (k.r - k.l)) * (screen.w - 1), y: c((y - k.t) / (k.b - k.t)) * (screen.h - 1) }; }
+  /** For the cards: a little less stretched, so the bar at the bottom is reached with the whole hand still in the picture (a hand cut off at the wrist is where tracking fails). */
+  const NEAR = { l: 0.12, r: 0.88, t: 0.1, b: 0.74 };
+  const toReach = (x, y, screen, k = REACH) => ({ x: ((1 - x - k.l) / (k.r - k.l)) * (screen.w - 1), y: ((y - k.t) / (k.b - k.t)) * (screen.h - 1) });
+  function toPointer(x, y, screen, k = REACH) { const p = toReach(x, y, screen, k); return { x: Math.min(screen.w - 1, Math.max(0, p.x)), y: Math.min(screen.h - 1, Math.max(0, p.y)) }; }
   /** The wheel: which of n items a point is on (0 is the top, then clockwise), or -1 in the middle. */
-  function spoke(dx, dy, n, inner = 48) { if (Math.hypot(dx, dy) < inner) return -1; const a = Math.atan2(dx, -dy), k = (2 * Math.PI) / n; return ((Math.round(a / k) % n) + n) % n; }
+  function spoke(dx, dy, n, inner = 64) { if (Math.hypot(dx, dy) < inner) return -1; const a = Math.atan2(dx, -dy), k = (2 * Math.PI) / n; return ((Math.round(a / k) % n) + n) % n; }
   /** How far a hand turned around the wheel, in turns, never jumping at the seam. */
   const turned = (a, b) => { let d = (b - a) / (2 * Math.PI); d -= Math.round(d); return d; };
   /** Places for cards side by side on an 8 point grid, so none covers another. big: the index of a card he made large. */
@@ -61,17 +64,20 @@
     let next = 1, hands = [];
     return {
       /** seen: [21 points, ...]. Returns the hands on screen: { id, x, y, vx, vy, pose, started, ended, since, gone, points }. */
-      update(seen, { now, video, screen, pointer = false }) {
+      update(seen, { now, video, screen, pointer = false, reach = null }) {
         const left = [...hands], out = [];
         for (const p of seen) {
           // The pointer is between thumb and index: it doesn't jump when they close.
-          const mx = (p[4].x + p[8].x) / 2, my = (p[4].y + p[8].y) / 2, at = pointer ? toPointer(mx, my, screen) : toScreen(mx, my, video, screen);
+          const mx = (p[4].x + p[8].x) / 2, my = (p[4].y + p[8].y) / 2, at = pointer ? toPointer(mx, my, screen) : reach ? toReach(mx, my, screen, reach) : toScreen(mx, my, video, screen);
           left.sort((a, b) => Math.hypot(a.rx - at.x, a.ry - at.y) - Math.hypot(b.rx - at.x, b.ry - at.y));
           let h = left[0] && Math.hypot(left[0].rx - at.x, left[0].ry - at.y) < Math.max(screen.w, screen.h) * 0.3 ? left.shift() : null;
-          if (!h) h = { id: next++, fx: smooth(pointer ? { min: 0.9, beta: 0.008 } : {}), fy: smooth(pointer ? { min: 0.9, beta: 0.008 } : {}), pose: 'free', since: now, x: at.x, y: at.y, vx: 0, vy: 0, trail: [], still: null };
-          const was = h.pose, g = pose(p, was === 'pinch', video.w / video.h), x = h.fx(at.x, now), y = h.fy(at.y, now), dt = Math.max(1, now - (h.seen ?? now - 33));
-          h.vx = 0.6 * h.vx + 0.4 * ((x - h.x) / dt) * 1000; h.vy = 0.6 * h.vy + 0.4 * ((y - h.y) / dt) * 1000;
-          Object.assign(h, { x, y, rx: at.x, ry: at.y, seen: now, gone: false, pose: g.pose, points: p, started: was !== 'pinch' && g.pose === 'pinch', ended: was === 'pinch' && g.pose !== 'pinch' });
+          if (!h) h = { id: next++, fx: smooth(pointer || reach ? { min: 0.9, beta: 0.008 } : {}), fy: smooth(pointer || reach ? { min: 0.9, beta: 0.008 } : {}), pose: 'free', since: now, x: at.x, y: at.y, vx: 0, vy: 0, trail: [], still: null };
+          const was = h.pose, g = pose(p, was === 'pinch', video.w / video.h);
+          // One odd picture is no order: a loose pinch and letting go both need two pictures in a row. A tight pinch or a wide open hand counts at once.
+          if (was === 'pinch' && g.pose !== 'pinch' && g.gap < 0.75 && !h.doubt) { h.doubt = true; g.pose = 'pinch'; } else if (was !== 'pinch' && g.pose === 'pinch' && g.gap > 0.22 && !h.doubt) { h.doubt = true; g.pose = was === 'pinch' ? 'free' : was; } else h.doubt = false;
+          const ux = h.fx(at.x, now), uy = h.fy(at.y, now), x = reach ? Math.min(screen.w - 1, Math.max(0, ux)) : ux, y = reach ? Math.min(screen.h - 1, Math.max(0, uy)) : uy, dt = Math.max(1, now - (h.seen ?? now - 33));
+          h.vx = 0.6 * h.vx + 0.4 * ((ux - (h.ux ?? h.x)) / dt) * 1000; h.vy = 0.6 * h.vy + 0.4 * ((uy - (h.uy ?? h.y)) / dt) * 1000; h.ux = ux; h.uy = uy; // past the edge of the screen it keeps its speed: that is how a card is thrown out
+          Object.assign(h, { x, y, rx: at.x, ry: at.y, seen: now, gone: false, pose: g.pose, gap: g.gap, points: p, started: was !== 'pinch' && g.pose === 'pinch', ended: was === 'pinch' && g.pose !== 'pinch' });
           if (was !== g.pose) { h.since = now; h.fired = false; h.still = { x, y }; }
           // A hold counts only while the hand rests: waving an open hand is no order.
           if (h.still && Math.hypot(x - h.still.x, y - h.still.y) > HOLD_STILL) { h.still = { x, y }; h.since = now; }
@@ -108,5 +114,5 @@
     for (const r of list) { const e = Math.hypot(Math.max(r.l - x, 0, x - r.r), Math.max(r.t - y, 0, y - r.b)); if (e < d || (e === 0 && best && (r.r - r.l) * (r.b - r.t) < (best.r - best.l) * (best.b - best.t))) { best = r; d = e; } }
     return best;
   }
-  root.HandMath = { smooth, pose, toScreen, toPointer, spoke, turned, tile, covers, createHands, hold, stretch, nearest, PINCH_ON, PINCH_OFF };
+  root.HandMath = { smooth, pose, toScreen, toPointer, toReach, NEAR, spoke, turned, tile, covers, createHands, hold, stretch, nearest, PINCH_ON, PINCH_OFF };
 })();

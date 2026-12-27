@@ -6,7 +6,7 @@
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
 import { chromeOpenArgs, chromeProfiles, profileFor } from './chromeprofiles.mjs';
 import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
-import { createChromeDirect } from './chromedirect.mjs'; import { removedLine } from './removed.mjs'; import { handsClicker, SKIP_WORDS, skipAdNow } from './skipad.mjs'; import { parseWebFast } from './webfast.mjs'; import { createSeen } from './seenclick.mjs'; import { isScreenJob, restUntil, SCREEN_FIRST_MS } from './jobfast.mjs'; import { stockRefusal, answerAgain } from './refusal.mjs'; import { AUTOMATION_HELP } from './chromeui.mjs';
+import { createChromeDirect } from './chromedirect.mjs'; import { createStandby, parseStandby } from './standby.mjs'; import { recallHelper } from './recallwire.mjs'; import { createAvoid, createBrowsers, createObscura, parseObscura } from './obscura.mjs'; import { removedLine } from './removed.mjs'; import { handsClicker, SKIP_WORDS, skipAdNow } from './skipad.mjs'; import { parseWebFast } from './webfast.mjs'; import { createSeen } from './seenclick.mjs'; import { isScreenJob, restUntil, SCREEN_FIRST_MS } from './jobfast.mjs'; import { stockRefusal, answerAgain } from './refusal.mjs'; import { AUTOMATION_HELP } from './chromeui.mjs';
 import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
 import { createCamera, previewSettings, PREVIEW_CORNERS, PREVIEW_SIZES } from './camera.mjs';
@@ -124,7 +124,6 @@ import { mailsOf } from './inbox.mjs';
 import { readBattery } from './macremote.mjs';
 import { secretText } from './cliphistory.mjs';
 import { parseSkillFile, screenSkill } from './skills.mjs';
-import { restorePoints } from './upgrade.mjs';
 import { addJob } from './jobs.mjs';
 import { createWorkflowRecorder, START_RE as WF_START, STOP_RE as WF_STOP } from './workflow.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords, withBackupLane } from './limits.mjs';
@@ -148,7 +147,7 @@ import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, 
 import { detailsText, explain } from './errors.mjs';
 import { aboutRoamies } from './about.mjs';
 import { createJarvisUpdate, sourceDir } from './jarvis-update.mjs';
-import { createUpgrade, parseUpgrade } from './upgrade.mjs';
+import { asksSelfChange, NO_SELF_CHANGE } from './selfchange.mjs';
 import { firstAnswer, noWaiting } from './quick.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
@@ -1507,7 +1506,7 @@ const sendWordWith = (more = {}) => createSendWord({ prefer: sendVia, ...more, c
 const sendWord = sendWordWith(), sendWordMac = sendWordWith({ liveMs: 75_000 }); // one conversation for the phone, one for the Mac
 let addAsk = null; // the calendar entry that still needs its time
 const since = new Map(); let finishing = 0;
-const working = createWorking({ look: () => goingOn(), waiting: () => pending.size > 0 || !!missions.awaitingApproval(), ui: (m) => ui(m) });
+const working = createWorking({ look: () => withLine(goingOn()), waiting: () => pending.size > 0 || !!missions.awaitingApproval(), ui: (m) => ui(m) });
 let closeAsk = 0; // he was asked which apps: the ones in his Dock or the others
 const shutApps = (keep) => { const w = working.begin('Closing apps', { soon: true }); return closeApps({ keep }, { log: (k, v) => logLine(k, v), start: (l) => w.say(l) }).finally(() => w.end()); };
 /** "write an email to myself that says hello" → { text }: sent through his Gmail, after his yes, no model in between. */
@@ -1535,7 +1534,7 @@ function partAnswer(p) {
   const reads = parseHealthDay(p) || parseDashboard(p)?.kind === 'ask' || isWeekRequest(p) || isWrapUpRequest(p) || parseDeadlineCommand(p)?.kind === 'list';
   return reads ? () => dataForPhone(p) : null;
 }
-const manyAsks = (text) => (pending.size > 0 || missions.awaitingApproval() || parseUpgrade(text) ? null : planAsks(text, partAnswer)); // a change to me is never split into quick asks
+const manyAsks = (text) => (pending.size > 0 || missions.awaitingApproval() || asksSelfChange(text) ? null : planAsks(text, partAnswer)); // a change to me is never split into quick asks
 let skipHalt = new AbortController(); // Stop: no more waiting for the button, and no click
 /** "Skip the ad": fixed code (skipad.mjs), no model. */
 function skipAdLine(said = '') {
@@ -1551,7 +1550,9 @@ function workDo(text, { onPhone = false } = {}) {
   if (MAC && SKIP_WORDS.test(t)) return skipAdLine(t);
   const ahead = assistant?.said(t); if (ahead) return ahead;
   const made = MAC && config.allowActions ? studio?.said(t, { phone: onPhone }) ?? workshop?.said(t, { phone: onPhone }) : null; if (made) return made.catch((x) => { logLine('workshop', { error: String(x?.message ?? x).slice(0, 160) }); return /no model|answered/.test(String(x?.message)) ? 'No model answered just now. Try again in a minute.' : `That did not work: ${clipWords(String(x?.message ?? x), 140)}`; });
-  const up = parseUpgrade(t, { recent: upgrade.recent }); if (up) return upgradeHeard(up, onPhone);
+  if (asksSelfChange(t)) return Promise.resolve(NO_SELF_CHANGE);
+  const sb = !onPhone && parseStandby(t, { waiting: standby.active }); if (sb) return standbyDo(sb.on, { wake: sb.wake }).then((l) => l ?? 'I am here.');
+  const ob = MAC && parseObscura(t); if (ob) return Promise.resolve(obscuraLine(ob));
   const out = removedLine(t); if (out) return Promise.resolve(out);
   const e = parseJarvisMail(t); if (e) return jarvisMail.run(e).catch((x) => { logLine('jarvis_mail', { error: String(x?.message ?? x).slice(0, 120) }); return 'I could not do that with my email just now.'; });
   if (MAC && parseCheckup(t)) { if (!onPhone) openDashboard('connect'); return checkup.run().then(() => checkup.say()); }
@@ -1679,7 +1680,7 @@ function dashState() {
     focus: safe(() => { const b = focusQuiet.block(); return b ? { startedAt: b.startedAt, until: b.until, task: b.task ?? '' } : null; }, null),
     deadlines: due.slice(0, 3), deadlineCount: due.length, health: MAC ? safe(() => ({ ...healthLink.view(), phone: mobile.view().state, phones: mobile.view().phones }), null) : null,
     ...safe(() => dashScreen(dashArea), {}),
-    ...(handsOn ? { screens: Object.fromEntries(handAreas.map((a) => [a, safe(() => dashScreen(a), {})])) } : {}),
+    ...(handsOn || rising() ? { screens: Object.fromEntries((rising() ? AREAS : handAreas).map((a) => [a, safe(() => dashScreen(a), {})])) } : {}),
   };
 }
 /** One screen's data plus his own goals, habits, savings and budget (every screen shows some of them). */
@@ -1694,12 +1695,31 @@ function openDashboard(area = null) {
   if (!glass()) { config.panelTheme = 'glass'; saveConfig(); sendGlass(); }
   openPanel('home'); menu();
 }
+// Standby (standby.mjs): everything closed until he claps twice; then all his screens open (panel/rise.js) and he gets his briefing.
+let riseAt = 0;
+const rising = () => riseAt > 0 && Date.now() - riseAt < 150_000;
+const macLocked = async () => { const bin = recallHelper(); if (!bin) return false; const out = await new Promise((ok) => execFile(bin, ['state'], { timeout: 3000 }, (e, o) => ok(e ? '' : String(o)))); try { return JSON.parse(out).locked === true; } catch { return false; } };
+const standby = createStandby({ locked: macLocked, wake: () => riseUp(), changed: () => { config.standby = standby.active; saveConfig(); working.tick(); panel(); }, note: (t) => say(t, 'concerned'), log: (k, d) => logLine(k, d) });
+function riseUp() {
+  riseAt = Date.now(); ui({ kind: 'sfx', name: 'materialize' }); openDashboard('home'); if (!config.dashFull) dashSize(true); else send({ type: 'panel_size', full: true });
+  for (const a of AREAS) safe(() => { void dashboard.want(a); }, null);
+  panel(); void briefNow({ interrupt: true }); setTimeout(() => panel(), 151_000).unref?.();
+}
+/** → what he hears. */
+async function standbyDo(on, { wake = false } = {}) {
+  if (!on) { const was = standby.off('asked'); if (wake && was) { riseUp(); return null; } return was ? 'Standby is off.' : 'I was not on standby.'; }
+  if (!MAC) return 'Standby works on the Mac only.'; if (standby.active) return 'I am on standby. Clap twice when you want me.';
+  if (openLine.on) openLine.stop('standby'); if (handsOn) await handMode(false);
+  const why = await standby.on(); if (why) return why; if (panelOpen) send({ type: 'panel', msg: { kind: 'close' } }); return 'Standing by. Clap twice when you want me.';
+}
+if (MAC && config.standby) setTimeout(() => { if (config.standby && !standby.active) void standbyDo(true).then((l) => { if (!/^Standing by/.test(l ?? '')) { config.standby = false; saveConfig(); logLine('standby', { restore: false }); } }); }, 8000).unref?.(); // Jarvis was started again while he waited
 // Hand mode (panel/hand.js): the panel fills the screen, and each card shows a screen of its own, so their data goes along.
-let handsOn = false, handsMac = false, handAreas = [];
+let handsOn = false, handsMac = false, lineBefore = false, handAreas = [];
 const handMac = createHandMac({ place: (spot) => hands('place', 'front', ...SPOTS[spot].map(String)), log: (k, v) => logLine(k, v), changed: () => { if (handsMac && !handMac.running) handMode(true, null, false); else if (handsOn) panel(); }, note: (t) => panelNote(t, true) });
 async function handMode(on, areas = null, mac = null) {
   const was = handsOn, wasMac = handsMac; handsOn = !!on; if (areas) handAreas = areas.filter((a) => AREAS.includes(a)).slice(0, 4);
   if (handsOn && !glass()) { config.panelTheme = 'glass'; saveConfig(); sendGlass(); }
+  if (!was && handsOn) lineBefore = openLine.on; if (was && !handsOn && openLine.on && !lineBefore) openLine.stop('hands'); // a conversation he began there ends there
   if (!handsOn) { handsMac = false; handMac.off(); }
   else if (mac === true && !handsMac) { const why = MAC ? await handMac.on() : 'This works on a Mac only.'; if (!handsOn) return handMac.off(); if (why) panelNote(why, true); handsMac = !why; }
   else if (mac === false) handsMac = false;
@@ -1745,6 +1765,7 @@ function onDash(m) {
   else if (m.do === 'more' && MORE.includes(m.area)) void moreRun(m.area, String(m.what ?? ''), typeof m.text === 'string' ? m.text.trim().slice(0, 400) : '').then((said) => { if (said) panelNote(said); panel(); }).catch(() => panelNote('That did not work. Try again.', true));
   else if (m.do === 'quick' && m.id === 'away') presence.set(!presence.away(), 'button');
   else if (m.do === 'quick' && Object.hasOwn(QUICK_SAY, m.id)) { if (m.id === 'call') void callMe.run({ kind: 'now', brief: false, about: 'You asked me to call' }, { phones: mobile.view().notified || (mobile.here() ? 1 : 0) }).then((l) => l && panelNote(l)).catch(() => panelNote('I could not call. Try again.', true)); else void enqueue(QUICK_SAY[m.id]); }
+  else if (m.do === 'standby') void standbyDo(m.on === true).then((l) => { if (l) say(l, 'happy'); });
   else if (m.do === 'size') dashSize(m.full === true);
   else if (m.do === 'hands') handMode(m.on === true, Array.isArray(m.areas) ? m.areas.map(String) : null, typeof m.mac === 'boolean' ? m.mac : null);
 }
@@ -2567,7 +2588,20 @@ tools.push(...createIntegrationTools({
 }
 // Websites, directly in his own Google Chrome (chromedirect.mjs).
 const chromeDirect = createChromeDirect({ realClick: MAC ? handsClicker((...a) => handsSig(...a)) : null, seen: MAC ? createSeen((...a) => handsSig(...a)) : null, ask, isYes, allowActions: () => !!config.allowActions, userName, asked: () => turnWords, automationHelp: AUTOMATION_HELP, log: (kind, data) => logLine(kind, data), clickFile: path.join(DATA_DIR, 'realclick.json') });
-if (MAC) tools.push(chromeDirect.tool);
+// Obscura (obscura.mjs): the browser he reads websites in, without a window. His own Chrome for his accounts and for what he wants to see.
+const obscura = createObscura({ log: (k, d) => logLine(k, d) }), obscuraDirect = createChromeDirect({ engine: { name: 'Obscura', call: obscura.call }, ask, isYes, allowActions: () => !!config.allowActions, userName, asked: () => turnWords, log: (kind, data) => logLine(kind, data) });
+const browsers = createBrowsers({ chrome: { tool: { ...chromeDirect.tool } }, obscura: obscuraDirect, installed: obscura.installed, on: () => config.obscura !== false, words: () => turnWords, log: (k, d) => logLine(k, d), avoid: createAvoid({ load: () => readJson(path.join(DATA_DIR, 'chrome-only.json')), save: (o) => writeJson(path.join(DATA_DIR, 'chrome-only.json'), o) }) });
+if (MAC) tools.push({ ...chromeDirect.tool, execute: (a, ctx) => browsers.execute(a, ctx) });
+{ // web_fetch reads a page without running it. A page that is empty that way, or refused, is read once more in Obscura.
+  const f = tools.find((x) => x.name === 'web_fetch'), plain = f?.execute;
+  if (MAC && f && obscura.installed) f.execute = async (a, ctx) => {
+    let r, bad = null; try { r = await plain.call(f, a, ctx); } catch (e) { bad = e; } const t = bad ? String(bad?.message ?? bad) : typeof r === 'string' ? r : r?.content?.map?.((c) => c.text ?? '').join('\n') ?? '';
+    if (config.obscura === false || a?.offset || /Blocked|private|not allowed/i.test(t.slice(0, 200)) || ctx?.signal?.aborted || (!bad && (typeof r !== 'string' || t.length > 500))) { if (bad) throw bad; return r; }
+    const v = await obscuraDirect.tool.execute({ steps: [{ do: 'open', url: a.url }, { do: 'read' }] }, ctx).catch(() => ''); logLine('browser', { used: 'obscura', for: 'read', ok: !/Then it stopped/.test(v) });
+    if (v && !/Then it stopped/.test(v) && v.length > t.length) return v; if (bad) throw bad; return r;
+  };
+}
+const obscuraLine = (c) => { if (!obscura.installed) return 'Obscura is not in this build yet. Quit me and open me again, and I fetch it while building.'; if (c.on != null) { config.obscura = c.on; saveConfig(); panel(); if (!c.on) obscura.stop(); return c.on ? 'I use Obscura for websites now, and your Chrome for your own accounts.' : 'I use only your Chrome for websites now.'; } return config.obscura === false ? 'I have Obscura, but it is off. Say “use Obscura” to turn it on.' : 'Obscura has no window, so there is nothing to open. I already use it to read websites. Ask me to look something up.'; };
 // Screen memory and teaching by showing (recallwire.mjs). Data stays in his Jarvis data folder.
 var recall = MAC ? createRecall({ dir: DATA_DIR, tool: (n) => tools.find((x) => x.name === n), chromeDirect, ask: (o, s) => ask(o, s), model: askSide, allowActions: () => !!config.allowActions, log: (k, d) => logLine(k, d), changed: () => panel(), jobsChanged: () => { scheduleJobs(); panel(); },
   note: (t) => { if (liveSay || !(panelOpen && panelNote(t))) say(t, 'happy'); } }) : null;
@@ -3053,6 +3087,8 @@ async function* finishRun({ prompt: ask, again, system: extra, words, signal, sl
   try { for await (const e of noWaiting(agentEvents(mine.chat.prompt(ask)), { model: mine.model, may: () => moreWorkers(mine.spec), stop: () => mine.hop.abort(), firstMs: mine.firstMs, patient: !!slot })) { if (e.type === 'error') failed(e.error); yield e; } }
   catch (error) { failed(error); if (!error?.hop) throw error; yield { type: 'error', error }; }
 }
+/** An open conversation always shows, whatever else is going on: a microphone that is on must never be invisible. Its Stop ends the conversation. */
+const withLine = (list) => (!openLine.on ? (standby.active && !list.length ? [{ id: 'standby', at: standby.view().since, soon: true, label: 'Standby. Clap twice' }] : list) : [{ id: 'openline', at: openLine.view().since || Date.now(), soon: true, label: list[0] ? `Listening · ${clipWords(list[0].label, 30)}` : 'Listening to you' }]);
 let jobStep = { text: '', end: 0 }; // what the job is doing, for the light at the top
 /** Everything that is going on right now, most important first. */
 const goingOn = () => {
@@ -4694,31 +4730,9 @@ const jarvisUpdate = createJarvisUpdate({
   },
 });
 function startJarvisUpdate() {
-  if (upgrade.busy) return panelNote('I\'m in the middle of an upgrade. Try again when it is done.', true);
   if (busy) return panelNote('I\'m in the middle of something. Try again when I\'m done.', true);
   fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).catch(() => {}).then(() => { if (jarvisUpdate.start()) logLine('jarvis_update', {}); });
 }
-
-// ---------- "Jarvis, add a button that…" (upgrade.mjs): his words or the card only; there is no tool for it ----------
-const upgrade = createUpgrade({
-  home: HOME, src: sourceDir({ config, home: HOME }), logs: LOG_DIR, log: (k, d) => logLine(k, d), changed: () => panel(), busyElsewhere: () => jarvisUpdate.running,
-  say: (line) => { speakLine(line, 'happy'); panelNote(line); },
-  ask: async (question, signal) => { const v = await ask({ placeholder: question, choices: ['Yes', 'No'], always: true }, signal); return v == null ? null : v === true || (typeof v === 'string' && isYes(v)); },
-  describe: (words) => askQuick('Rewrite this request to change a voice assistant app as one short, clear line in plain English, starting with a verb. Add nothing he did not ask for. Answer with the line only.', words, { limit: 8000 }),
-});
-function upgradeHeard(up, onPhone = false) {
-  if (onPhone) return Promise.resolve('Changing myself works on your Mac. Say it there.');
-  if (up.kind === 'open') { openPanel('change'); return Promise.resolve('Tell me what to change, here or out loud.'); }
-  return up.kind === 'goback' ? upgrade.goBack() : up.kind === 'stop' ? Promise.resolve(upgrade.stop()) : upgrade.request(up.request);
-}
-function onUpgrade(m) {
-  if (m.do === 'yes' || m.do === 'no') return upgrade.answer(m.do === 'yes');
-  const text = typeof m.text === 'string' ? m.text.trim() : '';
-  const p = m.do === 'request' && text ? upgrade.request(text) : m.do === 'goback' ? upgrade.goBack() : m.do === 'stop' ? Promise.resolve(upgrade.stop()) : null;
-  void p?.then((line) => { if (line) panelNote(line); panel(); }).catch((e) => logLine('upgrade_error', { error: String(e?.message ?? e).slice(0, 120) }));
-}
-// What became of an upgrade that restarted me, once I am back (and again while the installer is still watching).
-if (MAC) { let tries = 0; const tell = () => setTimeout(() => void upgrade.announce().then((done) => { if (!done && ++tries < 30) tell(); }).catch((e) => logLine('upgrade_error', { error: String(e?.message ?? e).slice(0, 120) })), 15_000).unref?.(); tell(); }
 
 // ---------- panel ----------
 // The panel that opens from the menu bar or tray icon: what's going on, memory and settings. It asks for the
@@ -4743,7 +4757,7 @@ function panelState() {
   const doing = activity.doing();
   const today = usage.today();
   return {
-    camera: camera.on, openLine: liveMicReady() ? { ...openLine.view(), headphones: config.openHeadphones === true } : null, transcribe: transcribe.on(), clipHistory: MAC ? config.clipHistory === true : null, contextAware: config.contextAwareness !== false, instinctAsk: config.instinctAddress ? config.instinctSkipApproval === false : null, cameraOnSpeak: config.cameraOnSpeak !== false, screenOnSpeak: config.screenOnSpeak !== false, screenShare: screenShareOn(), screenShareOk: onLiveModel(), coach: coach.on ? { goal: coach.goal, paused: coach.paused } : null, version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
+    rise: riseAt && Date.now() - riseAt < 20_000 ? riseAt : null, standby: standby.active, camera: camera.on, openLine: liveMicReady() ? { ...openLine.view(), headphones: config.openHeadphones === true } : null, transcribe: transcribe.on(), clipHistory: MAC ? config.clipHistory === true : null, contextAware: config.contextAwareness !== false, instinctAsk: config.instinctAddress ? config.instinctSkipApproval === false : null, cameraOnSpeak: config.cameraOnSpeak !== false, screenOnSpeak: config.screenOnSpeak !== false, screenShare: screenShareOn(), screenShareOk: onLiveModel(), coach: coach.on ? { goal: coach.goal, paused: coach.paused } : null, version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
     interaction: (() => { try { return interaction.get(); } catch { return null; } })(),
@@ -4816,7 +4830,6 @@ function panelState() {
     login: login.supported ? { on: login.on } : keeper.can() ? { on: keeper.on(), keep: true } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     jarvisUpdate: jarvisUpdate.view(),
-    upgrade: MAC ? upgrade.view() : null,
     intro: !!intro,
     // The latest error anyone saw, for Copy last error.
     problem: lastProblem ? { code: lastProblem.code, at: lastProblem.at } : null,
@@ -5105,7 +5118,7 @@ function onWriteTap() {
 /** Stop on the light at the top: the thing it shows, and only that. A mission or a helper further down goes on. */
 function stopWork() {
   const id = working.top; logLine('working_stop', { what: String(id ?? '').replace(/\d.*$/, '') }); if (!id) return;
-  if (id === 'iphone') iphoneStop?.();
+  if (id === 'iphone') iphoneStop?.(); else if (id === 'standby') standby.off('stop'); else if (id === 'openline') { openLine.stop('stop'); if (goingOn().length) onMenu('stop').catch(() => {}); }
   else if (id.startsWith('job')) bigJobs.talk('stop');
   else if (id.startsWith('mission')) missions.stop('you');
   else if (id.startsWith('agent')) agents.stop(id.slice(5));
@@ -5116,7 +5129,7 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'openline') { const line = openLineDo(!openLine.on); if (line && !openLine.on && line !== 'I stopped listening.') panelNote(line, true); } else if (id === 'openheadphones') { config.openHeadphones = !config.openHeadphones; saveConfig(); menu(); }
-  else if (id === 'stop') { openLine.stop('stop'); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') { openLine.stop('stop'); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -5630,7 +5643,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'chat_watch') { chatWatch = m.on === true; panel(); }
   else if (m.type === 'camera_toggle') { speakCam.manual(); camera.set(typeof m.on === 'boolean' ? m.on : !camera.on); }
   else if (m.type === 'dash') onDash(m);
-  else if (m.type === 'upgrade') onUpgrade(m);
   else if (m.type === 'camera_speak_toggle') {
     config.cameraOnSpeak = typeof m.on === 'boolean' ? m.on : config.cameraOnSpeak === false; saveConfig();
     if (config.cameraOnSpeak === false) speakCam.off();
@@ -5853,7 +5865,7 @@ var workshop = createWorkshop({
   events: async (from, to) => (await calendarRead(from, to)).events ?? [], goals: () => goals.view().goals.map((g) => g.title), tasks: (n) => listTasks({ limit: n }), task: (id) => getTask(id), homePlace: () => (typeof config.homeLocation === 'string' ? config.homeLocation : config.homeLocation?.name ?? ''),
   bridge: BRIDGE, toApp: (html, o) => studio.toApp(html, o),
   video: async (o) => readVideo({ ...o, key: (await voiceKey('gemini').catch(() => [null]))[0] }), parseSkill: (text, fallback) => ({ ...parseSkillFile(text, fallback), text, files: [] }), screenSkill, saveSkill: ({ name, description, steps }) => saveSkill({ name, description, steps }),
-  points: () => restorePoints(path.join(HOME, 'Developer', 'jarvis-upgrades')), changes: () => fs.readFile(path.join(HOME, 'Developer', 'JARVIS-CHANGES.md'), 'utf8'), addJob: async (j) => { const r = await addJob(j); scheduleJobs(); return r; },
+  changes: () => fs.readFile(path.join(HOME, 'Developer', 'JARVIS-CHANGES.md'), 'utf8'), addJob: async (j) => { const r = await addJob(j); scheduleJobs(); return r; },
   mail: async () => (gmailThere() ? mailNames(await composioRead(mcp, 'GMAIL_FETCH_EMAILS', { query: 'in:inbox is:unread is:important newer_than:1d', max_results: 5, include_payload: false, verbose: true })) : []),
   calendarAdd: async (j) => /^Added\b|accepted/.test(String(await toolRun('use_connection', { server: 'composio', tool: 'calendar_create', args: JSON.stringify({ title: j.title, start: localTime(j.start), end: localTime(j.end) }) }))),
   remember: async (t) => { await addCommitment(t, null, 'commitment'); menu(); }, rightClick, ghost: async () => { clipKeep(false); const line = recall?.view?.().screen?.status === 'on' ? await recall.button('smpause') : ''; return `What you copy is no longer kept.${line ? ` ${line}` : ''} Talking to me still uses the internet, so say nothing secret.`; },

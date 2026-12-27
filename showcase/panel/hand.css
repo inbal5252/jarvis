@@ -16,32 +16,34 @@ body.in-hands > .frame { visibility: hidden; }
 .h-cards { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .h-hud { position: absolute; z-index: 1; left: 24px; top: 20px; display: flex; align-items: center; gap: 16px; }
 .h-say { display: grid; } .h-time { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; } .h-status { color: var(--ink-2); font-size: 14px; }
-.h-round { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; padding: 0; }
+.h-round { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; padding: 0; }
 .h-exit { position: absolute; z-index: 4; right: 24px; top: 20px; background: var(--pane) !important; box-shadow: var(--rim); }
 .h-card { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 24px; background: #0c1015; box-shadow: var(--rim); pointer-events: auto; will-change: transform; animation: h-in 200ms ease-out; }
 .h-card.held { box-shadow: var(--rim), 0 0 0 2px var(--accent); } .h-card.wink { animation: h-wink 300ms ease-out; } .h-card.gone { opacity: 0; transition: opacity 200ms; pointer-events: none; }
 @keyframes h-in { from { opacity: 0; } } @keyframes h-wink { 40% { box-shadow: 0 0 0 3px var(--accent); } }
-.h-bar { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 56px; padding: 0 8px 0 24px; cursor: grab; touch-action: none; background: rgba(255, 255, 255, .05); } .h-bar b { font-size: 16px; font-weight: 600; }
-.h-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: transparent; color-scheme: dark; }
+.h-bar { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: 72px; padding: 0 8px 0 24px; cursor: grab; touch-action: none; background: rgba(255, 255, 255, .05); } .h-bar b { font-size: 20px; font-weight: 600; }
+.h-hold { flex: 1; min-height: 0; position: relative; overflow: hidden; } .h-frame { position: absolute; left: 0; top: 0; width: calc(100% / 1.35); height: calc(100% / 1.35); transform: scale(1.35); transform-origin: 0 0; border: 0; background: transparent; color-scheme: dark; }
 .h-body { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 16px; }
-.h-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; align-content: start; }
-.h-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 80px; padding: 8px; border-radius: 16px; text-align: center; font-size: 14px !important; line-height: 1.25 !important; }
+.h-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 16px; align-content: start; }
+.h-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 104px; padding: 8px; border-radius: 16px; text-align: center; font-size: 16px !important; line-height: 20px !important; } .hands .h-tile svg { width: 32px; height: 32px; }
 .h-grid .h-tile { background: rgba(255, 255, 255, .08); } .h-tile:hover { background: rgba(255, 255, 255, .14); }
-.h-slide { grid-column: 1 / -1; display: grid; gap: 8px; padding: 8px; color: var(--ink-2); font-size: 14px; } .h-slide input { width: 100%; height: 44px; accent-color: var(--accent); }
-.h-help { list-style: none; display: grid; gap: 12px; align-content: start; padding: 16px 24px 24px; } .h-help li { display: grid; } .h-help b { font-weight: 600; } .h-help span { color: var(--ink-2); font-size: 14px; }
-.h-dock { position: absolute; z-index: 3; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: stretch; width: min(1240px, calc(100% - 32px)); padding: 8px; border-radius: 24px; background: var(--pane); box-shadow: var(--rim); }
-.h-dock .h-tile { flex: 1 1 0; min-width: 44px; min-height: 64px; padding: 8px 4px; gap: 4px; font-size: 12px !important; color: var(--ink-2); } .h-dock .h-tile span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-@media (max-width: 1100px) { .h-dock .h-tile span { display: none; } .h-dock .h-tile { min-height: 52px; } }
+.h-slide { display: grid; gap: 8px; padding: 8px; color: var(--ink-2); font-size: 16px; } .h-slide input { width: 100%; height: 56px; accent-color: var(--accent); }
+.h-help { list-style: none; display: grid; gap: 12px; align-content: start; padding: 16px 24px 24px; } .h-help li { display: grid; } .h-help b { font-size: 18px; line-height: 24px; font-weight: 600; } .h-help span { color: var(--ink-2); font-size: 16px; line-height: 24px; }
+.h-dock { position: absolute; z-index: 3; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: stretch; gap: 8px; width: min(880px, calc(100% - 48px)); padding: 8px; border-radius: 24px; background: var(--pane); box-shadow: var(--rim); }
+.h-dock .h-tile { flex: 1 1 0; min-width: 0; min-height: 96px; padding: 8px 4px; gap: 8px; font-size: 16px !important; color: var(--ink); } .h-dock .h-tile span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .h-dock .h-tile.on { background: oklch(80% var(--chroma) var(--hue) / .2); color: var(--accent-hi); }
-.h-gap { flex: none; width: 1px; margin: 12px 4px; background: rgba(255, 255, 255, .16); }
+/* What folds out of the bar. The cards behind it wait, darker, until it folds away. */
+.h-tray { position: absolute; z-index: 3; left: 50%; bottom: 152px; transform: translateX(-50%); width: min(880px, calc(100% - 48px)); max-height: calc(100% - 240px); display: flex; flex-direction: column; overflow: hidden; border-radius: 24px; background: rgba(12, 16, 21, .97); box-shadow: var(--rim); animation: h-in 160ms ease-out; }
+.h-tray .h-body { display: grid; gap: 16px; align-content: start; } .h-tray .h-bar { cursor: default; } .h-tray .h-tile.on { background: oklch(80% var(--chroma) var(--hue) / .24); color: var(--accent-hi); } .traying .h-cards { opacity: .3; }
+.hands .h-fold { min-height: 64px; padding: 0 24px; border-radius: 16px; display: flex; align-items: center; justify-content: space-between; background: rgba(255, 255, 255, .05); font-size: 16px; }
 .h-ask { position: absolute; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 48px)); display: grid; gap: 16px; padding: 24px; border-radius: 24px; background: rgba(10, 13, 17, .95); box-shadow: var(--rim), 0 0 0 100vmax rgba(5, 8, 11, .5); }
 .h-ask > b { font-size: 20px; font-weight: 600; } .h-ask p { margin: 0; color: var(--ink-2); max-height: 40vh; overflow: auto; overflow-wrap: anywhere; } .h-ask small { color: var(--ink-3); font-size: 13px; }
-.h-row { display: flex; gap: 12px; } .h-choice { position: relative; flex: 1; min-height: 64px; border-radius: 16px; overflow: hidden; background: rgba(255, 255, 255, .1) !important; font-weight: 600 !important; } .h-choice.hold { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.h-row { display: flex; gap: 12px; } .h-choice { position: relative; flex: 1; min-height: 88px; border-radius: 16px; overflow: hidden; font-size: 18px !important; background: rgba(255, 255, 255, .1) !important; font-weight: 600 !important; } .h-choice.hold { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .h-choice span { position: relative; } .h-fill { position: absolute; inset: 0; background: oklch(80% var(--chroma) var(--hue) / .5); transform: scaleX(0); transform-origin: 0 50%; }
-.h-pick { position: absolute; z-index: 7; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 48px)); max-height: 70%; overflow-y: auto; display: grid; gap: 4px; padding: 12px; border-radius: 24px; background: #0c1015; box-shadow: var(--rim), 0 0 0 100vmax rgba(5, 8, 11, .5); }
-.h-pick button { min-height: 52px; padding: 8px 16px; border-radius: 12px; text-align: left; } .h-pick button.on { background: oklch(80% var(--chroma) var(--hue) / .2); color: var(--accent-hi); } .h-pick button.quiet { color: var(--ink-3); }
-.h-toast { position: absolute; z-index: 5; left: 50%; bottom: 124px; transform: translateX(-50%); max-width: min(640px, calc(100% - 48px)); margin: 0; padding: 12px 24px; border-radius: 24px; background: rgba(10, 13, 17, .9); box-shadow: var(--rim); text-align: center; } .h-toast.bad { color: #ffab9c; }
-.h-ring { position: absolute; z-index: 8; left: 0; top: 0; border-radius: 16px; box-shadow: 0 0 0 2.5px var(--accent-hi); opacity: 0; pointer-events: none; transition: opacity 120ms; } .h-ring.show { opacity: 1; }
+.h-pick { position: absolute; z-index: 7; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 48px)); max-height: 70%; overflow-y: auto; display: grid; gap: 8px; padding: 16px; border-radius: 24px; background: #0c1015; box-shadow: var(--rim), 0 0 0 100vmax rgba(5, 8, 11, .5); }
+.h-pick button { min-height: 64px; padding: 8px 16px; border-radius: 16px; font-size: 16px; text-align: left; } .h-pick button.on { background: oklch(80% var(--chroma) var(--hue) / .2); color: var(--accent-hi); } .h-pick button.quiet { color: var(--ink-3); }
+.h-toast { position: absolute; z-index: 5; left: 50%; top: 24px; transform: translateX(-50%); max-width: calc(100% - 480px); margin: 0; padding: 12px 24px; border-radius: 24px; background: rgba(10, 13, 17, .9); box-shadow: var(--rim); text-align: center; } .h-toast.bad { color: #ffab9c; }
+.h-ring { position: absolute; z-index: 8; left: 0; top: 0; border-radius: 16px; box-shadow: 0 0 0 2.5px var(--accent-hi); opacity: 0; pointer-events: none; transition: opacity 120ms; } .h-ring.down { background: oklch(80% var(--chroma) var(--hue) / .28); } .h-ring.show { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .h-card, .h-card.wink { animation: none; } }
 
 /* A screen inside a card: no header, no bars, no second background. The card around it has all of that. */
@@ -53,20 +55,20 @@ body.in-hands > .frame { visibility: hidden; }
 
 /* The wheel: a ring of pictures around the hand. Its middle says what is under the finger. */
 .h-wheel { position: absolute; z-index: 10; left: 0; top: 0; width: 0; height: 0; animation: h-in 160ms ease-out; }
-.h-wheel::before { content: ''; position: absolute; left: -200px; top: -200px; width: 400px; height: 400px; border-radius: 50%; background: rgba(12, 16, 21, .97); box-shadow: var(--rim); }
+.h-wheel::before { content: ''; position: absolute; left: -256px; top: -256px; width: 512px; height: 512px; border-radius: 50%; background: rgba(12, 16, 21, .97); box-shadow: var(--rim); }
 .h-wheel::after { content: ''; position: absolute; left: -72px; top: -72px; width: 144px; height: 144px; border-radius: 50%; background: conic-gradient(var(--accent) calc(var(--level, 0) * 1%), transparent 0); -webkit-mask: radial-gradient(circle, transparent 65px, #000 66px); mask: radial-gradient(circle, transparent 65px, #000 66px); pointer-events: none; }
-.h-spoke { position: absolute; width: 80px; height: 80px; margin: -40px 0 0 -40px; padding: 4px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: rgba(255, 255, 255, .09) !important; transition: transform 120ms ease-out, background 120ms; }
-.h-spoke img { width: 56px; height: 56px; object-fit: contain; pointer-events: none; } .h-spoke svg { width: 24px; height: 24px; } .h-spoke b { font-size: 24px; font-weight: 600; } .h-spoke span { font-size: 11px; line-height: 12px; max-width: 64px; text-align: center; color: var(--ink-2); }
+.h-spoke { position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px; padding: 4px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: rgba(255, 255, 255, .09) !important; transition: transform 120ms ease-out, background 120ms; }
+.h-spoke img { width: 72px; height: 72px; object-fit: contain; pointer-events: none; } .hands .h-spoke svg { width: 32px; height: 32px; } .h-spoke b { font-size: 24px; font-weight: 600; } .h-spoke span { font-size: 14px; line-height: 16px; max-width: 88px; text-align: center; color: var(--ink-2); }
 .h-spoke.hot { transform: scale(1.1); background: oklch(80% var(--chroma) var(--hue) / .32) !important; color: var(--accent-hi); box-shadow: 0 0 0 2px var(--accent); }
 .h-wheel.turning .h-spoke:not(.hot) { opacity: .28; }
 .h-mid { position: absolute; left: -60px; top: -60px; width: 120px; height: 120px; padding: 8px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; }
-.h-mid b { font-size: 16px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; } .h-mid span { font-size: 12px; line-height: 16px; color: var(--ink-3); } .turning .h-mid b { font-size: 28px; line-height: 32px; }
+.h-mid b { font-size: 18px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; } .h-mid span { font-size: 12px; line-height: 16px; color: var(--ink-3); } .turning .h-mid b { font-size: 28px; line-height: 32px; }
 .h-card.moving { transition: transform 220ms ease-out, width 220ms ease-out, height 220ms ease-out; }
 
 /* My Mac: the page is a sheet of glass over the real screen. Only the small picture, the wheel, questions and short messages are drawn. */
 html.hand-mac, body.hand-mac { background: transparent !important; }
 .hand-mac .hands { background: transparent; border-radius: 0; }
-.hand-mac :is(.h-shade, .h-cards, .h-dock, .h-hud, .h-exit) { display: none; }
+.hand-mac :is(.h-shade, .h-cards, .h-dock, .h-tray, .h-hud, .h-exit) { display: none; }
 .hand-mac .h-video { inset: auto 16px 96px auto; width: 240px; height: 136px; border-radius: 16px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .3), 0 8px 24px rgba(0, 0, 0, .4); }
 .hand-mac .flip .h-video, .hand-mac .hands.flip .h-video { inset: auto auto 96px 16px; }
-.hand-mac .h-toast { bottom: 96px; }
+.hand-mac .h-toast { top: 48px; }

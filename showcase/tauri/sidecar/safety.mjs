@@ -41,7 +41,7 @@ const NO_WRITE = [
   /(^|\/)\.agent\.json(\.[^/]*)?$/i, // an agent's own record (its origin, state): written by Roamies only, never by the agent
   /(^|\/)\.gitconfig$/, /(^|\/)\.ssh(\/|$)/, /(^|\/)\.gg(\/|$)/, /(^|\/)Roamies\/(Skills|Data)(\/|$)/i, /(^|\/)\.tauri(\/|$)/, /\.app(\/|$)/, /(^|\/)crontab$/,
   /(^|\/)tauri\/scripts\/jarvis-update\.sh$/, // the Update Jarvis script: only the panel button runs it, so no model rewrites it
-  /(^|\/)tauri\/(scripts\/jarvis-upgrade\.sh|sidecar\/upgrade\.mjs)$/, /(^|\/)Developer\/jarvis-upgrades(\/|$)/i, // Jarvis changing himself: its gates and restore points
+  /(^|\/)Developer\/(roamies-src|jarvis-codex|jarvis-upgrades)(\/|$)/i, // Jarvis's own code: he does not change himself
   /\/Start Menu\/Programs\/Startup(\/|$)/i, /(^|\/)Documents\/(Windows)?PowerShell\/.*profile\.ps1$/i, /^[a-z]:\/(Windows|Program Files( \(x86\))?|ProgramData)(\/|$)/i,
   // Linux: what starts at login (autostart entries, systemd user units, session environment), app launchers and
   // D-Bus services (each names a program the desktop runs), and the X session's startup files.

@@ -8,6 +8,7 @@ fn main() {
         build_live_helper();
         build_recall_helper();
         build_pointer_helper();
+        build_ear_helper();
     }
     tauri_build::build()
 }
@@ -136,4 +137,32 @@ fn sources(name: &str) -> Vec<std::path::PathBuf> {
     shared.sort();
     files.extend(shared);
     files
+}
+
+/// roamies-ear (hears a double clap in standby), put beside the app. An extra like roamies-live: if it can't be built (or swiftc is
+/// missing) the app is still built, and standby says that it is missing.
+#[cfg(target_os = "macos")]
+fn build_ear_helper() {
+    use std::path::PathBuf;
+    println!("cargo:rerun-if-changed=ear");
+    let (Ok(target), Ok(out)) = (std::env::var("TARGET"), std::env::var("OUT_DIR")) else { return };
+    let arch = if target.starts_with("aarch64") { "arm64" } else { "x86_64" };
+    let out = PathBuf::from(out);
+    let Some(dir) = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()) else { return };
+    let bin = dir.join("roamies-ear");
+    let _ = std::fs::remove_file(&bin);
+    let built = std::process::Command::new("swiftc")
+        .args(["-O", "-swift-version", "5", "-target", &format!("{arch}-apple-macos13.5"), "-o"])
+        .arg(&bin)
+        .arg("ear/main.swift")
+        .output();
+    match built {
+        Ok(o) if o.status.success() => println!("cargo:warning=standby helper: built"),
+        Ok(o) => {
+            for line in String::from_utf8_lossy(&o.stderr).lines().filter(|l| l.contains("error:")).take(12) {
+                println!("cargo:warning=standby helper: {line}");
+            }
+        }
+        Err(e) => println!("cargo:warning=standby helper: {e}"),
+    }
 }

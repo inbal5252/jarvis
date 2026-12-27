@@ -121,10 +121,17 @@ Rules it keeps:
 ## Hand mode (27 Dec 2026)
 The panel page itself, full screen: `panel/hand.js` (camera, cards, pressing), `panel/handmath.js` (points to pinch, palm, fist; no page, tested in Node), `panel/hand.css`. Each card is `panel/index.html?card=area:life` (or `tab:model`) in a frame, so a new screen, button or setting in the panel works by hand without extra code. The tracker is MediaPipe Hands from npm, copied to `dist/vendor/hands` by `build.sh`. The sidecar side is `handMode()` in `sidekick.mjs`; the window side is `hands_panel` in `main.rs`.
 "My Mac" (`handsMac`): the page turns to glass and clicks go through it (`PANEL_HANDS` 2 in `main.rs`); `sidecar/handmac.mjs` checks every order against a fixed list and `src-tauri/pointer/main.swift` (built like `recall`, an extra that can't break the build) moves the real mouse. The wheel is `WHEELS` in `hand.js`: add an item there and, for something new on the Mac, its id in `job()`. Cards are placed by `tile()` on an 8 point grid and never cover each other.
+The bar has five big buttons (Screens, Actions, Talk, My Mac, More); new features go into what folds out (`paintTray`), never into the bar. What the hand points at (`target()`) stays the target while the fingers close; keep targets at least 88 px high, and test changes with pinches that slip 60 px.
 Rules it keeps:
 - No model tool may send `hands_mouse` or `hands_do`: they come only from the panel page, only while hand mode is on. No delete, close or quit in the wheel.
 - The mouse button is let go when the hand, the page or Jarvis disappears, and his own trackpad always wins.
 - Pictures stay on the page. Jarvis sees through the camera only with the usual camera switch.
 - A question's yes, and any button that starts with Allow, Send, Pay, Delete and the like (`HEAVY` in `hand.js`), needs a pinch held for a second. A hand that leaves the picture never presses.
 - The camera stops when hand mode ends or the window closes.
-- At most four cards (each is a whole page; his Mac has 8 GB).
+- At most two cards (each is a whole page; his Mac has 8 GB).
+
+## Standby, Obscura, no self-changing (27 Dec 2026)
+- Standby (`sidecar/standby.mjs`, `src-tauri/ear`, `panel/rise.js`): two claps open every screen and start the briefing. The helper sends loudness and sharpness only, never sound. It listens only in standby, the light at the top says so, and a locked Mac stays closed. `CLAP` was tuned on real recordings of claps, knocks, typing, dogs and coughs: re-measure before changing it.
+- Obscura (`sidecar/obscura.mjs`): a second engine for the same `web_page` code in `chromedirect.mjs`, so every safety check and question is shared. Never start it with `--allow-private-network` or `--stealth`. After a press or typing, a failed job is never repeated in the other browser by itself. `fetch-obscura.sh` pins the version and its checksum.
+- Jarvis does not change his own code (Inbal's decision). `selfchange.mjs` only answers; `safety.mjs` blocks writing to `~/Developer/roamies-src` and `jarvis-codex`. Don't bring the upgrade feature back. "Update Jarvis" (installing what Claude pushed) stays.
+- An open conversation always shows in the light at the top with a Stop (`withLine` in `sidekick.mjs`), and one started in hand mode ends with it.

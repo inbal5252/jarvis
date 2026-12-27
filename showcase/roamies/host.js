@@ -674,6 +674,7 @@
     if (m.kind === 'camera_frame_request') { const data = Roamie.camera?.frame(); if (data) send({ type: 'camera_frame', data }); return; }
     if (held) { held.q.push(m); return; }
     if (m.kind === 'notch') { if (Roamie.notch) { Roamie.notch.enabled = !!m.on; if (m.style) Roamie.notch.style = m.style; if (!m.on) Roamie.notch.close(true); else sendRoamieAway(); } return; }
+    if (m.kind === 'sfx') { Roamie.sfx?.play(String(m.name)); return; }
     if (m.kind === 'sound') { if (Roamie.sfx) Roamie.sfx.enabled = m.on; return; }
     if (m.kind === 'keep_replies') { Roamie.keepReplies = !!m.on; return; }
     if (m.kind === 'home_pos') { Roamie.agentHome?.setPos(m.dx, m.dy); return; }

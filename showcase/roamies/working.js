@@ -32,7 +32,7 @@
   const top = () => { const cap = R.notchRect?.(); return Math.round(Math.max(R.safeTop0 ?? 0, R.safe?.top ?? 0, R.safe?.notch?.h ?? 0, cap ? cap[1] + cap[3] : 0)) + 8; };
   const draw = () => {
     const s = Math.floor((performance.now() - from) / 1000); el.style.top = `${top()}px`; el.classList.toggle('on', on && !R.game);
-    const n = [s >= 4 && !asks ? clock(s) : '', more ? `${more} more` : ''].filter(Boolean).join(' · '); if (num.textContent !== n) num.textContent = n; // the clock is not news for a screen reader: the words are
+    const n = [s >= 4 && s < 3600 && !asks ? clock(s) : '', more ? `${more} more` : ''].filter(Boolean).join(' · '); if (num.textContent !== n) num.textContent = n; // the clock is not news for a screen reader: the words are
   };
   stop.addEventListener('click', (e) => { e.stopPropagation(); text.textContent = 'Stopping'; R.working.send?.({ type: 'working_stop' }); });
   R.working = {

@@ -51,3 +51,5 @@ mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/
 echo '{"type":"module"}' > dist/package.json
 # Jarvis's computer: what is copied to his server, and the setup he runs there.
 cp remote-bridge.mjs server-setup.sh dist/
+# Obscura, the browser without a window (obscura.mjs). An extra: without it Jarvis uses Chrome.
+bash fetch-obscura.sh dist/obscura || true

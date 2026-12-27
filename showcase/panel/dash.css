@@ -70,7 +70,7 @@
 .d-now { flex: none; display: flex; align-items: baseline; gap: 8px; padding: 4px 12px; border-radius: 999px; background: var(--pane); box-shadow: var(--pane-rim); font-variant-numeric: tabular-nums; }
 .d-now b { font: 600 .9375rem/1.3 var(--font); color: var(--ink); }
 .d-now span { font-size: .8125rem; color: var(--ink-3); white-space: nowrap; }
-.d-tools { flex: none; display: flex; gap: 2px; }
+.d-tools { flex: none; display: flex; gap: 8px; }
 .d-orb { flex: none; width: 38px; height: 38px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #fff, var(--accent-hi) 26%, var(--accent) 56%, oklch(48% var(--chroma) var(--hue)) 100%); box-shadow: 0 0 26px 4px oklch(75% var(--chroma) var(--hue) / .4); transition: filter 200ms; animation: d-breathe 5s ease-in-out infinite; }
 .d-orb[data-mood=listening] { animation-duration: 1.6s; }
 .d-orb[data-mood=busy] { animation-duration: 1s; }
@@ -504,7 +504,7 @@
 .frame.glass .ask-box { padding: 4px 4px 4px 24px; } .frame.glass .ask-box .btn, .frame.glass .ask-box .mic { width: 40px; height: 40px; }
 .frame.glass.railed .quick { margin-top: 8px; } .frame.glass.railed .quick button { width: 32px; min-height: 32px; }
 .frame.glass .body .d-seg .d-btn { min-height: 32px; } .d-orb { width: 32px; height: 32px; }
-.d-dayrow { min-height: 40px; padding: 8px; margin: 0 -8px; width: calc(100% + 16px); }
+.d-days { display: grid; gap: 8px; } .d-dayrow { min-height: 40px; padding: 8px; margin: 0 -8px; width: calc(100% + 16px); }
 @container (max-width: 34rem) { .d-item > .d-badge ~ .d-btn:not(.quiet), .d-item > .d-badge ~ .d-side { margin-left: 40px; } .d-item:has(> .d-badge):has(> .d-btn) > .d-main { flex-basis: calc(100% - 40px); } .frame.glass { --pad: 16px; } }
 @container (min-width: 60rem) { .d-say { font-size: 3rem; line-height: 3.5rem; } .d-clock b { font-size: 4rem; line-height: 4rem; } .d-day { padding-top: 16px; gap: 24px; } }
 @media (max-width: 560px) { .d-say { font-size: 1.5rem; line-height: 2rem; } .d-clock b { font-size: 2rem; line-height: 2rem; } .frame.glass { --gut: 16px; } }
@@ -512,7 +512,10 @@
 @media (prefers-contrast: more) { .frame.glass .body .pane .d-tile { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35); } }
 .frame.glass .switch::after { inset: auto; top: 6px; left: 6px; margin: 0; transform: none; translate: 0 0; } .frame.glass .switch[aria-checked=true]::after { left: 26px; } /* the knob in the middle of its track */
 
-/* Hand mode on Home: two buttons of one size, under the quick actions. */
-.d-hands { margin-top: -16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .d-hands .d-btn { min-height: 48px; padding: 8px 16px; border-radius: 16px; justify-content: center; white-space: normal; }
-@container (min-width: 60rem) { .pane > .d-hands { width: min(100%, 90rem); margin-inline: auto; } }
+/* What he presses most, as one block on Home: the quick actions, then hand mode and standby. Always 8 between them, whatever the window's own spacing. */
+.d-acts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; } .frame.glass .d-acts > .d-quick { width: auto; margin: 0; gap: 8px; }
+.d-hands { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 8px; } .frame.glass .d-acts .d-btn { min-height: 48px; padding: 8px 16px; border-radius: 16px; justify-content: center; white-space: nowrap; }
+@container (min-width: 60rem) { .pane > .d-acts { width: min(100%, 90rem); margin-inline: auto; } }
 .in-card .d-hands { display: none; }
+/* Scrolled: what goes up under the header fades out instead of being cut through the middle of a word. */
+.frame.glass .body .pane.up, .frame.glass.native.railed:not(.in-settings) .body .pane.up { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px); mask-image: linear-gradient(to bottom, transparent 0, #000 32px); }
