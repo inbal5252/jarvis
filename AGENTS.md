@@ -23,8 +23,8 @@ plain words, no jargon, and say what he has to do himself in numbered steps. Mor
      `showcase/tauri/sidecar`. Start each job with `git pull origin jarvis/integration`.
 2. Everything is saved in git. Commit your own work in your own copy when its tests pass, with a plain message.
    NEVER throw away work you didn't make (`git reset --hard`, `git clean`, `git checkout -- .`, `git stash`).
-3. The repository https://github.com/inbal5252/jarvis is PUBLIC: anyone can read what is pushed (in Claude's copy
-   the remote is called `private`, in Codex's copy `origin`). Never commit keys, real phone numbers, email
+3. The repository https://github.com/inbal5252/jarvis is PUBLIC: anyone can read what is pushed (the remote is called
+   `origin` in both copies). Never commit keys, real phone numbers, email
    addresses or anything from `~/Roamies/Data`; tests use made-up ones. Don't push to `inbal5252/Roamies`.
    Codex pushes only the `codex` branch; Claude reads it, merges it into `jarvis/integration` and runs all tests
    before Inbal rebuilds.
