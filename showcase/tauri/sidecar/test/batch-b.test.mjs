@@ -41,5 +41,5 @@ assert.equal(activeTabCloseProblem('Chrome', [{ do: 'click_text', text: 'Closed 
 const sk = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
 const notch = fs.readFileSync(new URL('../../../roamies/notch.js', import.meta.url), 'utf8');
 assert.match(sk, /turnToolEnds > 0 \? \{ ran: true \}/); assert.match(sk, /controller\.signal\.aborted \? \{ quiet: true \}/);
-assert.match(notch, /if \(quiet \|\| heard \|\| ran\) settle\(\)/);
+assert.doesNotMatch(notch, /this\.fail\(\"I didn't catch/);
 console.log('batch-b ok');

@@ -276,7 +276,10 @@ func walk(_ app: AXUIElement, _ w: Win? = nil, limit: Int = 260) -> [(AXUIElemen
                 if FIELD_ROLES.contains(role), title == nil, let ph = placeholder, label == ph, let near = nearbyLabel(el), near != ph { label = "\(near) (\(ph))" }
                 var item: [String: Any] = ["role": ROLE_NAME[role] ?? role, "label": String(label.prefix(80)),
                                            "bounds": [Int(f.minX), Int(f.minY), Int(f.width), Int(f.height)]]
-                if role != "AXSecureTextField", let v = strOf(c[8]), !v.isEmpty { item["value"] = String(v.prefix(80)) }
+                if role != "AXSecureTextField", let v = strOf(c[8]), !v.isEmpty {
+                    item["value"] = String(v.prefix(80))
+                    if role == "AXTextArea", v.count > 80 { item["full"] = String(v.prefix(600)) } // a whole message, to check it before it is sent (messages.mjs)
+                }
                 if (c[9] as? Bool) == true { item["focused"] = true }
                 // Mostly on screen counts as visible; a sliver at the edge doesn't.
                 let seen = view.intersection(f)
@@ -1542,6 +1545,21 @@ case "trusted":
     let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: args.contains("--prompt")] as CFDictionary
     out(["ok": true, "trusted": AXIsProcessTrustedWithOptions(opts)])
 
+// Transcribe mode: his words go wherever his cursor is, exactly as if he had typed them. No check that it looks like a text field: many apps
+// (web editors, games, terminals, design tools) don't tell accessibility that it is one, and he can see where he is. Only a password field is refused.
+case "typehere":
+    guard AXIsProcessTrusted() else { out(["ok": false, "error": "no-access"]) }
+    let words = args.count > 1 ? args[1] : ""
+    guard !words.isEmpty else { out(["ok": false, "error": "empty"]) }
+    if let app = NSWorkspace.shared.frontmostApplication {
+        let ax = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(ax, 0.25)
+        if let f = focusedEl(ax), axRole(f) == "AXSecureTextField" || str(f, kAXSubroleAttribute) == "AXSecureTextField" { out(["ok": false, "error": "password-field"]) }
+    }
+    typeText(words)
+    Thread.sleep(forTimeInterval: 0.05)
+    out(["ok": true])
+
 case "windows":
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     out(["ok": true, "windows": windows().prefix(30).map { var i = winInfo($0); if $0.pid == front { i["frontApp"] = true }; return i }])
@@ -1580,6 +1598,40 @@ case "front":
     // Guide mode must not watch while a password is typed: say so when the focused field is a secure one.
     if let f = focusedEl(ax), axRole(f) == "AXSecureTextField" || str(f, kAXSubroleAttribute) == "AXSecureTextField" { o["secure"] = true }
     out(o)
+
+case "place":
+    // place <target> [frame] <x> <y> <w> <h>: moves and sizes one window. The numbers are parts (0 to 1) of the usable area of the
+    // screen the window is on, or with `frame` a place in points as `before` gave it. Read back afterwards; a full-screen window is left alone.
+    guard AXIsProcessTrusted() else { out(["ok": false, "error": "no-access"]) }
+    let inPoints = args.count >= 3 && args[2] == "frame"
+    let boxNumbers = args.dropFirst(inPoints ? 3 : 2).prefix(4).compactMap { Double($0) }
+    guard args.count >= 2, boxNumbers.count == 4, boxNumbers.allSatisfy({ $0.isFinite }) else { fail("usage: place <target> [frame] <x> <y> <w> <h>") }
+    guard let placed = resolve(args[1]) else { fail("No matching window is open\(args[1].hasPrefix("app:") ? " for \(args[1].dropFirst(4))" : "").") }
+    let placedApp = AXUIElementCreateApplication(placed.pid)
+    AXUIElementSetMessagingTimeout(placedApp, 1.5)
+    guard let placedWin = axWindow(placedApp, placed), let was = frame(placedWin) else { fail("\(placed.app) does not let its window be moved.") }
+    if (attr(placedWin, "AXFullScreen") as? NSNumber)?.boolValue == true { fail("\(placed.app) is in full screen.") }
+    var wanted = CGRect(x: boxNumbers[0], y: boxNumbers[1], width: boxNumbers[2], height: boxNumbers[3])
+    if !inPoints {
+        // NSScreen counts from the bottom left of the main screen, accessibility from its top left.
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        let areas = NSScreen.screens.map { s in CGRect(x: s.visibleFrame.minX, y: mainHeight - s.visibleFrame.maxY, width: s.visibleFrame.width, height: s.visibleFrame.height) }
+        let middle = CGPoint(x: was.midX, y: was.midY)
+        guard let area = areas.first(where: { $0.contains(middle) }) ?? areas.first else { fail("No screen.") }
+        wanted = CGRect(x: area.minX + wanted.minX * area.width, y: area.minY + wanted.minY * area.height, width: wanted.width * area.width, height: wanted.height * area.height).integral
+    }
+    func moveTo(_ r: CGRect) {
+        var origin = r.origin, size = r.size
+        if let p = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(placedWin, kAXPositionAttribute as CFString, p) }
+        if let z = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(placedWin, kAXSizeAttribute as CFString, z) }
+    }
+    // Twice: a window at the screen's edge is first cut to fit where it was, and takes the full size once it has moved.
+    moveTo(wanted); Thread.sleep(forTimeInterval: 0.08); moveTo(wanted)
+    AXUIElementPerformAction(placedWin, kAXRaiseAction as CFString)
+    Thread.sleep(forTimeInterval: 0.15)
+    let ended = frame(placedWin) ?? was
+    func corners(_ r: CGRect) -> [Int] { [Int(r.minX), Int(r.minY), Int(r.width), Int(r.height)] }
+    out(["ok": true, "window": winInfo(placed), "before": corners(was), "wanted": corners(wanted), "after": corners(ended)])
 
 case "locate":
     guard args.count >= 2 else { fail("usage: locate <target>") }

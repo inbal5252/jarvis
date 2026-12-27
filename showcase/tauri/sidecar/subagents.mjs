@@ -5,8 +5,8 @@
 import { isChitchat, jobKinds, parseSpec } from './route.mjs';
 
 export const SUBAGENTS = [
-  { id: 'scout', label: 'Scout', type: 'researcher', hint: 'Web research.',
-    role: 'You are the Scout: you find things out. Search widely, open the sources, cross-check, and report what is true with where it came from. Say plainly what you could not confirm.' },
+  { id: 'scout', label: 'Scout', type: 'researcher', hint: 'Research reports.',
+    role: 'You are the Scout: you find things out. Search widely, open the sources, cross-check, and report what is true with where it came from. Say plainly what you could not confirm. A list of things to buy has a price and a link to buy each one, in the report and in any file you write.' },
   { id: 'builder', label: 'Builder', type: 'maker', hint: 'Code, pages and scripts.',
     role: 'You are the Builder: you make working things. Write the code or page, run it, fix what breaks, and hand back something that works rather than a plan.' },
   { id: 'writer', label: 'Writer', type: 'maker', hint: 'Documents, slides and copy.',
@@ -17,6 +17,18 @@ export const SUBAGENTS = [
     role: 'You are the Tidier: you put files in order. Propose one clear structure, move and rename with care, never delete, and say what went where.' },
 ];
 const MAX_AT_ONCE = 3;
+
+// One plain question (news, a fact, a price) is web_search's work, seconds; never an agent's, minutes.
+const DEEP = /\b(agents?|scout|background|report|research|compare|comparison|sources|write|draft|document|files?|folder|spreadsheet|slides?|lists?|table|analy[sz]e|analysis|in.depth|thorough\w*|deep|investigate|buy|options|plan|save|send|email)\b|\b\d+\s+(?:products|items|sites|articles|results|examples)\b|סוכן|דוח|מחקר|תחקור|השווה|רשימה|קובץ|מסמך|ברקע/i;
+const QUESTION = /\?\s*$|\b(latest|newest|news|what(?:'s|’s| is| are| was| time)|who(?:'s|’s| is| won| are)|when (?:is|does|did|will)|where is|how (?:much|many|old|tall)|price|cost|weather|forecast|score|release date)\b|חדשות|מזג|(?:^|\s)(?:מה|מי|מתי|כמה)\s/i;
+/** Is the brief (with what he said) really one question? */
+export function isPlainQuestion(brief, words = '') {
+  const b = String(brief ?? '').replace(/\s+/g, ' ').trim(), w = String(words ?? '').startsWith('(') ? '' : String(words ?? '').trim();
+  if (!b || b.length > 220 || b.split(/[.!?]\s+/).length > 2 || DEEP.test(b) || DEEP.test(w)) return false;
+  return QUESTION.test(b) || QUESTION.test(w);
+}
+/** What to search for: his own question when it is one, else the brief. */
+export const questionOf = (brief, words = '') => { const w = String(words ?? '').replace(/\s+/g, ' ').trim(); return w && !w.startsWith('(') && w.length <= 220 && QUESTION.test(w) ? w : String(brief ?? '').trim(); };
 
 // The kind of hybrid job each specialist's work is (route.mjs JOB_KINDS): with hybrid models on and no model of its own
 // picked, a specialist uses the model set for that kind, so the two settings agree instead of competing.
@@ -53,7 +65,7 @@ export const DELEGATE_MODES = ['ask', 'auto'];
 export function crewText(crew, nameOf = (spec) => spec, mode = 'ask') {
   if (!crew.length) return '';
   const when = mode === 'auto'
-    ? 'Proactive delegation is on: besides when they ask, hand work to a specialist on your own when it is long, hands-off or has separate parts (research, building, writing, reviewing, tidying), and not when it is a quick answer or needs the screen. This replaces the rule about asking first; the launch on screen is your reply, so say nothing more.'
+    ? 'Proactive delegation is on: besides when they ask, hand work to a specialist on your own when it is long, hands-off or has separate parts (research, building, writing, reviewing, tidying), never for a question, news or lookup (use web_search) or the screen. This replaces the rule about asking first; the launch on screen is your reply, so say nothing more.'
     : 'Delegate only when they ask for an agent or for work in the background.';
   return `Subagents (specialists you can hand work to: send_agent with subagent set to one of these; each runs on its own model, in the background, and you may start up to ${MAX_AT_ONCE} at once for separate parts of one request). ${when}\n${crew.map((s) => `- ${s.id}: ${s.hint} (${nameOf(s.spec)})`).join('\n')}`;
 }
@@ -74,7 +86,7 @@ export function specialistFor(text, crew, jobs = jobKinds) {
   if (kinds.includes('computer') || kinds.includes('draw')) return null;
   const by = (id) => crew.find((s) => s.id === id) ?? null;
   for (const id of ['reviewer', 'tidier', 'writer']) if (ROLE_WORDS[id].test(t) && by(id)) return by(id);
-  if (kinds.includes('web') && by('scout')) return by('scout');
+  if (kinds.includes('web') && by('scout') && !isPlainQuestion(t, t)) return by('scout');
   if (kinds.includes('code') && by('builder')) return by('builder');
   return null;
 }

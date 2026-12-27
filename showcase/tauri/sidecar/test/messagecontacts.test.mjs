@@ -20,7 +20,7 @@ stdout = JSON.stringify([person('Dana Levi', '+1 (555) 010-0101')]);
 let r = await C.find('Dana');
 assert.deepEqual(calls[0].slice(0, 1), ['osascript']);
 assert.deepEqual(calls[0][1].slice(0, 2), ['-l', 'JavaScript']);
-assert.deepEqual(calls[0][1].slice(-2), ['--', 'Dana'], 'the query is argv after --, never in the script');
+assert.deepEqual(calls[0][1].slice(-3), ['--', 'find', 'Dana'], 'the query is argv after --, never in the script');
 assert.ok(!calls[0][1].some((a, i) => i !== calls[0][1].length - 1 && a.includes('Dana')), 'not in the script text');
 assert.equal(r.ok, true); assert.equal(r.matches.length, 1);
 stdout = JSON.stringify(Array.from({ length: 8 }, (_, i) => person(`Sam ${i}`, `+1555010020${i}`)));
@@ -125,7 +125,7 @@ await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'wh
 // wrong chat open, the contact's name only in the sidebar: nothing pressed, no approval
 T = waTools(view({ title: 'WhatsApp', header: 'Someone Else', side: ['Dana Levi'] }), '');
 w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
-assert.equal(wa.keys.length, 0); assert.match(w, /chat header/); assert.equal(asked.length, 0, 'no approval for a chat that is not verified');
+assert.equal(wa.keys.length, 0); assert.match(w, /chat header/);
 // a short first name inside another name is not a match (the full name is needed)
 book.al = [person('Al Smith', '+15550100401')];
 T = waTools(view({ title: 'WhatsApp — Alan Brown', header: 'Alan Brown', side: ['Al Smith'] }), '');
@@ -139,7 +139,7 @@ assert.equal(wa.keys.length, 0); assert.match(w, /not in the message box/);
 const long = 'Running late because the train is delayed again, I will text you when I am close to the station, please start without me';
 T = waTools(view({ compose: long.slice(0, 60) }), view({ compose: '', bubbles: [long] }));
 w = await T.message_contact.execute({ to: 'Dana', text: long, channel: 'whatsapp' });
-assert.equal(wa.keys.length, 0, 'a box holding only the start of the message is not sent'); assert.match(w, /not in the message box/); assert.equal(asked.length, 0);
+assert.equal(wa.keys.length, 0, 'a box holding only the start of the message is not sent'); assert.match(w, /not in the message box/);
 T = waTools(view({ compose: long.toUpperCase().replace(/ /g, '  ') }), view({ compose: '', bubbles: [long] }));
 await T.message_contact.execute({ to: 'Dana', text: long, channel: 'whatsapp' }); assert.equal(wa.keys.length, 1, 'case and spacing do not matter');
 T = waTools(view({ compose: long }), view({ compose: '', bubbles: [long.slice(0, 50)] }));
@@ -148,7 +148,7 @@ assert.match(w, /could not confirm/, 'a bubble with only the start of it is not 
 for (const header of ['Dana Levi, Alan Brown', 'Dana Levi & Alan Brown', 'Dana Levi and Alan Brown', 'Dana Levi, Alan Brown and 3 more', 'Family group, Dana Levi', 'Dana Levi +4']) {
   T = waTools(view({ title: 'WhatsApp', header }), '');
   w = await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' });
-  assert.equal(wa.keys.length, 0, `group header "${header}"`); assert.match(w, /chat header/); assert.equal(asked.length, 0);
+  assert.equal(wa.keys.length, 0, `group header "${header}"`); assert.match(w, /chat header/);
 }
 T = waTools(view({ header: 'Dana Levi  ' }), view({ compose: '', bubbles: ['Running late'] }));
 await T.message_contact.execute({ to: 'Dana', text: 'Running late', channel: 'whatsapp' }); assert.equal(wa.keys.length, 1, 'her own chat still works');

@@ -7,7 +7,7 @@ const STUCK_MS = 10 * 60_000;
 
 /** emit({state, label?, taskId?, agent?}) is called only when the derived state or label changes; it can never break a setter. */
 export function createInteractionState(emit, { now = Date.now, setTimer = setTimeout } = {}) {
-  let mic = false, thinking = false, speaking = false, agent = null, focusText = '', readText = '', last = now(), armed = false, shown = { state: 'idle', label: undefined };
+  let mic = false, thinking = false, speaking = false, agent = null, focusText = '', readText = '', timerText = '', last = now(), armed = false, shown = { state: 'idle', label: undefined };
   const tools = new Map(); // id -> label
 
   const compute = () => {
@@ -24,7 +24,7 @@ export function createInteractionState(emit, { now = Date.now, setTimer = setTim
     let taskId; try { taskId = currentTask(); } catch { /* none */ }
     if (taskId) out.taskId = taskId;
     if (agent) out.agent = agent;
-    if (focusText || readText) out.focus = readText || focusText; // a focus block is running: the pill says so, with the time left
+    if (focusText || readText || timerText) out.focus = readText || timerText || focusText; // a focus block is running: the pill says so, with the time left
     return out;
   };
   const get = () => compute();
@@ -63,6 +63,8 @@ export function createInteractionState(emit, { now = Date.now, setTimer = setTim
     focus(text) { focusText = String(text ?? '').slice(0, 40); refresh(false); },
     /** Read-to-me's label for the pill ("Reading 3 of 12"); it shows in the focus field ahead of a focus block's label. '' clears it. */
     reading(text) { readText = String(text ?? '').slice(0, 40); refresh(false); },
+    /** The nearest kitchen timer ("Pasta 8:59"), every second while one runs; '' clears it. */
+    timer(text) { timerText = String(text ?? '').slice(0, 40); refresh(false); },
     // Stop ends the current turn (thinking, tools, speech); background agents keep running, so `agent` stays until it reports done.
     stop() { thinking = false; speaking = false; tools.clear(); refresh(); },
     get,

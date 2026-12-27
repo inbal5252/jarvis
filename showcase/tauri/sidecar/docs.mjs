@@ -53,7 +53,13 @@ const nap = (ms) => new Promise((r) => setTimeout(r, ms));
  * open(url); look() -> { title }; clickBody() clicks into the page body; paste(text) -> { verdict, clip } (actions.pasteInto) or a string when it
  * was refused (private window, said no, too long...).
  */
-export async function writeInDocs({ text, url = DOCS_CREATE, open, look, clickBody, paste, sleep = nap, loadMs = 20_000, every = 500, afterClickMs = 400, userName = 'the user' }) {
+/** How often the text is in what was read back (its first 80 letters and digits, so quotes and line breaks don't matter). */
+export function timesIn(read, text) {
+  const flat = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), p = flat(text).slice(0, 80);
+  return p ? flat(read).split(p).length - 1 : 0;
+}
+// readBack() -> everything in the document (select all, copy, the clipboard put back), '' when nothing could be copied, null when it can't be tried.
+export async function writeInDocs({ text, url = DOCS_CREATE, open, look, clickBody, paste, readBack = null, sleep = nap, loadMs = 20_000, every = 500, afterClickMs = 400, userName = 'the user' }) {
   // The front window may already be a Google Doc (his thesis): the new page counts only once the title CHANGES, and for a new document
   // shows "Untitled document". Otherwise nothing is pasted.
   const before = String((await look().catch(() => null))?.title ?? '');
@@ -72,13 +78,25 @@ export async function writeInDocs({ text, url = DOCS_CREATE, open, look, clickBo
   if (!loaded) return { verdict: 'not_loaded', text: `The Google Docs page did not finish loading in ${Math.round(loadMs / 1000)} seconds (the window shows "${title.slice(0, 60)}"), so I wrote nothing and made no file. Say so; offer to try again.` };
   await clickBody();
   if (afterClickMs) await sleep(afterClickMs);
-  const r = await paste(text);
+  let r = await paste(text);
   if (typeof r === 'string') return { verdict: 'refused', text: `${r} Nothing was written to the document and no file was made.` };
   const where = 'the Google Doc';
+  // Docs draws its text, so nothing on the screen says whether it is there: he was told "I have typed it" over an empty page (22 Dec).
+  // So everything in the document is copied and read. Not there: once more, after the page had time to settle. It is only pasted again when it is known to be missing.
+  if (readBack && (r.verdict === 'unknown' || r.verdict === 'missing')) {
+    let got = await readBack().catch(() => null);
+    if (got != null && !timesIn(got, text)) {
+      await sleep(1500); await clickBody(); if (afterClickMs) await sleep(afterClickMs);
+      got = await readBack().catch(() => null);
+      if (got != null && !timesIn(got, text)) { const again = await paste(text); if (typeof again !== 'string') { r = again; got = await readBack().catch(() => null); } }
+    }
+    if (got != null) { const n = timesIn(got, text); r = { ...r, verdict: n === 1 ? 'landed' : n > 1 ? 'duplicated' : 'absent' }; }
+  }
   const body = {
     landed: ['verified', `Typed and verified in ${where}: I read the page back and the text is there.`],
     unknown: ['unverified', `Typed, not verified, in ${where}: I could not read the document back (Docs draws its text, so there is nothing to read). Ask ${userName} to look, or take_screenshot to check.`],
     missing: ['unverified', `Pasted into ${where}, but reading the page back does not show it, so it is typed, not verified. Ask ${userName} to look before saying it worked.`],
+    absent: ['failed', `The text is NOT in ${where}: I pasted it twice and read the whole document back, and it is not there. The document is open. Say plainly that it did not work; never say it was typed.`],
     duplicated: ['failed', `The text now shows in ${where} more than once: it landed twice. Do not paste it again; tell ${userName}, who can undo with cmd+z.`],
     title: ['failed', `The text went into the title of ${where}, not the body. Tell ${userName}; do not paste it again.`],
     failed: ['failed', String(r.clip || 'I could not use the clipboard, so nothing was pasted.')],

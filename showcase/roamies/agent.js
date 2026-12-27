@@ -394,11 +394,24 @@
       k.appear(entrance(), x, y);
     };
     const MAX_COLS = 38, MAX_LINES = 7, THINK_COLS = 28, THINK_LINES = 1, METER = 7;
-    // Bubble text: Martian Mono (0.7 em per letter), sized to the bubble's line grid.
+    // Bubble text: the system font. A column is a generous average letter; a line of wider letters is squeezed to fit.
     const fontPx = (t) => Math.round(CH * t * 0.64 * 2) / 2;
-    const colW = (t) => fontPx(t) * 0.7 + 0.35;
+    const colW = (t) => fontPx(t) * 0.58 + 0.35;
     const T = () => clamp(k.P * 0.42, 1.4, 2.4);
     const G = R.glass, { TEXT: TEXT_INK, ACC: TEXT_ACCENT } = G;
+    // Where each letter of a line starts (and where the line ends), measured in the font it is drawn with.
+    const colX = (ctx, s, fontFor, sty, start, max) => {
+      const xs = [0];
+      for (let j = 0, x = 0; j < s.length; ) {
+        const em = emojiAt(s, j), n = em ? em.n : 1;
+        ctx.font = fontFor(sty?.[start + j] ?? 0);
+        x += ctx.measureText(em ? em.cluster : s[j]).width;
+        for (let i = 1; i < n; i++) xs[j + i] = x;
+        xs[j + n] = x; j += n;
+      }
+      const k = Math.min(1, max / (xs[s.length] || 1));
+      return k < 1 ? xs.map((x) => x * k) : xs;
+    };
     // Padding inside a bubble. The thinking tag is slim, one line, with its three dots before the words.
     const DOTS_W = 24;
     const padX = (bb) => (bb.kind === 'thought' ? 13 : k.P * 3), padY = (bb) => (bb.kind === 'thought' ? 5 : k.P * 3);
@@ -763,12 +776,14 @@
           }
           continue;
         }
+        const xs = colX(tctx, line.s, fontFor, ph ? null : bb.sty, line.start, iw);
+        curFont = '';
         for (let j = 0; j < line.s.length; j++) {
           const idx = line.start + j;
           if (idx >= shown) break;
           if (line.s[j] === ' ') {
             // A link's underline runs on under the spaces between its words.
-            if (R.md && (bb.sty?.[idx] ?? 0) & R.md.LINK && (bb.sty?.[idx + 1] ?? 0) & R.md.LINK) { tctx.fillStyle = TEXT_ACCENT; tctx.fillRect(j * cw, cy + lh * 0.36, cw, Math.max(1, t * 0.4)); }
+            if (R.md && (bb.sty?.[idx] ?? 0) & R.md.LINK && (bb.sty?.[idx + 1] ?? 0) & R.md.LINK) { tctx.fillStyle = TEXT_ACCENT; tctx.fillRect(xs[j], cy + lh * 0.36, xs[j + 1] - xs[j], Math.max(1, t * 0.4)); }
             continue;
           }
           const em = emojiAt(line.s, j);
@@ -777,11 +792,11 @@
           // in place: a little hop per letter made the line being read shake while it streamed in.
           const st = ph ? 0 : bb.sty?.[idx] ?? 0, f = fontFor(st);
           if (f !== curFont) { tctx.font = f; curFont = f; }
-          const age = ph ? 9 : now - (bb.at[idx] ?? 0), x = j * cw + (em ? cw * 0.15 : 0), y = cy;
+          const age = ph ? 9 : now - (bb.at[idx] ?? 0), x = xs[j], y = cy;
           const marked = md && st & (md.CODE | md.LINK);
           tctx.fillStyle = age < 0.12 ? '#ffffff' : marked ? accent : ink;
           tctx.fillText(ch, x, y);
-          if (md && st & md.LINK) tctx.fillRect(x, cy + lh * 0.36, cw, Math.max(1, t * 0.4));
+          if (md && st & md.LINK) tctx.fillRect(x, cy + lh * 0.36, xs[j + (em ? em.n : 1)] - x, Math.max(1, t * 0.4));
           if (em) j += em.n - 1;
         }
       }
@@ -792,7 +807,7 @@
         if (bb.text) ({ li, col } = caretAt(bb.lines, bb.input.caret ?? bb.text.length));
         if (col >= bb.cols) col = bb.cols - 1;
         const cy = (li - s0) * lh;
-        if (cy > -1 && cy < ih) { tctx.fillStyle = css(HOT); tctx.fillRect(col * cw + 0.5, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7); }
+        if (cy > -1 && cy < ih) { tctx.fillStyle = css(HOT); tctx.fillRect((bb.text ? colX(tctx, bb.lines[li]?.s ?? '', fontFor, bb.sty, bb.lines[li]?.start ?? 0, iw)[col] ?? col * cw : 0) + 0.5, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7); }
       }
       // Clip to the frame as it is this instant: it may still be growing, or shrinking away on close.
       const cx1 = fr.x + fr.w - padX(bb) + 2, cy1 = fr.y + fr.h - padY(bb) - (bb.input?.listen ? (METER + 1) * P : 0) - footH(bb) + 2;

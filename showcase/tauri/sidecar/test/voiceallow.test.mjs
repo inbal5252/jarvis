@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createMcpTools } from '../mcp.mjs';
 import { checkMcpCall, isYes, migrateSafetyDefaults } from '../safety.mjs';
-import { createVoiceAsks, spokenVerdict } from '../voiceallow.mjs';
+import { createVoiceAsks, spokenVerdict, VOICE_ANSWER_MS } from '../voiceallow.mjs';
 
 // 1. Phrases: exact short approvals and denials only.
 for (const t of ['yes', 'Yes.', 'YES do it!', 'yes, do it', 'approve', 'Go ahead', 'go ahead.', 'allow it']) assert.equal(spokenVerdict(t), 'yes', t);
@@ -28,6 +28,15 @@ for (const t of ['', null, undefined, 'ok', 'sure', 'maybe', 'yes but first read
   assert.deepEqual(book.answer('yes'), { id: 'a2', verdict: 'yes' });
   assert.equal(got, 'a2:yes');
   assert.equal(book.answer('yes'), null, 'answered once: a second yes does nothing');
+}
+{ // Whether a yes would count right now: only one question, only a fresh one, and not once he was asked something else
+  let n = 0; const book = createVoiceAsks({ changed: () => { n++; } }), T = 1_000_000, got = []; assert.equal(book.waiting(T), false);
+  book.add('a1', (v) => got.push(v), true, null, T); assert.equal(n, 1); assert.equal(book.waiting(T + 1000), true); assert.equal(book.waiting(T + VOICE_ANSWER_MS + 1), false, 'an old question'); assert.equal(book.answer('yes', T + VOICE_ANSWER_MS + 1), null); assert.deepEqual(got, []);
+  book.add('a2', (v) => got.push(v), true, null, T); assert.equal(book.waiting(T), false, 'two at once: which one?'); book.drop('a2'); assert.equal(book.waiting(T), true);
+  { const b = createVoiceAsks(), out = []; b.add('m1', () => out.push('mission'), true, { cls: 'payment', spokenAt: null }, T); b.add('b1', () => out.push('command'), false, null, T); b.add('c1', (v) => out.push(v), true, null, T); assert.equal(b.dismiss(), 1); assert.deepEqual(out, [null], 'only the plain question he could have answered out loud, and it counts as no answer'); assert.equal(b.size, 2); }
+  book.spoil(); assert.equal(book.waiting(T), false); assert.equal(book.answer('yes', T), null, 'the yes was for another question'); assert.equal(book.size, 1, 'its buttons still work');
+  book.add('a3', (v) => got.push(v), false, null, T); book.drop('a1'); assert.equal(book.waiting(T), false, 'not one for the voice');
+  book.drop('a3'); book.add('a4', (v) => got.push(v), true, null, T); assert.deepEqual(book.answer('כן, תשלח', T), { id: 'a4', verdict: 'yes' }); assert.deepEqual(got, ['yes']); assert.equal(spokenVerdict('לא'), 'no'); assert.equal(spokenVerdict('כן אבל קודם תקריא'), null); assert.equal(spokenVerdict('yes, send it'), 'yes');
 }
 
 // 3. End to end through use_connection: a destructive tool still asks, and a spoken yes / no settles that prompt.
@@ -85,11 +94,16 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 // 5. Wiring in sidekick.mjs: only the voice helper's transcript answers, and it is consumed; the load uses the migration.
 {
   const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
-  // Two callers, both the user's own speech: the voice helper's transcript, and (mission approvals only) what Gemini Live heard from the mic.
-  assert.equal(side.split('voiceAsks.answer(').length - 1, 2, 'two callers of voiceAsks.answer');
-  assert.match(side, /function liveHeardHook\(heard\) \{[\s\S]*?if \(missions\.awaitingApproval\(\)\) voiceAsks\.answer\(h\);/, 'the Live caller answers only while a mission waits');
-  assert.match(side, /if \(liveOut\) liveHeardHook\(heardLive\);/, 'and only from the Live model\'s own heard text');
-  assert.match(side, /m\.type === 'voice' && m\.text\?\.trim\(\)\) \{[\s\S]*?if \(!m\.area && voiceAsks\.answer\(m\.text\)\) return;\s*onSpoken/, 'inside the voice handler, before the text becomes a request');
+  // Only the user's own speech answers: the voice helper's transcript, what Gemini Live heard in a take, and what it heard in an open conversation (his Mac's own voice is never sent there).
+  assert.equal(side.split('voiceAsks.answer(').length - 1, 5, 'five places, all his own words: the fifth is what he types in the chat of the panel');
+  assert.match(side, /function panelAsk\(\{ id, text, chat = false \}\) \{[\s\S]{0,500}?if \(voiceAsks\.answer\(text\)\)/);
+  assert.match(side, /!missions\.awaitingApproval\(\) && voiceAsks\.answer\(h\)\) \{ logLine\('asked_answer', \{ by: 'live' \}\); return 'quiet'; \}/, 'an ordinary question is answered by the take itself');
+  assert.match(side, /if \(e\.type === 'live_heard'\) \{ sinceAsk = [\s\S]{0,40}[\s\S]*?voiceAsks\.answer\(sinceAsk\)/, 'and in an open conversation by what he said since the question');
+  // While a question waits, the next take is written down here instead of going to the live voice as sound, and starting to talk does not throw the question away.
+  assert.match(side, /liveMicOn = \(\) => liveMicReady\(\) && \(openLine\.on \|\| !voiceAsks\.waiting\(\)\)/); assert.match(side, /if \(!voiceAsks\.waiting\(\)\) \{ voiceAsks\.dismiss\(\); interruptQuietly\('listening'\); \}/); assert.match(side, /if \(busy && voiceAsks\.waiting\(\)\) interruptQuietly\('listening'\); voiceAsks\.dismiss\(\);/, 'other words end what was running, and the question with it');
+  assert.match(side, /function liveHeardHook\(heard, early = false\) \{[\s\S]*?if \(!early && missions\.awaitingApproval\(\)\) voiceAsks\.answer\(h\);/, 'a mission is answered only after the turn');
+  assert.match(side, /if \(liveOut && !liveLocalDone\) liveHeardHook\(heardLive\);/, 'and only from the Live model\'s own heard text');
+  assert.match(side, /m\.type === 'voice' && m\.text\?\.trim\(\)\) \{[\s\S]*?if \(!m\.area && voiceAsks\.answer\(m\.text\)\) \{ logLine\('asked_answer', \{ by: 'voice' \}\); return; \}[^\n]*\n[^\n]*voiceAsks\.dismiss\(\);[^\n]*\n\s*onSpoken/, 'inside the voice handler, before the text becomes a request');
   assert.match(side, /const byVoice = !!opts\.always && !!opts\.choices && !onboarding;/, 'only always-ask prompts are voiceable');
   assert.match(side, /Say yes to allow it, or no to cancel/, 'the spoken line says how to approve');
   assert.match(side, /migrateSafetyDefaults\(saved\)/, 'loadConfig migrates the saved settings');

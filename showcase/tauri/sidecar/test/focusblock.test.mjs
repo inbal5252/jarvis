@@ -97,7 +97,7 @@ assert.match(early.line, /12 minutes/);
 assert.match(early.line, /nothing came in/i);
 assert.equal(q.end('early'), null, 'no block: nothing to end');
 // bounds
-q = mk(); assert.equal(q.start({ minutes: 1 }).minutes, 5); assert.equal(q.start({ minutes: 999 }).minutes, 240); assert.equal(q.start({ minutes: 'x' }).minutes, 25);
+q = mk(); assert.equal(q.start({ minutes: 0.5 }).minutes, 0.5); assert.equal(q.start({ minutes: 0.05 }).minutes, 0.25); assert.equal(q.start({ minutes: 999 }).minutes, 240); assert.equal(q.start({ minutes: 'x' }).minutes, 25);
 q.end('early');
 // the queue is bounded
 q.start({ minutes: 30 }); for (let i = 0; i < 200; i++) q.hold({ kind: 'agent', id: `a${i}` });
@@ -204,3 +204,6 @@ assert.deepEqual(rang.map((c) => c.id), [vip.id]);
 assert.deepEqual(store.dueReminders(base).map((c) => c.id), [plain.id], 'the plain one is still due after the block');
 assert.deepEqual((await store.takeDueReminders(base)).map((c) => c.id), [plain.id]);
 console.log('focusblock ok');
+
+// 25 December: "focus for 30 seconds" was turned into five minutes.
+assert.equal(parseDuration('30 seconds'), 0.5); assert.equal(parseDuration('thirty seconds'), 0.5); assert.equal(parseDuration('45 minutes'), 45);

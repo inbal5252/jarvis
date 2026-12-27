@@ -25,7 +25,7 @@ assert.equal(distraction({ app: 'Chrome', title: 'Play', url: 'https://www.chess
 const t0 = 1_000_000;
 const b = startBlock(45, ' the slides ', t0);
 assert.equal(b.minutes, 45); assert.equal(b.task, 'the slides'); assert.equal(b.until, t0 + 45 * 60_000);
-assert.equal(startBlock(1).minutes, 5, 'at least 5 minutes');
+assert.equal(startBlock(1).minutes, 1, 'one minute is one minute'); assert.equal(startBlock(0.5).minutes, 0.5, '30 seconds (25 December: it became 5 minutes)'); assert.equal(startBlock(0.01).minutes, 0.25, 'at least 15 seconds');
 assert.equal(startBlock(999).minutes, 240, 'at most 4 hours');
 assert.equal(startBlock('x').minutes, 25, 'unreadable: 25');
 

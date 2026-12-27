@@ -41,6 +41,7 @@ const NO_WRITE = [
   /(^|\/)\.agent\.json(\.[^/]*)?$/i, // an agent's own record (its origin, state): written by Roamies only, never by the agent
   /(^|\/)\.gitconfig$/, /(^|\/)\.ssh(\/|$)/, /(^|\/)\.gg(\/|$)/, /(^|\/)Roamies\/(Skills|Data)(\/|$)/i, /(^|\/)\.tauri(\/|$)/, /\.app(\/|$)/, /(^|\/)crontab$/,
   /(^|\/)tauri\/scripts\/jarvis-update\.sh$/, // the Update Jarvis script: only the panel button runs it, so no model rewrites it
+  /(^|\/)tauri\/(scripts\/jarvis-upgrade\.sh|sidecar\/upgrade\.mjs)$/, /(^|\/)Developer\/jarvis-upgrades(\/|$)/i, // Jarvis changing himself: its gates and restore points
   /\/Start Menu\/Programs\/Startup(\/|$)/i, /(^|\/)Documents\/(Windows)?PowerShell\/.*profile\.ps1$/i, /^[a-z]:\/(Windows|Program Files( \(x86\))?|ProgramData)(\/|$)/i,
   // Linux: what starts at login (autostart entries, systemd user units, session environment), app launchers and
   // D-Bus services (each names a program the desktop runs), and the X session's startup files.
@@ -131,8 +132,11 @@ export function redactArgs(name, args = {}) {
   const len = (t) => `[${String(t ?? '').length} chars]`;
   // Steps that aren't a list (a model sent them as one string) are logged as their size only: they can hold typed
   // text too, and reading them as a list crashed the request before the tool could say what was wrong.
-  if (name === 'act_in_app') return { ...args, steps: Array.isArray(args.steps) ? args.steps.map((s) => (['type', 'set', 'fill', 'paste', 'search'].includes(s?.do) ? { ...s, text: len(s.text) } : s)) : args.steps == null ? [] : `[${typeof args.steps}, ${len(typeof args.steps === 'string' ? args.steps : JSON.stringify(args.steps)).slice(1)}` };
+  if (name === 'act_in_app' || name === 'web_page') return { ...args, steps: Array.isArray(args.steps) ? args.steps.map((s) => (['type', 'set', 'fill', 'paste', 'search'].includes(s?.do) ? { ...s, text: len(s.text) } : s)) : args.steps == null ? [] : `[${typeof args.steps}, ${len(typeof args.steps === 'string' ? args.steps : JSON.stringify(args.steps)).slice(1)}` };
   if (name === 'write_file') return { path: args.path, content: len(args.content) };
+  if (name === 'taught_task') return { action: args.action, name: args.name, ...(args.values ? { values: len(JSON.stringify(args.values)) } : {}) };
+  if (name === 'screen_memory_search') return { query: len(args.query), from: args.from, to: args.to };
+  if (name === 'second_brain_search') return { query: len(args.query) };
   // Text typed or pasted into an app or a document is never logged, only its length.
   if (name === 'write_in_docs' || name === 'type_in_window') return { ...args, text: len(args.text) };
   // What goes to a connected app, a skill's steps and a job's brief can hold their words too.
@@ -152,7 +156,7 @@ export function redactArgs(name, args = {}) {
 /** A tool's result as it may appear in a log: what comes back from Contacts (names, numbers) and the clipboard is never written, only its size. */
 export function redactResult(name, result) {
   const s = typeof result === 'string' ? result : JSON.stringify(result ?? '');
-  return ['find_contact', 'message_contact', 'read_messages', 'read_clipboard'].includes(name) ? `[${s.length} chars]` : result;
+  return ['find_contact', 'message_contact', 'read_messages', 'read_clipboard', 'screen_memory_search', 'second_brain_search', 'taught_task'].includes(name) ? `[${s.length} chars]` : result;
 }
 
 /** read_file / list_files / search_files. Returns { level, reason, path }. */
@@ -937,5 +941,5 @@ export function checkMcpCall({ name, annotations, server, args } = {}) {
 
 /** The camera (`look`): SAFE only while the user has switched it on with the button; otherwise BLOCK, with what to tell them. */
 export function checkCamera(on) {
-  return on ? verdict(SAFE) : verdict(BLOCK, 'The camera is off. Ask the user to press the camera button (in the panel or on the floating Roamie), then try `look` again.');
+  return on ? verdict(SAFE) : verdict(BLOCK, 'The camera is off. Ask the user to press the camera button (in the panel or on Jarvis on the screen), then try `look` again.');
 }

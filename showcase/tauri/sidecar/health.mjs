@@ -66,7 +66,7 @@ export function checkHealth(input = {}) {
       if (c.state === 'needs-login') add('connection', name, 'warn', `${name} needs you to sign in`, `Open the Abilities page, go to Connections and sign in to ${safe(name, 40)}.`);
       else if (c.state === 'needs-key') add('connection', name, 'warn', `${name} needs a key${c.error ? ` (${safe(c.error, 80)})` : ''}`, `Open the Abilities page, go to Connections and add the key for ${safe(name, 40)}.`);
       else if (c.state === 'error') add('connection', name, 'down', `${name} is not working${c.error ? `: ${safe(c.error, 100)}` : ''}`, 'Open the Abilities page, go to Connections and check it, or remove it and add it again.');
-      else if (c.state === 'connected' && num(c.toolCount) === 0) add('tools', name, 'warn', `${name} is connected but offers no tools`, 'Check it in the Abilities page, Connections tab, or restart Roamies.');
+      else if (c.state === 'connected' && num(c.toolCount) === 0) add('tools', name, 'warn', `${name} is connected but offers no tools`, 'Check it in the Abilities page, Connections tab, or restart Jarvis.');
       else add('connection', name, 'ok', `${name} is ${c.state === 'connected' ? 'connected' : 'starting up'}`);
     }
   });
@@ -90,7 +90,7 @@ export function checkHealth(input = {}) {
   each('tasks', () => {
     const r = recentErrors && typeof recentErrors === 'object' ? recentErrors : {};
     const failed = num(r.failed), stale = num(r.stale);
-    if (failed >= HEALTH.manyFailed) add('tasks', 'Recent tasks', 'warn', `${failed} of my last ${num(r.checked) || HEALTH.recentTasks} tasks failed in the past day`, 'Open Task History in the panel to see what went wrong, or send a diagnostics file.');
+    if (failed >= HEALTH.manyFailed) add('tasks', 'Recent tasks', 'warn', `${failed} of my last ${num(r.checked) || HEALTH.recentTasks} tasks failed in the past day`, 'Open Activity in the panel to see what went wrong, or send a diagnostics file.');
     if (stale > 0) add('tasks', 'Old unfinished tasks', 'warn', `${plural(stale, 'task')} look${stale === 1 ? 's' : ''} stuck from earlier and will be closed automatically`, 'Nothing to do; they are closed on the next sweep.');
   });
 

@@ -2,6 +2,7 @@
 // what is still open and waiting for a yes, deadlines due within three days, and the notes captured today. Plain rules and fixed sentences: no model
 // call, and everything it reads (task titles, event names, notes) is data that is only quoted, clipped. "Wrap up my day" is answered now by a
 // local phrase route and is never turned into a reminder or a job; the timed one (default 21:00) goes out through the proactive notification path.
+import { didPhrases, failLine, failedNote, joinDid } from './didlines.mjs';
 export const DEFAULT_WRAP_TIME = '21:00';
 export const CATCH_UP_MS = 3 * 36e5, SOON_DAYS = 3;
 const DAY = 24 * 36e5;
@@ -46,7 +47,7 @@ const dayName = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'sho
 const n = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
 
 /**
- * ctx: { now, name, tasks: [{id, instruction, status, startedAt, source}], calendar: { state: 'ok'|'none'|'error', events }, open: [text], held: [text],
+ * ctx: { now, name, failures: [{what, why}], tasks: [{id, instruction, status, startedAt, source, result, events}], calendar: { state: 'ok'|'none'|'error', events }, open: [text], held: [text],
  *        deadlines: [{id, title, due, status, amount?}], notes: [{text, at}] } → { text, parts: [string] }
  */
 export function buildWrapUp(ctx = {}) {
@@ -54,19 +55,21 @@ export function buildWrapUp(ctx = {}) {
   const parts = [];
   const todays = (ctx.tasks ?? []).filter((t) => Number.isFinite(t.startedAt) && t.startedAt >= midnight && t.startedAt <= now + 36e5);
   const mine = todays.filter((t) => t.source !== 'scheduled'), ran = todays.filter((t) => t.source === 'scheduled');
-  const done = mine.filter((t) => t.status === 'done'), bad = mine.filter((t) => t.status === 'failed' || t.status === 'stopped');
   const open = (ctx.open ?? []).filter(Boolean), held = (ctx.held ?? []).filter(Boolean);
   const soon = (ctx.deadlines ?? []).filter((x) => x.status === 'open' && Number.isFinite(x.due) && x.due <= midnight + (SOON_DAYS + 1) * DAY).sort((a, b) => a.due - b.due);
   const notes = (ctx.notes ?? []).filter((x) => Number.isFinite(x.at) && x.at >= midnight);
 
-  if (done.length) parts.push(`${n(done.length, 'task')} finished today: ${done.slice(0, 2).map((t) => clip(t.instruction)).join('; ')}${done.length > 2 ? `; and ${done.length - 2} more` : ''}.`);
-  if (bad.length) parts.push(`${bad.length} did not finish.`);
+  // What failed comes first: the phone's notification shows only the start.
+  const oops = [...new Set([...mine.map(failLine), ...(ctx.failures ?? []).filter((x) => x.what).map(failedNote)].filter(Boolean))];
+  if (oops.length) parts.push(`${oops.slice(0, 4).join(' ')}${oops.length > 4 ? ` ${oops.length - 4} more did not work.` : ''}`);
+  const did = joinDid([...mine].sort((a, b) => a.startedAt - b.startedAt).flatMap((t) => didPhrases(t, now)));
+  if (did) parts.push(did);
   if (ran.filter((t) => t.status === 'done').length) parts.push(`${n(ran.filter((t) => t.status === 'done').length, 'scheduled run')} also finished.`);
   if (held.length) parts.push(`${n(held.length, 'approval')} waiting for you.`);
   if (open.length) parts.push(`Still open: ${open.slice(0, 2).map((x) => clip(x, 90)).join(' ')}`);
   if (soon.length) parts.push(`Due soon: ${soon.slice(0, 3).map((x) => `${clip(x.title, 40)} ${x.due < midnight ? 'was due' : 'on'} ${dayName(x.due)}${x.amount ? ` (${clip(x.amount, 20)})` : ''}`).join('; ')}.`);
   if (notes.length) parts.push(`${n(notes.length, 'note')} captured today.`);
-  if (!parts.length) parts.push('A quiet day: nothing finished and nothing waiting.');
+  if (!parts.length) parts.push('A quiet day: nothing to report and nothing waiting.');
 
   const cal = ctx.calendar ?? { state: 'none' };
   if (cal.state === 'ok') {

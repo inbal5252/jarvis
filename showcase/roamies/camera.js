@@ -18,9 +18,9 @@
   if (!owner) return;
 
   const css = `
-.cam-btn { position: fixed; right: 14px; bottom: 14px; z-index: 6; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
-  border: 1px solid var(--roam-edge); border-radius: var(--roam-radius); background: var(--roam-panel); color: var(--roam-muted);
-  font: 500 11px/1 var(--roam-mono); cursor: pointer; opacity: .55; transition: opacity .14s; }
+.cam-btn { position: fixed; right: 14px; bottom: 14px; z-index: 6; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px;
+  border: 1px solid var(--roam-edge); border-radius: 999px; background: var(--roam-panel); color: var(--roam-ink);
+  font: 500 12px/1 var(--roam-mono); cursor: pointer; opacity: .7; transition: opacity .14s; }
 .cam-btn:hover, .cam-btn:focus-visible, .cam-btn.on { opacity: 1; }
 .cam-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .cam-btn.on { color: #ff6b6b; border-color: #ff6b6b; }
@@ -29,10 +29,10 @@
 @keyframes cam-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .cam-btn .cam-dot { animation: none; } }
 .cam-pv { position: fixed; z-index: 6; display: none; width: var(--pv-w, 320px); aspect-ratio: 16 / 9; overflow: hidden; pointer-events: none;
-  border: 1px solid var(--roam-edge); border-radius: 16px; background: #000; box-shadow: 0 8px 28px rgba(0,0,0,.4); }
+  border: 1px solid var(--roam-edge); border-radius: 18px; background: #000; box-shadow: 0 8px 28px rgba(0,0,0,.4); }
 .cam-pv.on { display: block; }
 .cam-pv.bottom-left { left: 14px; bottom: 14px; } .cam-pv.top-left { left: 14px; top: 14px; } .cam-pv.top-right { right: 14px; top: 14px; }
-.cam-pv.bottom-right { right: 14px; bottom: 86px; } /* above the camera button and the guide pill */
+.cam-pv.bottom-right { right: 14px; bottom: 94px; } /* above the camera button and the guide pill */
 .cam-pv video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block; }
 .cam-pv .pv-live { position: absolute; left: 12px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 6px #ff3b30; animation: cam-pulse 1.6s ease-in-out infinite; }
 .cam-pv .pv-tag { position: absolute; left: 10px; bottom: 10px; padding: 4px 8px; border-radius: 999px; font: 500 10px/1 var(--roam-mono); color: #fff; opacity: 0;

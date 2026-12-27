@@ -86,7 +86,7 @@ export function endLine(state, userName = 'the user') {
   const interrupted = /roamies closed/i.test(String(st.stopReason ?? ''));
   if (interrupted) {
     const n = st.steps?.total ? ` It had finished ${st.steps.done ?? 0} of ${st.steps.total} steps.` : '';
-    return `${userName}, the mission "${what}" stopped when Roamies closed, so it did not finish.${n} Ask me to start it again if you still want it.`;
+    return `${userName}, the mission "${what}" stopped when Jarvis closed, so it did not finish.${n} Ask me to start it again if you still want it.`;
   }
   const status = END_WORDS[st.status] ? st.status : 'failed';
   const why = clip(st.outcome?.summary ?? st.stopReason ?? '', 200);

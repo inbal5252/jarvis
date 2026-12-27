@@ -5,6 +5,7 @@ import {
   DEFAULT_LOCAL_ENDPOINTS, LOCAL_API_KEY_PLACEHOLDER, clearRuntimeModels, getModel, localAuthStorageKey, parseLocalModelId, probeEndpoint,
   registerRuntimeModels, toModelInfo,
 } from '@kenkaiiii/gg-core';
+import { isHosted, isNvidia, nvidiaModel } from './hosted.mjs';
 
 export const OLLAMA = DEFAULT_LOCAL_ENDPOINTS.find((e) => e.id === 'ollama');
 export const OLLAMA_KEY = localAuthStorageKey(OLLAMA.id);
@@ -23,11 +24,14 @@ export const withWindow = (info, contextWindow) => ({ ...info, contextWindow, ma
 /** Models that use tools, seeing images or not: those that don't can still be subagents. `windows`: measured contexts by id. */
 export const toolModels = (probes, windows = new Map()) => probes.filter((p) => p.reachable).flatMap((p) => p.models
   .filter((m) => m.supportsTools)
+  .filter((m) => !isNvidia(p.endpoint.baseUrl) || nvidiaModel(m.rawId).chat)
   .map((m) => {
-    const info = toModelInfo(m, p.endpoint);
+    const info = toModelInfo(m, p.endpoint), known = isNvidia(p.endpoint.baseUrl) ? nvidiaModel(m.rawId) : null;
+    if (known?.images) info.supportsImages = true;
     if (!info.supportsThinking && p.endpoint.custom && p.endpoint.thinkingModels?.includes(info.id)) {
       info.supportsThinking = info.thinkingOverride = true;
     }
+    if (known?.contextWindow) return { ...info, contextWindow: known.contextWindow, maxOutputTokens: known.maxOutputTokens };
     if (m.contextWindowKnown) return info;
     if (windows.has(info.id)) return withWindow(info, windows.get(info.id));
     return p.endpoint.custom ? withWindow(info, MIN_CONTEXT) : info;
@@ -105,7 +109,7 @@ export const forgetLocal = (id) => clearRuntimeModels(onServer(id));
  */
 export async function connectLocal(auth, server, { save = false, apiKey, windows, probe = probeEndpoint } = {}) {
   const key = apiKey || await storedKey(auth, server.id);
-  const p = await probe(key ? { ...server, apiKey: key } : server, { timeoutMs: 1500 });
+  const p = await probe(key ? { ...server, apiKey: key } : server, { timeoutMs: isHosted(server.baseUrl) ? 10_000 : 1500 });
   if (!p.reachable) return { ok: false, reason: p.reason ?? 'not running', models: [], all: 0 };
   const usable = toolModels([p], windows), models = usable.filter((m) => m.supportsImages);
   clearRuntimeModels(onServer(server.id));

@@ -30,7 +30,7 @@ const { rig, mkPhone, newCtx, SKIP, wait } = await import('./phonegate2-rig.mjs'
   assert.match(sk, /phoneGate\.guard\(t, [^\n]*\)/);
   assert.match(sk, /t\.name === 'schedule_task'/, 'schedule_task needs the code from a phone turn');
   assert.match(sk, /phoneOK: \(/, 'agents ask the gate before answering or steering');
-  assert.match(sk, /unattended: turnByApp \|\| phoneGate\.suspicious\(\)/, 'instinct is held on suspicious(), not on the raw context');
+  assert.match(sk, /unattended: turnByApp \|\| \(phoneGate\.suspicious\(\) && !phone\)/, 'held on suspicious(), except in his own phone turn, where his Allow button is');
   assert.match(sk, /function scheduleJobs\(\) \{ phoneGate\.detach\(/, 'scheduleJobs re-arms outside the phone context');
   assert.match(sk, /function scheduleReminders\(\) \{ phoneGate\.detach\(/, 'scheduleReminders too');
 }

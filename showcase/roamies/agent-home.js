@@ -48,7 +48,7 @@
 
   const css = `
 .ah-col { position: fixed; left: 0; top: 0; z-index: 5; width: 300px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; will-change: transform; }
-.ah, .ahs { --ink: var(--roam-ink); --ink-2: #b4d8d1; --ink-3: var(--roam-muted); --accent: var(--roam-mint); --line-hi: var(--roam-edge); --note: #e9a196;
+.ah, .ahs { --ink: var(--roam-ink); --ink-2: #c9d1d8; --ink-3: var(--roam-muted); --accent: var(--roam-mint); --line-hi: var(--roam-edge); --note: #e9a196;
   --s: 2px; --ease: cubic-bezier(.2, .8, .2, 1);
   border: 1px solid var(--roam-edge); border-radius: var(--roam-radius); box-shadow: 0 5px 16px rgba(0,0,0,.24);
   pointer-events: auto; cursor: default; box-sizing: border-box; padding: 1px; background: var(--roam-panel); color: var(--roam-ink);
@@ -61,7 +61,7 @@
 .ah.on { opacity: 1; transition-duration: .22s; animation: ah-unfold .22s var(--ease); }
 @keyframes ah-unfold { from { transform: scale(.9); } }
 .ah.gone { display: none; }
-.ah-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px 8px 14px; border-bottom: 1px solid #12302e; cursor: grab; touch-action: none; user-select: none; }
+.ah-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px 8px 14px; border-bottom: 1px solid #232b33; cursor: grab; touch-action: none; user-select: none; }
 .ah.drag .ah-head { cursor: grabbing; }
 .ah-dot { width: 6px; height: 6px; flex: none; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 .ah-count { flex: 1; min-height: 1.3em; font-size: 11px; line-height: 1.3; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
@@ -83,19 +83,20 @@
 .ah-row[data-state="failed"] .ah-status, .ah-row[data-state="retrying"] .ah-status { color: var(--note); }
 /* A click on the status opens it: the whole text wraps (a failed row starts open), with a Copy chip under it. */
 .ah-status { cursor: pointer; }
-.ah-row.open .ah-status { white-space: normal; overflow: auto; overflow-wrap: anywhere; text-overflow: clip; max-height: 6.2em; user-select: text; }
-.ah-copy { display: none; align-self: flex-start; margin-top: 4px; height: 20px; padding: 0 8px; font-size: 10.5px; }
-.ah-row.open .ah-copy { display: inline-grid; }
+.ah-row.open .ah-status { white-space: normal; overflow: auto; overflow-wrap: anywhere; text-overflow: clip; max-height: 9.45em; user-select: text; }
+/* Both names in the rule: .ah-chip further down shows itself, and one name alone put Copy on every row. */
+.ah-chip.ah-copy { display: none; align-self: flex-start; margin-top: 4px; height: 20px; padding: 0 8px; font-size: 10.5px; }
+.ah-row.open .ah-chip.ah-copy { display: inline-grid; }
 .ah-x, .ahs-x { all: unset; border-radius: var(--roam-radius); box-sizing: border-box; width: 26px; height: 26px; display: grid; place-items: center; color: var(--ink-3); cursor: pointer; flex: none; transition: color .12s var(--ease), background-color .12s var(--ease); }
-.ah-x:hover, .ahs-x:hover { color: var(--ink); background: #0d2a2a; }
-.ah-x:active, .ahs-x:active { color: var(--ink); background: #12302e; }
+.ah-x:hover, .ahs-x:hover { color: var(--ink); background: #262e36; }
+.ah-x:active, .ahs-x:active { color: var(--ink); background: #232b33; }
 .ah-x:focus-visible, .ahs-x:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ah-x:disabled { color: var(--line-hi); background: transparent; cursor: default; }
 /* Stop asks first, in the same spot (like the panel's X buttons): pressed, it turns into Confirm for 4 s. */
 .ah-x { min-width: 26px; width: auto; }
 .ah-x > .yes { display: none; }
-.ah-x[aria-pressed="true"] { padding: 0 8px; background: #ffb4a8; color: #032722; font: 700 11px/1.25 var(--roam-mono); animation: ah-arm 600ms steps(2, end) 2; }
-.ah-x[aria-pressed="true"]:hover { background: #ffcbc2; color: #032722; }
+.ah-x[aria-pressed="true"] { padding: 0 8px; background: #ffb4a8; color: #0b1f1e; font: 700 11px/1.25 var(--roam-mono); animation: ah-arm 600ms steps(2, end) 2; }
+.ah-x[aria-pressed="true"]:hover { background: #ffcbc2; color: #0b1f1e; }
 .ah-x[aria-pressed="true"] > .no { display: none; }
 .ah-x[aria-pressed="true"] > .yes { display: inline; }
 @keyframes ah-arm { 50% { background: #ff8a78; } }
@@ -112,14 +113,14 @@
 .ah-chip, .ahs-chip { all: unset; box-sizing: border-box; height: 26px; padding: 0 11px; display: inline-grid; place-items: center; cursor: pointer;
   font: 700 11px/1.25 var(--roam-mono); white-space: nowrap;
   border-radius: var(--roam-radius);
-  background: #0b2224; color: var(--ink); box-shadow: inset 0 0 0 1px var(--roam-edge); transition: background-color .12s var(--ease), color .12s var(--ease); }
+  background: #222930; color: var(--ink); box-shadow: inset 0 0 0 1px var(--roam-edge); transition: background-color .12s var(--ease), color .12s var(--ease); }
 .ah-chip:hover, .ahs-chip:hover { background: #12393a; color: var(--ink); }
 .ah-chip:active, .ahs-chip:active { background: #164446; color: var(--ink); }
-.ah-chip.yes { background: var(--accent); color: #032722; box-shadow: none; }
-.ah-chip.yes:hover { background: #a6ffeb; color: #032722; }
-.ah-chip.yes:active { background: #5fe0c6; color: #032722; }
-.ah-chip:focus-visible, .ahs-chip:focus-visible { outline: 2px solid #e6fffa; outline-offset: 2px; clip-path: none; }
-.ah-chip:disabled, .ahs-chip:disabled { background: #0b2224; color: var(--ink-3); box-shadow: inset 0 0 0 1.5px var(--line-hi); cursor: default; }
+.ah-chip.yes { background: var(--accent); color: #0b1f1e; box-shadow: none; }
+.ah-chip.yes:hover { background: #9ae5e0; color: #0b1f1e; }
+.ah-chip.yes:active { background: #5fe0c6; color: #0b1f1e; }
+.ah-chip:focus-visible, .ahs-chip:focus-visible { outline: 2px solid #eafaf9; outline-offset: 2px; clip-path: none; }
+.ah-chip:disabled, .ahs-chip:disabled { background: #222930; color: var(--ink-3); box-shadow: inset 0 0 0 1.5px var(--line-hi); cursor: default; }
 /* The made shelf: what one agent made, until it's closed. */
 .ahs { opacity: 0; transition: opacity .26s ease-out; }
 .ahs.on { opacity: 1; transition-duration: .22s; animation: ahs-in .22s var(--ease); }
@@ -127,14 +128,17 @@
 .ahs-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 4px 10px; }
 .ahs-mini { width: 24px; height: 24px; flex: none; display: block; }
 .ahs-title { flex: 1; min-width: 0; font-size: 13px; line-height: 1.35; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ahs-out, .ahs-need { margin: 2px 0 0; padding: 0 14px; font-size: 11px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ahs-out, .ahs-need { margin: 2px 0 0; padding: 0 14px; font-size: 11px; line-height: 1.45; }
+/* Whole sentences, not one cut line: "Needs you: …" is no use when what it needs is the part cut off. */
+.ahs-out, .ahs-need { overflow-wrap: anywhere; }
+.ahs-need { margin-top: 5px; }
 .ahs-out { color: var(--ink-2); }
 .ahs-need { color: var(--note); }
 .ahs-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 10px 8px 6px; }
 .ahs-tile { all: unset; box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 2px 6px; cursor: pointer;
   background: transparent; color: var(--ink-2); transition: background-color .12s var(--ease), color .12s var(--ease); }
-.ahs-tile:hover { background: #0d2a2a; color: var(--ink); }
-.ahs-tile:active { background: #12302e; color: var(--ink); }
+.ahs-tile:hover { background: #262e36; color: var(--ink); }
+.ahs-tile:active { background: #232b33; color: var(--ink); }
 .ahs-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ahs-tile:disabled { color: var(--ink-3); cursor: default; }
 .ahs-tile svg { width: 36px; height: 36px; display: block; }
@@ -243,7 +247,7 @@
   };
   const fitNames = (root) => { for (const n of root.querySelectorAll('.ahs-name[data-name]')) fitName(n); };
   const refit = () => { for (const s of shelves) fitNames(s.el); };
-  document.fonts?.load('400 11px "Martian Mono"').then(refit, () => {});
+  document.fonts?.ready?.then(refit, () => {});
   document.fonts?.addEventListener?.('loadingdone', refit);
   const activeMissions = new Set(), retired = new Set();
   const disp = (a) => R.agentDisplayState(a, activeMissions);

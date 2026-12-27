@@ -860,6 +860,101 @@ fn panel_zoom(dpr: f64, screen: f64) -> f64 {
     (dpr / screen).clamp(1.0, 3.0)
 }
 
+/// The dashboard as a full window (the panel's grow button, or "dashboard full screen"): bigger, movable and resizable, behind
+/// other windows when he clicks them, and it stays open when it loses focus. Off: the small panel under the icon, as before.
+static PANEL_FULL: AtomicBool = AtomicBool::new(false);
+/// Where he left the full window: x, y, width, height in pixels, and that screen's scale.
+static PANEL_FULL_AT: Mutex<Option<(f64, f64, f64, f64, f64)>> = Mutex::new(None);
+/// The Mac's own glass behind the panel: 0 none (Classic, or "Solid"), 1 clear, 2 regular. The sidecar says which.
+static PANEL_GLASS: AtomicU8 = AtomicU8::new(0);
+
+fn size_panel(app: &AppHandle, full: bool) {
+    let changed = PANEL_FULL.swap(full, Ordering::SeqCst) != full;
+    let Some(w) = app.get_webview_window(PANEL_LABEL) else { return };
+    dress_panel(&w, full);
+    if changed && w.is_visible().unwrap_or(false) {
+        let rect = *PANEL_FROM.lock().unwrap();
+        PANEL_FROM_BOTTOM.store(place_panel(app, &w, rect), Ordering::SeqCst);
+        let _ = w.set_focus();
+    }
+}
+
+fn dress_panel(w: &WebviewWindow, full: bool) {
+    let _ = w.set_resizable(full);
+    let _ = w.set_min_size(full.then(|| tauri::LogicalSize::new(420.0, 560.0)));
+    let _ = w.set_always_on_top(!full);
+    // Back to the small panel: over full-screen apps again, as when it was made.
+    #[cfg(target_os = "macos")]
+    if !full {
+        over_fullscreen(w);
+    }
+}
+
+/// Puts macOS's real Liquid Glass (macOS 26 and later; the older blur before that) under the page, or takes it away. The page
+/// itself draws a thin dark layer on top (dash.css), so the desktop shines through softly and the words stay readable.
+#[cfg(target_os = "macos")]
+fn glass_panel(w: &WebviewWindow) {
+    use tauri::window::{Color, Effect, EffectState, EffectsBuilder};
+    let kind = PANEL_GLASS.load(Ordering::SeqCst);
+    let fx = (kind > 0).then(|| {
+        EffectsBuilder::new()
+            .effect(if kind == 1 { Effect::LiquidGlassClear } else { Effect::LiquidGlassRegular })
+            .effect(Effect::HudWindow)
+            .state(EffectState::Active)
+            .radius(22.0)
+            .color(Color(10, 13, 17, if kind == 1 { 90 } else { 120 }))
+            .build()
+    });
+    if let Err(e) = w.set_effects(fx) {
+        eprintln!("panel glass: {e}");
+    }
+    // Dark glass whatever the Mac's appearance is: the words on it are light.
+    let Ok(p) = w.ns_window() else { return };
+    let p = p as usize;
+    let _ = w.run_on_main_thread(move || unsafe {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        let (Some(text), Some(look)) = (AnyClass::get(c"NSString"), AnyClass::get(c"NSAppearance")) else { return };
+        let name: *mut AnyObject = msg_send![text, stringWithUTF8String: c"NSAppearanceNameDarkAqua".as_ptr()];
+        let dark: *mut AnyObject = msg_send![look, appearanceNamed: name];
+        let _: () = msg_send![p as *mut AnyObject, setAppearance: dark];
+    });
+}
+#[cfg(not(target_os = "macos"))]
+fn glass_panel(_w: &WebviewWindow) {}
+
+/// The full window where he left it, or the middle of the screen it is on.
+fn place_full(app: &AppHandle, w: &WebviewWindow) {
+    let kept = *PANEL_FULL_AT.lock().unwrap();
+    if let Some((x, y, fw, fh, s)) = kept {
+        let on_screen = app.available_monitors().unwrap_or_default().iter().any(|m| {
+            let (p, z) = (m.position(), m.size());
+            x + fw / 2.0 >= p.x as f64 && x + fw / 2.0 <= p.x as f64 + z.width as f64 && y + 20.0 >= p.y as f64 && y + 20.0 <= p.y as f64 + z.height as f64
+        });
+        if on_screen {
+            set_panel_size(w, fw, fh, s);
+            set_panel_position(w, x, y, s);
+            return;
+        }
+    }
+    let Some(m) = w.current_monitor().ok().flatten().or_else(|| app.primary_monitor().ok().flatten()) else { return };
+    let (s, wa) = (m.scale_factor(), m.work_area());
+    let (aw, ah) = (wa.size.width as f64, wa.size.height as f64);
+    let (fw, fh) = ((aw * 0.92).min(1100.0 * s), (ah * 0.92).min(760.0 * s));
+    set_panel_size(w, fw, fh, s);
+    set_panel_position(w, wa.position.x as f64 + (aw - fw) / 2.0, wa.position.y as f64 + (ah - fh) / 2.0, s);
+}
+
+/// Remembers where the full window is, while it is one.
+fn keep_full(w: &WebviewWindow) {
+    if !PANEL_FULL.load(Ordering::SeqCst) || !w.is_visible().unwrap_or(false) {
+        return;
+    }
+    if let (Ok(p), Ok(z), Ok(s)) = (w.outer_position(), w.outer_size(), w.scale_factor()) {
+        *PANEL_FULL_AT.lock().unwrap() = Some((p.x as f64, p.y as f64, z.width as f64, z.height as f64, s));
+    }
+}
+
 /// Plays the panel's close animation, then hides it (unless it was opened again meanwhile). why: what closed it,
 /// for the log (blur, icon, esc, panel).
 pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
@@ -892,6 +987,12 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
         if w.is_visible().unwrap_or(false) {
             // On its way out: a toggle lets it go, an open brings it back.
             let closing = PANEL_CLOSING.load(Ordering::SeqCst);
+            // A full window can be behind others: the icon (or "show my dashboard") brings it forward before it closes it.
+            if !closing && PANEL_FULL.load(Ordering::SeqCst) && !w.is_focused().unwrap_or(true) {
+                let _ = w.set_focus();
+                activate_window(app, PANEL_LABEL);
+                return;
+            }
             if toggle || !closing {
                 if toggle && !closing {
                     hide_panel(app, "icon");
@@ -933,13 +1034,22 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
                 Ok(w) => {
                     #[cfg(target_os = "macos")]
                     over_fullscreen(&w);
+                    if PANEL_GLASS.load(Ordering::SeqCst) > 0 {
+                        glass_panel(&w);
+                    }
                     let app2 = app.clone();
-                    w.on_window_event(move |e| {
-                        if let tauri::WindowEvent::Focused(false) = e {
+                    let w2 = w.clone();
+                    w.on_window_event(move |e| match e {
+                        tauri::WindowEvent::Focused(false) if !PANEL_FULL.load(Ordering::SeqCst) => {
                             *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
                             hide_panel(&app2, "blur");
                         }
+                        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => keep_full(&w2),
+                        _ => {}
                     });
+                    if PANEL_FULL.load(Ordering::SeqCst) {
+                        dress_panel(&w, true);
+                    }
                     w
                 }
                 Err(e) => {
@@ -964,6 +1074,10 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
 /// Right under the icon in the menu bar (macOS, or a taskbar at the top), right above it in a taskbar at the
 /// bottom (Windows), kept inside the screen's usable area. True when it's above the icon.
 fn place_panel(app: &AppHandle, w: &WebviewWindow, rect: Option<tauri::Rect>) -> bool {
+    if PANEL_FULL.load(Ordering::SeqCst) {
+        place_full(app, w);
+        return false;
+    }
     let icon = rect.map(|r| {
         let p = r.position.to_physical::<f64>(1.0);
         let z = r.size.to_physical::<f64>(1.0);
@@ -1148,13 +1262,14 @@ fn starts_interaction(msg: &Value) -> bool {
 }
 
 /// The first thing of an answer that appears on screen: the listening pill by the cursor makes way for it.
-/// (The turn's start isn't one: the pill's dots are what shows while it thinks.)
+/// (The turn's start isn't one: the pill's dots are what shows while it thinks.) take_silent: no answer is coming
+/// at all (the words were typed by Transcribe, or something was done without a word), so its dots go too.
 fn shows_answer(msg: &Value) -> bool {
     match msg.get("kind").and_then(Value::as_str) {
         Some("summon" | "say" | "ask" | "list") => true,
         Some("agent") => match msg.pointer("/e/type").and_then(Value::as_str) {
             Some("tool") => msg.pointer("/e/anim").is_some_and(|a| !a.is_null()),
-            Some("text" | "emote" | "draw" | "act_start" | "trail" | "done" | "error") => true,
+            Some("text" | "emote" | "draw" | "act_start" | "trail" | "done" | "error" | "take_silent") => true,
             _ => false,
         },
         _ => false,
@@ -2101,6 +2216,15 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         // A native notification (reminder, suggestion): shown by tauri-plugin-notification; the click and any failure come back (notify.rs).
         Some("notify_native") => notify::show(app, &msg),
         Some("panel_show") => show_panel(app, None, false),
+        Some("panel_size") => size_panel(app, msg.get("full").and_then(Value::as_bool) == Some(true)),
+        Some("panel_glass") => {
+            let kind = msg.get("glass").and_then(Value::as_u64).unwrap_or(0).min(2) as u8;
+            if PANEL_GLASS.swap(kind, Ordering::SeqCst) != kind {
+                if let Some(w) = app.get_webview_window(PANEL_LABEL) {
+                    glass_panel(&w);
+                }
+            }
+        }
         Some("diagnostics") => {
             let app = app.clone();
             thread::spawn(move || to_sidecar(&app, &diagnostics(&app)));
@@ -2166,6 +2290,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         // The panel's mic picker: ask for the list, and pass on the pick (an id from it, or "" for automatic).
         // Gemini Live mic mode: the helper streams the mic as PCM instead of dictating (macOS helper only; the sidecar asks only there).
         Some("voice_pcm_mode") => to_voice(app, &json!({ "cmd": "pcm", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
+        Some("voice_open") => to_voice(app, &json!({ "cmd": "open", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         Some("voice_mics") => to_voice(app, &json!({ "cmd": "mics" })),
         Some("voice_mic") => to_voice(app, &json!({ "cmd": "mic", "id": msg.get("id").and_then(Value::as_str).unwrap_or("") })),
         Some("voice_config") => {

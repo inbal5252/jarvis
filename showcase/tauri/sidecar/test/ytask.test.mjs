@@ -1,0 +1,16 @@
+import assert from 'node:assert';
+import { youtubeReport } from '../sources.mjs';
+import { promisesAction, saysChecking } from '../geminilive.mjs';
+import { createMcpTools } from '../mcp.mjs';
+const r = youtubeReport({ state: 'ok', value: { name: 'WhatIf', account: 'WhatIfProductions', subs: 3, views: 90, videos: 2, latest: [{ title: 'What if', at: Date.parse('2026-12-20'), views: 40, likes: 2 }] } });
+assert.match(r, /Subscribers 3, total views 90/); assert.match(r, /"What if", 2026-12-20: 40 views/);
+assert.match(youtubeReport({ state: 'quota' }), /allowance/);
+assert.ok(promisesAction('I shall add the event directly on your screen, sir.'));
+assert.ok(saysChecking('I am checking your calendar now to verify.'));
+assert.ok(!saysChecking('I checked nothing.'));
+const mcp = { status: () => [], tools: async () => [], has: () => true };
+const t = createMcpTools({ mcp, ask: async () => '', isYes: () => true, checkCall: () => ({ level: 'safe' }) }).find((x) => x.name === 'connection_tools');
+assert.match(await t.execute({ server: 'composio', query: 'youtube videos statistics' }), /not connected/);
+const cal = await t.execute({ server: 'composio', query: 'google calendar' });
+assert.match(cal, /COMPOSIO_SEARCH_TOOLS/); assert.doesNotMatch(cal, /Do not search/);
+console.log('ytask ok');

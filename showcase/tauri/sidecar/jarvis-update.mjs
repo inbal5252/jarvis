@@ -5,7 +5,7 @@
 // not a tool: sidekick.mjs calls start() only from the panel's menu message, so the model cannot start it, and
 // safety.mjs keeps the model from rewriting the script. The script prints "STEP …", "FAIL …" and "DONE" lines.
 import { spawn as realSpawn } from 'node:child_process';
-import { existsSync as realExists, createWriteStream } from 'node:fs';
+import { existsSync as realExists, createWriteStream, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 export const SCRIPT = ['showcase', 'tauri', 'scripts', 'jarvis-update.sh'];
@@ -18,12 +18,23 @@ export function sourceDir({ env = process.env, config = {}, home }) {
   return s === '~' ? home : s.startsWith('~/') ? path.join(home, s.slice(2)) : path.resolve(s);
 }
 
+// Where Jarvis's own code lives in the checkout (not tests, not built output).
+const PARTS = [['showcase', 'panel'], ['showcase', 'roamies'], ['showcase', 'tauri', 'sidecar'], ['showcase', 'tauri', 'src-tauri', 'src'], ['showcase', 'tauri', 'src-tauri', 'hands'], ['showcase', 'tauri', 'src-tauri', 'voice'], ['showcase', 'tauri', 'src-tauri', 'live']];
+/** True when the checkout holds code newer than the running build (`running`: the running file): fixes that are on this Mac but not in use yet. */
+export function updateWaiting(dir, running) {
+  try {
+    const built = statSync(running).mtimeMs;
+    for (const p of PARTS) for (const f of readdirSync(path.join(dir, ...p))) if (/\.(?:mjs|js|css|html|rs|swift)$/.test(f) && statSync(path.join(dir, ...p, f)).mtimeMs > built + 1000) return true;
+  } catch { /* not a checkout, or not readable: nothing to say */ }
+  return false;
+}
+
 /** What goes in the log tail and on the panel: one short line without control characters or colour codes. */
 const clean = (s) => String(s).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trimEnd().slice(0, MAX_LINE);
 
 export function createJarvisUpdate({
   spawn = realSpawn, existsSync = realExists, home, env = process.env, getConfig = () => ({}), logPath = null,
-  pid = process.ppid, onChange = () => {}, onFinish = () => {}, platform = process.platform, limitMs = LIMIT_MS,
+  pid = process.ppid, onChange = () => {}, onFinish = () => {}, platform = process.platform, limitMs = LIMIT_MS, running = null, now = Date.now,
 } = {}) {
   let st = { phase: 'idle', step: '', lines: [], message: '' };
   let child = null;
@@ -71,7 +82,9 @@ export function createJarvisUpdate({
     return true;
   }
 
+  let looked = -Infinity, waiting = false; // looked at most every 20 s: the panel is drawn far more often than that
+  const isWaiting = () => { if (running && now() - looked > 20_000) { looked = now(); waiting = available() && updateWaiting(dir(), running); } return waiting; };
   /** For the panel: null where the button isn't offered, else what to show. */
-  const view = () => available() || st.phase !== 'idle' ? { phase: st.phase, step: st.step, lines: st.lines, message: st.message, dir: dir() } : null;
+  const view = () => available() || st.phase !== 'idle' ? { phase: st.phase, step: st.step, lines: st.lines, message: st.message, dir: dir(), ...(running && st.phase !== 'running' && isWaiting() ? { waiting: true } : {}) } : null;
   return { start, view, available, get running() { return st.phase === 'running'; } };
 }

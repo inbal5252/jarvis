@@ -3,12 +3,12 @@
   const R = window.Roamie;
   if (!R || typeof document === 'undefined') return;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const ACC = '#78ffe2', HOT = '#e6fffa', MID = '#28c4b8', DEEP = '#0e5c60', EDGE = 'rgba(3,39,34,0.6)';
-  const GLASS = 'rgba(6,22,24,0.94)', TEXT = '#dcfff6', DIM = '#8ab8b0', CORAL = '#ff8a7a', NOTE = '#e9a196';
-  const BORDER = '#478e84', PANEL = '#061618', INKDARK = '#032722', RADIUS = 12;
+  const ACC = '#67d3cd', HOT = '#eafaf9', MID = '#45aca6', DEEP = '#28595a', EDGE = 'rgba(5,7,10,0.6)';
+  const GLASS = 'rgba(16,20,25,0.96)', TEXT = '#f3f6f8', DIM = '#a9b4bd', CORAL = '#ff8a7a', NOTE = '#e9a196';
+  const BORDER = '#39424b', PANEL = '#161b21', INKDARK = '#0b1f1e', RADIUS = 16;
   const DATA = [ACC, '#7cc8ff', '#ffcf5c', '#b9a4ff', CORAL, '#b6f36b'];
   const motion = (seconds) => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : seconds;
-  const MONO = '"Martian Mono", "Roamies Arabic", ui-monospace, monospace';
+  const MONO = '"Roamies Arabic", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif'; // the system font (MONO is the name every card asks for)
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const rgba = (h, a) => `rgba(${hex(h).join(',')},${a})`;
 
@@ -97,7 +97,7 @@
     c.restore();
   }
 
-  const CHIP_F = `700 11px ${MONO}`, INK_DARK = '#032722';
+  const CHIP_F = `700 11px ${MONO}`, INK_DARK = '#0b1f1e';
   const mix = (a, b, k) => `rgb(${hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * k)).join(',')})`;
   const chipW = (label) => Math.round(textW(label, CHIP_F) + 22);
   function chipFace(c, x, y, w, h, o = {}) {

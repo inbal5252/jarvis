@@ -264,6 +264,9 @@ for (const addr of ['front', 'browser']) {
   const un = make({ ctx: { missionId: 'm1', unattended: true } }); fs.writeFileSync(LOG, '');
   assert.match(String(await un.act.execute({ target: 'Notes', steps: [{ do: 'paste', text: 'Held text' }] }, {})), /Nobody is here to say yes/);
   assert.equal(acts().length, 0);
+  // Asked on the phone (24 December, 16:52: "search for trucks shorts" was refused although he was on the line): a search is done, a paste asks on his phone's screen.
+  const ph = make({ ctx: { missionId: 'chat', unattended: false, phone: true } }); assert.doesNotMatch(String(await ph.act.execute({ target: 'Notes', steps: [{ do: 'search', text: 'trucks shorts' }] }, {}).catch((e) => e.message)), /Nobody is here/); assert.equal(ph.asked.length, 0);
+  reset({ app: 'Notes', doc: 'x' }); await ph.act.execute({ target: 'Notes', steps: [{ do: 'paste', text: 'Hello from the phone' }] }, {}); assert.equal(ph.asked.length, 1);
   const c = make();
   assert.match(String(await c.act.execute({ target: 'Notes', steps: [{ do: 'paste', text: '4242 4242 4242 4242' }] }, {})), /card or ID number/);
   assert.equal(c.asked.length, 0);

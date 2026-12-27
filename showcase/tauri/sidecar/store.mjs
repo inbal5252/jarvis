@@ -118,11 +118,13 @@ const stripImages = (content) =>
 export function forDisk(messages) {
   // A private chat read by read_messages is used in the turn but not kept: the saved history only says how many were read.
   const private_ = new Set(messages.flatMap((m) => (m.role === 'assistant' && Array.isArray(m.content) ? m.content : [])).filter((p) => p?.type === 'tool_call' && p.name === 'read_messages').map((p) => p.id));
+  // The clipboard's text (read_clipboard) is used in the turn and not kept either (wave 4 minor).
+  const clip = new Set(messages.flatMap((m) => (m.role === 'assistant' && Array.isArray(m.content) ? m.content : [])).filter((p) => p?.type === 'tool_call' && p.name === 'read_clipboard').map((p) => p.id));
   const note = (c) => `(read ${/Last (\d+) messages/.exec(typeof c === 'string' ? c : JSON.stringify(c ?? ''))?.[1] ?? 'some'} messages; the text is not kept)`;
   return messages
     .filter((m) => m.role !== 'system')
     .map((m) => {
-      if (m.role === 'tool') return { ...m, content: m.content.map((r) => ({ ...r, content: private_.has(r.toolCallId) ? note(r.content) : stripImages(r.content) })) };
+      if (m.role === 'tool') return { ...m, content: m.content.map((r) => ({ ...r, content: private_.has(r.toolCallId) ? note(r.content) : clip.has(r.toolCallId) ? '(read the clipboard; the text is not kept)' : stripImages(r.content) })) };
       if (m.role === 'user') return { ...m, content: stripImages(m.content) };
       return m;
     });
@@ -518,6 +520,16 @@ export async function addFact(text, { ws } = {}) {
   return f;
 }
 
+/** What a memory pass learned, saved for the workspace it ran in: `replaces` may only remove a fact that workspace can see. */
+export async function learnFacts(facts, { ws } = {}) {
+  const added = [];
+  for (const f of facts ?? []) {
+    if (f.replaces) await forgetFact(f.replaces, { ws: ws ?? null });
+    added.push(await addFact(f.text, { ws }));
+  }
+  return added;
+}
+
 // Picks which facts go into the prompt: the newest few always, then the ones that share words with
 // what's being talked about, then the most recently used. Keeps the prompt small as memory grows.
 const STOP = new Set('the a an and or but to of in on at for with is are was were be it this that my me i you your his her its our their what how when where why can do does just like about from have has had will would should could not no yes so if then than'.split(' '));
@@ -550,8 +562,9 @@ export async function clearFacts() {
   return n;
 }
 
-export async function forgetFact(id) {
-  const facts = loadMemory().facts, i = facts.findIndex((f) => f.id === id);
+/** Deletes a fact. With `ws`, only one that workspace can see (global or its own); without, any (his own click in the panel). */
+export async function forgetFact(id, { ws } = {}) {
+  const facts = loadMemory().facts, i = facts.findIndex((f) => f.id === id && (ws === undefined || !f.ws || f.ws === ws));
   if (i < 0) return null;
   const [f] = facts.splice(i, 1);
   await saveMemory();

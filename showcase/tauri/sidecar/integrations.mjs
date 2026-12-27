@@ -121,7 +121,7 @@ const NOW_SCRIPT = [
   'return playerStateText & "|" & trackName & "|" & artistName & "|" & (volumeLevel as text)',
   'end tell',
 ].join('\n');
-const RUNNING_SCRIPT = 'tell application "System Events" to return (exists process "Spotify") as text';
+const RUNNING_SCRIPT = 'return (application "Spotify" is running) as text'; // not through System Events: that needs a permission of its own
 const SPOTIFY_URI = /^spotify:(track|album|playlist|artist|episode|show):[A-Za-z0-9]{10,40}$/;
 const NOT_INSTALLED = /can.?t find app|application can.?t be found|-10814|-2700|no application knows|LSCopyApplicationURLsForURL/i;
 

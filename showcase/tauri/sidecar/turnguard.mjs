@@ -58,11 +58,18 @@ const hitOf = (call, text) => {
   return s ? String(s.text ?? s.label) : 'that control';
 };
 
+// "Send the tidier to ...", "ask the scout ...": that specialist does it, as send_agent, and the chat does not quietly do it alone.
+const CREW = /\b(?:send|sent|ask|asked|get|have|tell|use|let|dispatch|launch|start)(?: (?:out|to|for))?(?: the| my| a)? (tidier|scout|builder|writer|reviewer)\b(?!'s| (?:report|result|file|said|found|made|wrote))/;
+const CREW_TOOLS = new Set(['send_agent', 'tell_agent', 'stop_agent', 'answer_agent', 'agent_report', 'find_tools', 'load_tools']);
+export const namedCrew = (words) => CREW.exec(norm(words))?.[1] ?? null;
+
 export class TurnGuard {
-  constructor(words) { this.words = norm(words); this.limit = effectLimit(words); this.done = 0; this.last = null; }
+  constructor(words) { this.words = norm(words); this.limit = effectLimit(words); this.done = 0; this.last = null; this.crewTold = 0; this.crewDone = false; }
   update(words) { this.words = norm(words); this.limit = effectLimit(words); }
   /** A refusal text, or null when the call may run. Short or empty words (a bare "yes") are never judged. */
   check(call) {
+    const who = this.crewDone || this.crewTold >= 2 || CREW_TOOLS.has(call.name) ? null : namedCrew(this.words);
+    if (who) { this.crewTold++; return `Not done: he asked for the ${who}, not for you. Call send_agent now with subagent "${who}" and a complete brief (put any folder in inputs), and do none of it yourself.`; }
     if (this.words.split(' ').filter(Boolean).length < 3) return null;
     const sens = sensitiveStep(call.name, call.args);
     if (sens && !(sens.kind === 'account' ? SAYS.account : sens.kind === 'signout' ? SAYS.signout : sens.kind === 'quit' ? SAYS.quit : sens.kind === 'delete' ? SAYS.delete : SAYS.close).test(this.words)) {
@@ -77,6 +84,7 @@ export class TurnGuard {
   }
   /** Called with each finished call. */
   record(call, result) {
+    if (call.name === 'send_agent' || call.name === 'tell_agent') this.crewDone = true; // launched, or it could not be: either way he may be helped another way now
     if (result?.isError) return;
     const n = effectCount(call.name, call.args);
     if (n) { this.done += n; this.last = hitOf(call, result?.text); }

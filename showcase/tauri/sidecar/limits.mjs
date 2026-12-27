@@ -142,6 +142,28 @@ export function createLimits({ now = () => Date.now() } = {}) {
   };
 }
 
+/**
+ * Gemini limits are per model AND per key. With a second key, `gemini:<model>` is the main key's lane and `gemini2:<model>` the
+ * second key's. A model counts as limited only when every lane is, so a 429 on the main key leaves it usable on the second.
+ * backupOn(model): is a second key saved, and does this model use it (Live models don't). laneOf(model): 'main' or 'backup', the key the latest call on that model used (where a mark lands).
+ */
+export function withBackupLane(base, { backupOn = () => false, laneOf = () => 'main' } = {}) {
+  const lane2 = (k) => (typeof k === 'string' && k.startsWith('gemini:') ? `gemini2:${k.slice(7)}` : null);
+  const split = (k) => { const b = lane2(k); return b && backupOn(k.slice(7)) ? b : null; };
+  const self = {
+    ...base,
+    mark(key, ms, kind = 'limit') { const b = split(key); base.mark(b && laneOf(key.slice(7)) === 'backup' ? b : key, ms, kind); },
+    isLimited(key) { const b = split(key); return b ? base.isLimited(key) && base.isLimited(b) : base.isLimited(key); },
+    until(key) { const b = split(key); if (!b) return base.until(key); return self.isLimited(key) ? Math.min(base.until(key), base.until(b)) : null; },
+    kind(key) { const b = split(key); return base.kind(key) ?? (b ? base.kind(b) : null); },
+    clear(key) { base.clear(key); const b = lane2(key); if (b) base.clear(b); },
+    infoFor(p) { const key = self.isLimited(p.spec) ? p.spec : self.isLimited(p.provider) ? p.provider : null; return key ? { key, until: self.until(key), kind: self.kind(key) } : null; },
+    /** Is this model limited on one key's lane ('main' | 'backup')? */
+    laneLimited(model, lane) { return base.isLimited(lane === 'backup' ? `gemini2:${model}` : `gemini:${model}`); },
+  };
+  return self;
+}
+
 /** The first of `order` (picks with a provider) whose platform is free; `skipped` are the limited ones before it. */
 export function firstFree(order, limits) {
   const seen = new Set(), skipped = [];

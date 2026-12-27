@@ -14,13 +14,15 @@ rm -rf dist && mkdir -p dist/node_modules
 # web_fetch (GG Coder's) loads its page and PDF readers by dynamic import, which a bundler can't follow: they stay
 # external and are copied below. linkedom is also bundled, because web_search imports it directly.
 WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf)
+# opusscript (the sound of phone line calls) asks for __dirname, which a module has under another name.
+HERE=(--define:__dirname=import.meta.dirname --define:__filename=import.meta.filename)
 "$ES" sidekick.mjs --bundle --platform=node --format=esm --target=node24 --outfile=dist/sidekick.mjs \
-  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
+  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" "${HERE[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
 # Each background agent runs in its own process (agents.mjs forks it from the same folder).
 "$ES" agentrun.mjs --bundle --platform=node --format=esm --target=node24 --outfile=dist/agentrun.mjs \
-  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
+  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" "${HERE[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).
@@ -36,7 +38,7 @@ function copy(name, from) {
       done.add(name);
       fs.cpSync(src, path.join('dist/node_modules', name), { recursive: true, dereference: true });
       const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'));
-      for (const dep of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) copy(dep, src);
+      for (const dep of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) if (dep !== 'fsevents') copy(dep, src); // (only Playwright's test runner watches files)
       return;
     }
     if (dir === process.cwd()) return console.error(`bundle: ${name} isn't installed; web_fetch will read pages as plain text`);
@@ -47,3 +49,5 @@ EOF
 # The recorded beats (beats/make.mjs): the audio and its index, not the script.
 mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/
 echo '{"type":"module"}' > dist/package.json
+# Jarvis's computer: what is copied to his server, and the setup he runs there.
+cp remote-bridge.mjs server-setup.sh dist/

@@ -263,7 +263,7 @@ assert.equal(stopped.getMessages().at(-1).content[0].isError, true, 'the open to
   // Mac adds hands tools (act_in_app, read_window, take_screenshot, read_clipboard), so the cap is the CHAT_TOOLS list, not a platform-dependent count.
   const { CHAT_TOOLS } = await import('../chat.mjs');
   assert.ok(core.every(n => CHAT_TOOLS.has(n)), 'only the chat set is always loaded');
-  assert.ok(core.length <= Math.min(CHAT_TOOLS.size, 10));
+  assert.ok(core.length <= Math.min(CHAT_TOOLS.size, 11));
   for (const name of ['list_jobs', 'draw', 'add_connection', 'send_agent']) assert.ok(!core.includes(name));
 }
 

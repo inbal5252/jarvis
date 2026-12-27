@@ -11,6 +11,7 @@
   if (Roamie.ink) { Roamie.ink.send = send; Roamie.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
   // The agents' corner (agent-home.js): Stop, Allow, file tiles and Open folder go to the sidecar.
   if (Roamie.agentHome) Roamie.agentHome.send = send;
+  if (Roamie.working) Roamie.working.send = send;
   // The capsule's Copy chip: the full text goes to the sidecar, which puts it on the clipboard.
   Roamie.notchCopy = (text) => send({ type: 'notch_copy', text });
   window.__roamieClick = (x, y) => Roamie.ink?.click(x, y);
@@ -83,6 +84,8 @@
       for (const r of Roamie.homeRects?.() ?? []) grown(r);
       const capsule = Roamie.notchTakes?.() ? Roamie.notchRect?.() : null;
       if (capsule) grown(capsule);
+      const work = Roamie.workingRect?.();
+      if (work) grown(work);
       // Sampled a little past the canvas: hit areas can reach beyond what's drawn.
       const box = Roamie.hitBox();
       if (box) rects.push(...Roamie.hitRects(Roamie.hitTest, [box[0] - 48, box[1] - 48, box[2] + 96, box[3] + 96]));
@@ -103,8 +106,8 @@
   const field = document.createElement('input');
   Object.assign(field.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
   // Its name is its look's (the sidecar's LOOKS).
-  const NAMES = { classic: 'Roamie', jarvis: 'JARVIS', glayos: 'GlayOS', ultren: 'Ultren', anime: 'Anime Girl', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
-  field.setAttribute('aria-label', 'Message for Roamie');
+  const NAMES = { classic: 'Jarvis', jarvis: 'JARVIS', glayos: 'GlayOS', ultren: 'Ultren', anime: 'Anime Girl', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
+  field.setAttribute('aria-label', 'Message for Jarvis');
   field.autocomplete = 'off'; field.spellcheck = false;
   document.addEventListener('DOMContentLoaded', () => document.body.appendChild(field));
   if (document.body) document.body.appendChild(field);
@@ -177,7 +180,7 @@
     const h = capR() && choices && !m.mask
       ? N().prompt(question, choices, (i) => finishAsk(i === 0 ? 'yes' : null))
       : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(i === 0 ? 'yes' : null) });
-    ask = { id: m.id, h, choices, sel: -1, label: null };
+    ask = { id: m.id, h, choices, sel: -1, label: null, voice: !!m.voice };
     if (choices) { ask.label = field.getAttribute('aria-label'); field.setAttribute('aria-label', `${question} Press Y to allow or N to decline.`); }
     focusField();
   };
@@ -453,9 +456,13 @@
         // The last tool is done and no words yet: it is putting the answer together, not "Thinking".
         if (notchOn() && !silentTurn && pillTools.delete(e.id) && !pillTools.size && responding) N().tool('Putting it together');
         break;
-      // A live take with no voice in it: no turn will start, so the capsule's Thinking (set at the end of the take) goes.
+      // No answer is coming: a live take with no voice in it, words that Transcribe typed, or something done without a word. Whatever
+      // shows "thinking" goes: the capsule's, or beside the cursor what was heard (the dots there are main.rs's: shows_answer). It also
+      // lets go of Esc, which other apps don't get while a spoken question waits for its answer.
       case 'take_silent':
-        if (notchOn() && !responding && !ask && !N().speaking) N().close();
+        if (responding || ask || hearing) break;
+        waveTurn = false; listen?.close(); heard?.close(); listen = heard = null;
+        if (notchOn()) { if (!N().speaking) N().close(); } else if (!speech) endTalk();
         break;
       // Waiting on something outside it (the connection coming back): amber, with the reason.
       case 'paused':
@@ -546,6 +553,9 @@
     if (m.type === 'state' && m.state === 'listening') {
       hearing = true;
       dropAutoListen();
+      // "You can also say yes": the question stays up while he says it (the voice bars beside the cursor show he is heard), and the sidecar
+      // closes it when his words are the answer, or something else. Closing it here had turned every spoken yes into a no.
+      if (ask?.voice) { waveTurn = false; heard = null; listenTake++; Roamie.sfx?.play('listen'); return; }
       if (ask) finishAsk(null);
       endTalk();
       heard = null;
@@ -674,6 +684,8 @@
       if (Roamie.notch?.enabled) { if (m.phase === 'reset') Roamie.notch.workReset?.(); else if (m.phase === 'end') Roamie.notch.workEnd('mission', m); else Roamie.notch.work(m.label, 'mission'); }
       return;
     }
+    // On for as long as he is busy with anything, whatever the capsule's setting is (working.js).
+    if (m.kind === 'working') { Roamie.working?.set(m); return; }
     if (m.kind === 'size') { for (const t of Roamie.tiles ?? []) t.creature.setForm?.(m.size); return; }
     if (m.kind === 'look') {
       for (const t of Roamie.tiles ?? []) t.creature.setLook?.(m.look);

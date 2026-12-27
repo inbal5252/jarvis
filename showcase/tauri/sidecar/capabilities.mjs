@@ -25,6 +25,7 @@ const KNOWN = [
 /** A short fingerprint of a connection's entry: lets the record notice a changed entry without keeping its address, arguments or keys. */
 export const fingerprintOf = (e) => createHash('sha256').update(JSON.stringify(e ?? {})).digest('hex').slice(0, 16);
 const clean = (s) => String(s ?? '').toLowerCase();
+const COMMON = new Set('the and for you your can with this that from into what when where how app apps please could would should make get use using need want just open help have has are was not all any some'.split(' '));
 const words = (s) => clean(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2);
 
 export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools = () => [], approve = async () => false, fetchFn = fetchSkills, userName = 'Inbal', log = () => {}, bind = true } = {}) {
@@ -178,8 +179,9 @@ export function createCapabilities({ file = CAPABILITIES_FILE, mcp = null, tools
   function recommend(missing) {
     const text = String(missing ?? '').trim();
     if (!text) return { say: `I could not tell what was missing, ${userName}.`, kind: 'unknown' };
-    const want = new Set(words(text));
-    const hit = (label, hay) => words(`${label} ${hay}`).some((w) => want.has(w));
+    const want = new Set(words(text).filter((w) => !COMMON.has(w)));
+    // A name word is enough; from a description it takes two shared words that aren't common ones (wave 4: "the", "can" and "app" matched anything).
+    const hit = (label, hay) => words(label).some((w) => want.has(w) && !COMMON.has(w)) || new Set(words(hay).filter((w) => want.has(w) && !COMMON.has(w))).size >= 2;
     for (const s of listCapabilities().skills) {
       if (hit(s.name, s.description) && !s.enabled) return { kind: 'disabled', id: s.id, say: `I have a skill for that, ${userName}: ${s.name}. It is switched off. Shall I turn it on?` };
     }

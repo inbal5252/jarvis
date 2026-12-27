@@ -207,6 +207,7 @@
     power: 'M12 2v9M7 5a9 9 0 1010 0',
     update: 'M20 5v6h-6M4 19v-6h6M20 11a8 8 0 00-15-3m-1 5a8 8 0 0015 3',
     stop: 'M5 5h14v14H5z',
+    mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3ZM5.500 11a6.500 6.500 0 0013 0M12 17.500V21',
     camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 100-8 4 4 0 000 8',
   };
   const icon = (name) => {
@@ -217,7 +218,7 @@
     path.setAttribute('d', paths[name]); svg.append(path);
     return svg;
   };
-  for (const page of ['home', 'chat', 'memory', 'abilities']) $(`nav-${page}`).prepend(icon(page));
+  for (const [page, pic] of [['home', 'home'], ['chat', 'chat'], ['memory', 'memory'], ['abilities', 'abilities'], ['activity', 'list']]) $(`nav-${page}`).prepend(icon(pic));
   $('head-quit').prepend(icon('power'));
   $('head-model').append(icon('down'));
   $('head-accounts').onclick = () => { ui.tabs.model = 'accounts'; show('model', true); };
@@ -297,10 +298,10 @@
   // Quit asks first: the first press turns it into Confirm for 4 s, the second quits.
   const quitB = $('head-quit');
   let quitTimer = 0;
-  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit Roamies'); };
+  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit Jarvis'); };
   quitB.addEventListener('click', () => {
     if (quitB.getAttribute('aria-pressed') === 'true') { unarmQuit(); act('quit'); return; }
-    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit Roamies');
+    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit Jarvis');
     quitTimer = setTimeout(unarmQuit, 4000);
   });
   const closeB = $('head-close');
@@ -405,7 +406,7 @@
     if (!pending || pending.id !== id) return;
     const p = pending;
     clearTimeout(p.timer);
-    if (!error) { if (p.chat) { if (chatInput && chatInput.value === p.draft) chatInput.value = ''; } else if (question === p.draft) question = ''; }
+    if (!error) { if (p.chat) { if (chatInput && chatInput.value === p.draft) { chatInput.value = ''; growChat(); } } else if (question === p.draft) question = ''; }
     pending = null;
     if (p.chat) { if (tab === 'chat') render(); } else if (tab === 'home') render('question');
     if (error) note(error, true);
@@ -454,25 +455,32 @@
     $('chat-send').disabled = !!busy || !!pending;
     chatInput.placeholder = busy ? `${state.name} is answering…` : `Message ${state.name}…`;
   }
+  // While the talk is short: a few things to ask. Pressing one only writes it in the box.
+  const IDEAS = ['What is on my calendar today?', 'Remind me at 18:00 to ', 'How did I sleep this week?', 'What did you do for me today?'];
+  const chatIdeas = () => el('div', { id: 'chat-ideas', className: 'chat-ideas', hidden: (state.chat?.messages?.length ?? 0) > 3 }, el('h2', { textContent: 'Try asking' }),
+    ...IDEAS.map((t) => el('button', { type: 'button', 'data-k': `idea:${t}`, textContent: t.endsWith(' ') ? `${t}…` : t, on: { click: () => { chatInput.value = t; growChat(); chatInput.focus(); } } })));
   // The list is rebuilt only when its messages changed, and kept at the newest one.
   function updateChat() {
     const sig = JSON.stringify([state.name, state.chat?.messages ?? null]), list = $('chat-list');
-    if (sig !== chatSig) { chatSig = sig; list.replaceChildren(...chatRows()); list.scrollTop = list.scrollHeight; }
+    if (sig !== chatSig) { chatSig = sig; list.replaceChildren(...chatRows()); list.scrollTop = list.scrollHeight; $('chat-ideas').hidden = (state.chat?.messages?.length ?? 0) > 3; }
     chatControls();
   }
+  // One line to start with, taller as he writes (max-height stops it, then it scrolls).
+  function growChat() { if (!chatInput) return; chatInput.style.height = 'auto'; if (chatInput.value && chatInput.scrollHeight) chatInput.style.height = `${chatInput.scrollHeight}px`; }
   function chatPage() {
     if (!chatInput) {
-      chatInput = el('textarea', { id: 'chat-input', rows: 2, maxLength: 2000, dir: 'auto', autocomplete: 'off' });
+      chatInput = el('textarea', { id: 'chat-input', rows: 1, maxLength: 2000, dir: 'auto', autocomplete: 'off' });
+      chatInput.addEventListener('input', growChat);
       // Enter sends, Shift+Enter is a new line (and Enter while composing with an input method is left alone).
       chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) submitChat(e); });
     }
     chatInput.setAttribute('aria-label', `Message ${state.name}`);
     chatSig = JSON.stringify([state.name, state.chat?.messages ?? null]);
     const list = el('ol', { id: 'chat-list', className: 'chat-list', role: 'log', tabIndex: 0, 'aria-label': `Conversation with ${state.name}` }, ...chatRows());
-    const page = el('div', { className: 'chat' }, list,
+    const page = el('div', { className: 'chat' }, list, chatIdeas(),
       el('p', { id: 'chat-busy', className: 'chat-busy', role: 'status', hidden: !state.busy, textContent: `${state.name} is working…` }),
       el('form', { className: 'chat-box', on: { submit: submitChat } }, chatInput,
-        el('button', { id: 'chat-stop', className: 'px btn ghost', type: 'button', hidden: !state.busy, 'data-k': 'chat-stop', 'aria-label': `Stop ${state.name}`, on: { click: () => act('stop') } }, icon('stop'), 'Stop'),
+        el('button', { id: 'chat-stop', className: 'px btn ghost', type: 'button', hidden: !state.busy, 'data-k': 'chat-stop', 'aria-label': `Stop ${state.name}`, title: `Stop ${state.name}`, on: { click: () => act('stop') } }, icon('stop')),
         el('button', { id: 'chat-send', className: 'px btn primary', type: 'submit', disabled: !!state.busy || !!pending, 'data-k': 'chat-send', 'aria-label': 'Send message' }, icon('send'))));
     chatInput.placeholder = state.busy ? `${state.name} is answering…` : `Message ${state.name}…`;
     setTimeout(() => { const l = $('chat-list'); if (tab === 'chat' && l) l.scrollTop = l.scrollHeight; }, 0); // newest at the bottom once it is laid out
@@ -482,16 +490,20 @@
   const cameraButton = () => el('button', { type: 'button', className: `cam${state.camera ? ' on' : ''}`, 'data-k': 'camera', 'aria-pressed': String(!!state.camera),
     title: state.camera ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see', on: { click: () => send({ type: 'camera_toggle', on: !state.camera }) } },
     icon('camera'), state.camera ? 'Camera on' : 'Camera', state.camera ? el('i', { className: 'cam-dot', 'aria-hidden': 'true' }) : null);
-  // The self-view toggle beside the camera button: show the camera's picture on screen while it's on.
-  const previewButton = () => { const on = state.cameraPreview?.on !== false; return el('button', { type: 'button', className: 'cam-pv-btn', 'data-k': 'campreview', 'aria-pressed': String(on),
-    title: on ? 'Self-view on: press to hide it' : 'Show a small self-view while the camera is on', on: { click: () => act('campreview') } }, icon('camera'), on ? 'Preview on' : 'Preview off'); };
-  // Guide mode's light and Stop, shown only while it watches the screen.
+  // Transcribe: his words are typed where his cursor is, instead of being a request.
+  const transcribeButton = () => el('button', { type: 'button', className: `cam${state.transcribe ? ' on' : ''}`, 'data-k': 'transcribe', 'aria-pressed': String(!!state.transcribe),
+    title: state.transcribe ? 'Stop typing what I say' : 'Type what I say where my cursor is, instead of treating it as a request', on: { click: () => send({ type: 'transcribe_toggle', on: !state.transcribe }) } },
+    icon('chat'), state.transcribe ? 'Transcribing: on' : 'Transcribe');
+  // Screen sharing with Live: only with a Live model; it switches itself off after 10 minutes.
+  const screenShareButton = () => el('button', { type: 'button', className: `cam${state.screenShare ? ' on' : ''}`, 'data-k': 'screenshare', 'aria-pressed': String(!!state.screenShare),
+    title: state.screenShare ? 'Sharing my screen with Live: press to stop' : 'Let Live watch my screen (off by itself after 10 minutes)', on: { click: () => send({ type: 'screen_share_toggle', on: !state.screenShare }) } },
+    icon('screen'), state.screenShare ? 'Screen on' : 'Screen', state.screenShare ? el('i', { className: 'cam-dot', 'aria-hidden': 'true' }) : null);
   const guideButton = () => el('button', { type: 'button', className: 'cam on', 'data-k': 'coach-stop', title: 'Stop guide mode (I stop looking at your screen)',
     on: { click: () => send({ type: 'coach_stop' }) } }, state.coach.paused ? 'Guide paused (password)' : 'Guide on', ' · Stop', el('i', { className: 'cam-dot', 'aria-hidden': 'true' }));
   function home() {
     const mac = state.os === 'mac', disabled = state.busy || !!pending;
     const quick = (name, label, id = name, away = true, off = false) =>
-      el('button', { type: 'button', 'data-k': id, disabled: off, on: { click: () => act(id, away) } }, icon(name), label);
+      el('button', { type: 'button', title: label, 'data-k': id, disabled: off, on: { click: () => act(id, away) } }, icon(name), label);
     const input = el('input', { id: 'question', value: question, autocomplete: 'off', maxLength: 2000, dir: 'auto',
       placeholder: state.busy ? state.status.text : `Ask ${state.name}…`, 'aria-label': `Ask ${state.name}`,
       on: { input: (e) => { question = e.target.value; } } });
@@ -499,19 +511,20 @@
       el('div', { className: 'composer' },
         el('form', { className: 'ask-box', on: { submit: submitQuestion } }, input,
           state.askKeys && !state.busy ? el('kbd', { textContent: state.askKeys, title: 'Tap anywhere to ask' }) : null,
+          state.openLine ? el('button', { className: `mic${state.openLine.on ? ' on' : ''}`, type: 'button', 'data-k': 'openline', 'aria-pressed': String(!!state.openLine.on), 'aria-label': state.openLine.on ? 'Stop listening' : 'Talk freely', 'data-tip': state.openLine.on ? 'Listening until you press this, or say “stop listening”' : 'Talk as long as you like. Jarvis acts while you speak.', on: { click: () => act('openline') } }, icon('mic')) : null,
           el('button', { className: 'px btn primary', type: 'submit', 'data-k': 'send', disabled,
             'aria-label': state.status.state === 'off' ? 'Sign in to ask' : 'Send question' }, icon('send'))),
-        el('div', { className: 'quick' },
+        !state.dash || state.dash.area === 'home' ? el('div', { className: 'quick' },
           (state.snap ?? mac) ? quick('snap', 'Ask about an area') : null,
-          quick('list', 'Show list'),
+          state.dash ? null : quick('list', 'Show list'), // the dashboard has it on screen (To do)
           state.busy ? quick('stop', 'Stop', 'stop', false) : quick('plus', 'New chat', 'new', false, !state.canNew),
           cameraButton(),
-          previewButton(),
+          transcribeButton(),
+          state.screenShareOk ? screenShareButton() : null,
           state.coach ? guideButton() : null,
-          mac ? null : quick('screen', `Show ${state.name}`, 'show'))),
-      state.card ? taskCard() : null,
-      state.recentActivity === false ? null : recentList(),
-      usageGroup(),
+          mac ? null : quick('screen', `Show ${state.name}`, 'show')) : null),
+      ...(state.dash && dashUi ? dashUi.screen() : [state.card ? taskCard() : null, state.recentActivity === false ? null : recentList()]),
+      !state.dash || state.dash.area === 'home' ? usageGroup() : null,
     ];
   }
   // Tokens used over time: today's input, output and cache hits, the last week as bars, and the 7- and 30-day
@@ -549,7 +562,9 @@
       el('div', { className: 'group', id: 'usage-details', hidden: !usageOpen },
         el('p', { className: 'why', textContent: totals }),
         el('div', { className: 'usage-cards' }, card('Input', tokens(u.input)), card('Output', tokens(u.out)),
-          card('Cache hits', tokens(u.cacheRead)), card('Requests', String(u.requests)))));
+          card('Cache hits', tokens(u.cacheRead)), card('Requests', String(u.requests))),
+        // Only with a second Google key saved (sidekick.mjs, googleKey): how today's questions were shared between the two.
+        state.usage && (u.key1 || u.key2) ? el('p', { className: 'why', textContent: `Google keys today: ${u.key1} on the first, ${u.key2} on the second. Subagents are not counted.` }) : null));
   }
   // The task card: the request, each step with its honest result, elapsed time and the end label.
   function taskCard() {
@@ -610,7 +625,7 @@
       return;
     }
     const key = box.dataset.pager, pin = Number(box.dataset.pin);
-    const rows = [...list.children], room = area.clientHeight - box.offsetTop - 1;
+    const rows = [...list.children], room = area.clientHeight - box.offsetTop - 1 - (parseFloat(getComputedStyle(box.parentElement).paddingBottom) || 0); // the card the list is in ends below it
     const starts = [0];
     let top = rows[0].offsetTop;
     for (let i = 1; i < rows.length; i++) {
@@ -643,11 +658,11 @@
   }
   // ---------------------------------------------------------------- Abilities
   // What I can do beyond talking, a tab each: skills I know, apps I'm connected to, and what I do on my own.
-  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines']];
+  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines'], ['change', 'Change Jarvis']];
   function abilitiesPage() {
     const t = pageTab('abilities', ABILITY_TABS);
     const head = el('div', { className: 'mhead' }, tabRow('Abilities', 'ab-panel', ABILITY_TABS, t, (id) => { ui.tabs.abilities = id; }));
-    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : skillList();
+    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : t === 'change' ? { body: [changeGroup()] } : skillList();
     return [head, tabPanel('ab-panel', t, ...body), end];
   }
   // How-tos I learned (by asking me to remember how, or on my own after a long task that worked). View opens the file;
@@ -661,6 +676,30 @@
         armed('Remove', 'Confirm', `skill:forget:${x.slug}`, `skill:forget:${x.slug}`, `Remove the skill ${x.name}`))),
     { label: 'Skills', empty: `None yet. Say “remember how to do this” after I've done something.` });
     return { body: [el('div', { className: 'group paged' }, box)], foot: foot(k.length ? el('p', { className: 'usage', textContent: `${k.length} skill${k.length === 1 ? '' : 's'}` }) : null, nav) };
+  }
+  // Activity: what he asked for and what came of it, and whether everything Jarvis depends on is working. Read when the page opens.
+  const STATUS = { done: 'Done', failed: 'Did not finish', stopped: 'Stopped', running: 'Working on it' };
+  const when = (t) => { const a = ago(t); return /^\d/.test(a) ? `${a} ago` : a; };
+  const lasted = (ms) => (ms < 1000 ? 'under a second' : ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
+  function activityPage() {
+    const tabs = [['tasks', 'Tasks'], ['check', 'Health check']], t = pageTab('activity', tabs), v = state.activityLog, again = btn('Check again', () => send({ type: 'dash', do: 'history' }), { kind: 'ghost', k: 'act-again' });
+    const head = el('div', { className: 'mhead' }, tabRow('Activity', 'act-panel', tabs, t, (id) => { ui.tabs.activity = id; ui.task = null; }));
+    if (!v) return [head, tabPanel('act-panel', t, el('p', { className: 'empty', textContent: 'Reading…' }))];
+    if (t === 'check') {
+      const items = v.health?.items ?? [], bad = items.filter((i) => i.status !== 'ok');
+      const { box, nav } = paged('checks', [...bad, ...items.filter((i) => i.status === 'ok')], (i) => el('li', { className: `item mem${i.status === 'ok' ? '' : ' bad'}` }, el('span', { className: 'text' }, i.detail, i.fix ? el('small', { textContent: i.fix }) : null)), { label: 'Health check', empty: 'Nothing to check yet.' });
+      return [head, tabPanel('act-panel', t, el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('p', { role: 'status', textContent: bad.length ? `${bad.length} thing${bad.length === 1 ? ' needs' : 's need'} you. The rest works.` : 'Everything works.' })), box)), foot(again, nav)];
+    }
+    const one = ui.task ? v.tasks.find((x) => x.id === ui.task) : null, open = one && v.open?.id === one.id ? v.open : null;
+    if (one) {
+      const back = btn('Back to tasks', () => { ui.task = null; render(`task:${one.id}`); }, { kind: 'ghost', k: 'task-back' });
+      const steps = paged('steps', open?.events ?? [], (e) => el('li', { className: `item mem${e.kind === 'error' ? ' bad' : ''}` }, el('span', { className: 'text', dir: 'auto', textContent: e.text }), e.at ? el('span', { className: 'meta', textContent: new Date(e.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) }) : null), { label: 'Steps', empty: open ? 'No steps were written down for this one.' : 'Reading…' });
+      return [head, tabPanel('act-panel', t, el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('h2', { dir: 'auto', textContent: one.text || 'A task' }), el('p', { textContent: `${STATUS[one.status] ?? one.status}, ${when(one.at)}${one.took == null ? '' : `, took ${lasted(one.took)}`}` })), open?.result ? el('p', { className: 'why wrap', dir: 'auto', textContent: open.result }) : null, steps.box)), foot(back, steps.nav)];
+    }
+    const { box, nav } = paged('tasks', v.tasks, (x) => el('li', { className: `item mem${x.status === 'failed' ? ' bad' : ''}` },
+      el('span', { className: 'text', dir: 'auto' }, x.text || 'A task', el('small', { textContent: `${STATUS[x.status] ?? x.status}, ${when(x.at)}${x.source && x.source !== 'chat' ? `, ${x.source === 'schedule' || x.source === 'job' ? 'on a schedule' : `from ${x.source}`}` : ''}` })),
+      el('span', { className: 'row-btns' }, link('View', () => { ui.task = x.id; send({ type: 'dash', do: 'history', id: x.id }); render('task-back'); }, { k: `task:${x.id}`, aria: `What happened in: ${x.text}` }))), { label: 'Tasks', empty: 'Nothing yet. What you ask for shows here with how it went.' });
+    return [head, tabPanel('act-panel', t, el('div', { className: 'group paged' }, box)), foot(again, nav)];
   }
   function factList() {
     const f = state.facts, q = ui.q.trim().toLowerCase();
@@ -799,12 +838,18 @@
         // Connected: a lit dot by the name, its word in a tooltip (and for screen readers).
         el('span', { className: 'acct-name' }, p.label, p.on ? el('span', { className: 'led on', role: 'img', 'aria-label': p.method === 'local' ? 'Connected' : 'Signed in', 'data-tip': p.method === 'local' ? 'Connected' : 'Signed in' }) : null),
         p.on ? el('span', { className: 'links' },
-          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from Roamies`),
+          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from Jarvis`),
           p.key ? changeKey(p) : null)
           : state.loggingIn === p.id ? el('span', { className: 'waiting', textContent: 'Signing in…' })
           : p.method === 'oauth' ? (p.key ? el('span', { className: 'links' }, signIn(p), addKey(p)) : signIn(p))
           : addKey(p)),
-      p.method === 'key' || p.key ? keyForm(p.id, p.label, (key, kind) => send({ type: 'panel_key', provider: p.id, kind, key }), p.kinds) : null)),
+      p.method === 'key' || p.key ? keyForm(p.id, p.label, (key, kind) => send({ type: 'panel_key', provider: p.id, kind, key }), p.kinds) : null,
+      p.id === 'gemini' && p.on ? el('div', { className: 'setting' },
+        el('span', { className: 'acct-name', textContent: 'Second key' }),
+        el('span', { className: 'links' },
+          link(ui.key === 'gemini2' ? 'Cancel' : p.backupKey ? 'Change' : 'Add', () => toggleKey('gemini2'), { k: 'addkey:gemini2', aria: 'Add a second Gemini API key for scheduled runs' }),
+          p.backupKey && ui.key !== 'gemini2' ? link('Remove', () => send({ type: 'panel_geminibackup_remove' }), { k: 'gem2rm', aria: 'Remove the second Gemini API key' }) : null)) : null,
+      p.id === 'gemini' && p.on ? keyForm('gemini2', 'Second Gemini', (key) => send({ type: 'panel_geminibackup', key })) : null)),
     { label: 'Accounts', pin: accounts.findIndex((p) => p.id === ui.key) });
     // Tabs, so each part fits the window: the model you talk to, hybrid models, subagents, backups and the accounts. The
     // middle three need a signed-in account; with none, the page opens on Accounts.
@@ -869,6 +914,31 @@
       on ? row(2, 'Second backup') : null,
       on && chain ? el('p', { className: 'why wrap', textContent: chain }) : null);
   }
+  // The phone app: setup step by step. Every state says what to do next.
+  function mobileGroup() {
+    const m = state.mobile;
+    if (!m) return null;
+    const p = (t, cls = 'why wrap') => el('p', { className: cls, textContent: t }), go = (label, what, o = {}) => btn(label, () => act(`mobile:${what}`), { k: `mobile:${what}`, ...o });
+    const kids = m.state === 'on' ? [
+      p('On your iPhone, with Tailscale connected, open this address in Safari:'),
+      el('p', { className: 'mob-url', textContent: m.url }),
+      p('Then press Share, Add to Home Screen, and open Jarvis from there.'),
+      m.code ? el('p', { className: 'mob-code', role: 'status', 'aria-label': `Pairing code ${m.code.split('').join(' ')}`, textContent: m.code.replace(/(...)/, '$1 ') }) : null,
+      p(m.code ? 'Type this code on the phone. It works for 10 minutes.' : m.phones ? `${m.phones} ${m.phones === 1 ? 'phone is' : 'phones are'} paired.` : 'No phone is paired yet.'),
+      el('div', { className: 'actions' }, go(m.phones ? 'Pair another phone' : 'New code', 'code'), m.phones ? go('Forget phones', 'forget') : null, go('Turn off', 'off')),
+      p(m.screen ? 'Your phone can show this screen, live while I work for you. It never shows while a password manager is in front.' : 'Your phone can’t see this screen. Allow it to watch what I do here, live.'),
+      el('div', { className: 'actions' }, go(m.screen ? 'Stop showing my screen' : 'Let my phone see this screen', 'screen')),
+      p(m.hey?.made ? `“Hey Jarvis” is made.${m.hey.at ? ' Last used ' + new Date(m.hey.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : ' It has not been used yet.'} First press it once in Shortcuts on your iPhone: type the code from here (press Pair another phone) and allow the microphone. Then: Settings, Accessibility, Vocal Shortcuts, Add Action, choose the shortcut Hey Jarvis, and say “Hey Jarvis” three times. After that the two words open me, and I answer in my own voice. The iPhone has to be unlocked.` : 'Say “Hey Jarvis” to your iPhone, without Siri, and I answer in my own voice.'),
+      el('div', { className: 'actions' }, go(m.hey?.made ? 'Make it again' : 'Make “Hey Jarvis”', 'hey'), m.hey?.made ? go('Turn off Hey Jarvis', 'heyoff') : null),
+    ] : m.state === 'no_tailscale' ? [
+      p('First install Tailscale (free) on this Mac and on your iPhone, and sign in to both with the same account. It makes a private link that only your own devices can open.'),
+      el('div', { className: 'actions' }, go('Get Tailscale', 'get', { kind: 'primary' }), go('Try again', 'on')),
+    ] : m.state === 'signed_out' ? [p('Tailscale is installed but not connected. Open it, sign in, and turn it on.'), el('div', { className: 'actions' }, go('Try again', 'on', { kind: 'primary' }))]
+      : m.state === 'needs_https' ? [p('One last step: Tailscale needs you to allow the private address once. Open its page, press Enable, then come back.'), el('div', { className: 'actions' }, go('Open the page', 'link', { kind: 'primary' }), go('Try again', 'on'))]
+        : m.state === 'starting' ? [p('Starting…')]
+          : [m.state === 'error' ? p(m.error, 'why wrap bad') : p('Chat with me, call me and see your day from your iPhone. It works while this Mac is awake.'), el('div', { className: 'actions' }, go('Set up', 'on', { kind: 'primary' }))];
+    return group('Your iPhone', null, null, ...kids);
+  }
   // Subagents: specialists the chat hands background work to. Each runs on the model picked here; one with no model
   // follows the model hybrid models set for its kind of job (when those are on), else it is not on the crew.
   function subagentGroup() {
@@ -886,7 +956,19 @@
         el('div', { className: 'setting' },
           el('span', { id: `lbl-crew-${c.id}` }, c.label, el('small', { className: 'wrap', textContent: c.via === 'hybrid' ? `${c.hint} Uses ${modelName(c.uses)}.` : c.hint })),
           modelSelect(`${c.label} model`, `crew_${c.id}`, c.value, hybridOn ? 'Follow hybrid' : 'Off', (sel) => act(`crew_${c.id}:${sel.value}`), true)),
-        c.value ? effortRow(`sub_${c.id}`, c.value) : null)) : null);
+        c.value ? effortRow(`sub_${c.id}`, c.value) : null)) : null,
+      // One click: every specialist on Gemini's lightest model, so background work spends the least free allowance.
+      on && sa.nvidia ? el('div', { className: 'setting' }, el('span', { className: 'wrap' }, 'Use NVIDIA', el('small', { className: 'wrap', textContent: 'Tries each NVIDIA model with your key and gives every specialist the one that suits it.' })), sa.nvidia === 'busy' ? el('span', { className: 'links', textContent: 'Trying…' }) : btn('Set up', () => act('nvidiacrew'), { k: 'nvidiacrew' })) : null,
+      on ? saveUsageRow(sa) : null);
+  }
+  function saveUsageRow(sa) {
+    const g = state.providers.find((p) => p.id === 'gemini' && p.on);
+    const lite = g && [...(g.textModels ?? []), ...(g.models ?? [])].find((m) => /flash-lite/i.test(m.id) && !/live/i.test(m.id));
+    if (!lite) return null;
+    const spec = `gemini:${lite.id}`, done = sa.crew.every((c) => c.value === spec);
+    return el('div', { className: 'setting' },
+      el('span', { className: 'wrap' }, 'Save usage', el('small', { className: 'wrap', textContent: `Put every specialist on ${lite.name ?? lite.id}, the lightest Gemini model.` })),
+      done ? el('span', { className: 'links', textContent: 'On' }) : btn('Apply', () => { for (const c of sa.crew) act(`crew_${c.id}:${spec}`); }, { k: 'save-usage' }));
   }
   // A local server: connected (a lit dot) or not, its address if it was added, and why its models aren't in the
   // Model menu (not running, or none can see images). Ollama and LM Studio disconnect; added ones are removed.
@@ -922,14 +1004,18 @@
       open ? el('div', { className: 'addserver', 'data-anim': `key-${ADD}` },
         el('div', { className: 'keyform' }, field(`key-${ADD}`, 'label', 'Server name', { placeholder: 'Name', max: 40 }), field(`${ADD}-url`, 'url', 'Server address', { placeholder: 'http://127.0.0.1:8080', max: 500 })),
         el('div', { className: 'keyform' }, field(`${ADD}-key`, 'key', 'API key (optional)', { type: 'password', max: 1000 }), btn('Save', save, { k: `save:${ADD}` })),
+        el('div', { className: 'keyform' }, btn('Fill in NVIDIA', () => { a.label = 'NVIDIA'; a.url = 'https://integrate.api.nvidia.com/v1'; render(`fill:${ADD}`); }, { k: `fill:${ADD}` })),
         toggle('Its models can see images', 'Most servers don\'t say, so tell me.', a.images, () => { a.images = !a.images; render(`img:${ADD}`); }, `img:${ADD}`)) : null);
   }
   function appearancePage() {
-    const tabs = [['look', 'Look'], ['size', 'Size']], t = pageTab('appearance', tabs);
+    const tabs = [['look', 'Look'], ['size', 'Size'], ['theme', 'Theme']], t = pageTab('appearance', tabs);
     const head = el('div', { className: 'mhead' }, tabRow('Appearance', 'look-panel', tabs, t, (id) => { ui.tabs.appearance = id; }));
     return [head, tabPanel('look-panel', t, t === 'look'
       ? group(`Look: ${state.name}`, 'Each look has its own voice.', null, lookTiles())
-      : group('Size on screen', null, null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)))];
+      : t === 'theme'
+        ? group('Panel theme', 'Glass is Jarvis: your day, Life and Goals. Classic is the old panel.', null, picks('Theme', [['glass', 'Glass'], ['classic', 'Classic']], state.panelTheme ?? 'classic', (x) => act(`theme:${x}`), 'theme'),
+          state.panelGlass && state.panelTheme === 'glass' ? el('div', { className: 'setting' }, el('span', {}, 'Window', el('small', { textContent: 'How much of your desktop shows through. Pick Solid if the words are hard to read.' })), picks('Window', [['regular', 'Frosted'], ['clear', 'Clear'], ['solid', 'Solid']], state.panelGlass, (x) => act(`glass:${x}`), 'glass')) : null)
+        : group('Size on screen', null, null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)))];
   }
   // The looks as live tiles: each one's character, playing, at the size picked below. Kept between renders (a state update mustn't restart
   // them); hovering or focusing one makes it wave; picking it makes it cheer.
@@ -1050,6 +1136,7 @@
           state.cameraPreview?.corner ?? 'bottom-left', (v) => act(`campreviewcorner:${v}`), 'campreviewcorner'),
         picks('Self-view size', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, n]) => [v, n, n]),
           state.cameraPreview?.size ?? 'medium', (v) => act(`campreviewsize:${v}`), 'campreviewsize'),
+        toggle('Show the self-view', 'A small picture of what the camera sees, while it is on.', state.cameraPreview?.on !== false, () => act('campreview'), 'campreview'),
         toggle('Keep replies up', state.keepReplies ? 'Click a reply or press Esc to hide it.' : 'Replies fade after a short delay.', state.keepReplies, () => act('keepreplies'), 'keepreplies')),
     ];
   }
@@ -1134,7 +1221,11 @@
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
         micPicker(v),
         v.mac && v.on ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
-        v.mac && v.on ? speakPicker(v) : null)
+        v.mac && v.on ? speakPicker(v) : null,
+        // What a Live model sees while he talks; both go off 8 seconds after the answer.
+        state.openLine ? toggle('I use headphones', 'In open conversation, Jarvis hears you while he talks too. Leave it off with speakers, or he hears himself.', state.openLine.headphones, () => act('openheadphones'), 'openheadphones') : null,
+        state.cameraOnSpeak != null ? toggle('Camera while I talk', needs(state.screenShareOk ? 'Live sees you while you speak.' : 'Only with a Gemini Live chat model.'), state.cameraOnSpeak, () => send({ type: 'camera_speak_toggle', on: !state.cameraOnSpeak }), 'camspeak') : null,
+        state.screenOnSpeak != null ? toggle('Screen while I talk', needs(state.screenShareOk ? 'Live sees your screen while you speak, never a password window.' : 'Only with a Gemini Live chat model.'), state.screenOnSpeak, () => send({ type: 'screen_speak_toggle', on: !state.screenOnSpeak }), 'screenspeak') : null)
       : group(null, 'When the mic opens without a key.', null,
         toggle('Auto-listen', needs(v.listenEvery ? 'Mic opens after every spoken reply.' : 'Mic opens when I ask you something.'), v.autoListen, () => act('autolisten'), 'autolisten'),
         toggle('Live conversation', needs(v.wake ? 'Say the wake word or “let’s talk”, then just keep talking. Bye, Esc or a pause ends it.' : 'Say “let’s talk”, then just keep talking. Bye, Esc or a pause ends it.'), v.liveVoice, () => act('livevoice'), 'livevoice'),
@@ -1224,6 +1315,8 @@
         state.brief?.on ? briefTimeRow() : null,
         state.brief?.wrap ? toggle('Evening wrap-up', 'What got done, tomorrow, and what is due, once in the evening.', state.brief.wrap.on, () => act('wrapup'), 'wrapup') : null,
         state.brief?.wrap?.on ? wrapTimeRow() : null,
+        state.everyday ? toggle('Weekly review', 'Sundays at 10:00: a notification, then ask “how was my week”.', state.everyday.week, () => act('weekauto'), 'weekauto') : null,
+        state.everyday ? toggle('Morning inbox', state.everyday.gmail ? 'At 8:30 I sort new mail and leave reply drafts in Gmail. I never send them.' : 'Needs Gmail. Say “connect Gmail”.', state.everyday.inbox, () => act('inboxdaily'), 'inboxdaily') : null,
         state.brief?.deadlines ? toggle('Find bills in my mail', `Reads recent Gmail, at most every 6 hours, and asks before adding a deadline. Nothing is paid or opened.${state.brief.deadlines.open ? ` ${state.brief.deadlines.open} on my list.` : ''}`, state.brief.deadlines.scan, () => act('deadlinescan'), 'deadlinescan') : null,
         state.brief?.on ? homeLocRow() : null,
         state.brief?.on && state.brief.canTodoist ? toggle('Include Todoist', 'I open Todoist to read tasks. Stay signed in.', state.brief.todoist, () => act('brieftodoist'), 'brieftodoist') : null,
@@ -1231,8 +1324,27 @@
           el('span', {}, f.until ? 'Focus block running' : 'Focus distractions',
             el('small', { className: 'wrap', textContent: f.until ? `Until ${new Date(f.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${f.task ? ` · ${f.task}` : ''}` : `Say “focus for 30 minutes”. I watch for: ${f.list.slice(0, 4).join(', ')}${f.list.length > 4 ? '…' : ''}` })),
           f.until ? link('Stop', () => act('focusstop'), { k: 'focusstop', aria: 'Stop the focus block' }) : link('Edit', () => act('distractions'), { k: 'distractions', aria: 'Edit the distraction list' })) : null),
+      watchGroup(),
+      nightGroup(),
       jobGroup(),
     ] };
+  }
+  // Kitchen timers and the pages I look at every hour (sidecar/everyday.mjs). Both are made by asking; here they are stopped.
+  function watchGroup() {
+    const e = state.everyday; if (!e || !(e.timers.length || e.watches.length)) return null;
+    const row = (title, small, id, stop) => el('li', { className: 'item mem' }, el('span', { className: 'text', dir: 'auto', title }, title, el('small', { textContent: small })), el('span', { className: 'row-btns' }, link('Stop', () => act(id), { k: id, aria: stop })));
+    return group('Timers and watched pages', null, e.timers.length + e.watches.length, el('ul', { className: 'list', 'aria-label': 'Timers and watched pages' },
+      ...e.timers.map((t) => row(t.name, `Rings at ${new Date(t.ends).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, `timerstop:${t.id}`, `Stop ${t.name}`)),
+      ...e.watches.map((w) => row(w.title, w.what === 'price' ? `Price ${w.price.v.toLocaleString('en-US')} ${w.price.cur ?? ''}, checked every hour` : 'Changes, checked every hour', `watchstop:${w.id}`, `Stop watching ${w.title}`))));
+  }
+  // What he asked me to do while he sleeps (sidecar/overnight.mjs), and how last night went.
+  function nightGroup() {
+    const o = state.overnight; if (!o) return null;
+    const last = o.report?.jobs ?? [], item = (title, small, bad, side = null) => el('li', { className: 'item mem' }, el('span', { className: 'text', dir: 'auto', title }, title, small ? el('small', { className: bad ? 'late' : '', textContent: small, title: small }) : null), side);
+    const reports = (o.report?.jobs ?? []).map((j, i) => (j.report ? link(`Open report ${i + 1}`, () => act(`nightreport:${i}`), { k: `nightreport:${i}`, aria: `Open the report on ${j.text}` }) : null)).filter(Boolean);
+    return group('Overnight', 'Say “overnight”, then what you want done. I start at 1:00 and report in the morning.', o.jobs.length || null,
+      o.jobs.length || last.length ? el('ul', { className: 'list', 'aria-label': 'Overnight jobs' }, ...o.jobs.map((j) => item(j.text, j.state === 'working' ? 'Working on it' : 'Waiting for the night', false, j.state === 'waiting' ? el('span', { className: 'row-btns' }, link('Remove', () => act(`overnightstop:${j.id}`), { k: `overnightstop:${j.id}`, aria: `Remove ${j.text}` })) : null)),
+        ...last.map((j) => item(j.text, j.state === 'done' ? j.short || j.outcome || 'Done' : `Not finished${j.outcome ? `: ${j.outcome}` : ''}`, j.state !== 'done'))) : el('p', { className: 'empty', textContent: 'Nothing for tonight yet.' }), reports.length ? el('span', { className: 'row-btns' }, ...reports) : null);
   }
   // Work an agent does at set times. They're made by asking (schedule_job); here they're run, paused or removed.
   function jobGroup() {
@@ -1285,11 +1397,20 @@
     };
   }
   // What I may do, and when I start.
+  // Jarvis's own computer (sidecar/workplace.mjs).
+  function computerGroup() {
+    const c = state.computer; if (!c) return null;
+    const words = { unset: 'Not set up. Long jobs run on this Mac.', ok: 'Answering', down: 'Not answering', nonode: 'Answers, but not set up yet', unknown: 'Not tested yet' }[c.state];
+    return group('Jarvis’s computer', 'A server of yours, over Tailscale and SSH, for long jobs that need no Mac apps.', null,
+      el('p', { className: 'why wrap', textContent: c.host ? `${c.host}: ${words}` : words }),
+      el('span', { className: 'row-btns' }, ...[['setup', c.host ? 'Change' : 'Set up'], ['test', 'Test'], ['copy', 'Copy server setup'], ...(c.host ? [['remove', 'Remove']] : [])].map(([id, label]) => link(label, () => act(`computer:${id}`), { k: `computer:${id}` }))));
+  }
   function generalPage() {
     return [
+      computerGroup(),
       group('App preferences', null, null,
         toggle('Sound effects', null, state.sound, () => act('sound'), 'sound'),
-        state.login ? toggle('Open at login', null, state.login.on, () => act('login'), 'login') : null,
+        state.login ? toggle(state.login.keep ? 'Keep Jarvis open' : 'Open at login', state.login.keep ? 'I open when you log in, and again if I ever stop. Quit from the menu and I stay closed.' : null, state.login.on, () => act('login'), 'login') : null,
         state.notch != null ? group('Where I appear', null, null,
           picks('Where I appear', [['off', 'Beside the cursor'], ['drop', 'Capsule'], ...(state.notchReal ? [['spread', 'Notch']] : [])], state.notch, (x) => act(`notch_${x}`), 'notch',
             { off: 'I follow your cursor.', spread: 'I expand sideways from the notch.', drop: state.notchReal ? 'I drop down from the notch.' : 'I appear at the top of the screen.' })) : null,
@@ -1302,9 +1423,23 @@
         state.actions ? group('Ask before (in missions)', null, null,
           ...[['payment', 'Payments'], ['message', 'Sending messages and emails'], ['public', 'Posting publicly'], ['delete', 'Deleting things'], ['account', 'Creating accounts'], ['install', 'Installing skills and connections']]
             .map(([c, n]) => toggle(n, null, !(state.approvalsOff ?? []).includes(c), () => act(`apprskip:${c}`), `apprskip-${c}`))) : null,
+        state.contextAware != null ? toggle('Know what I am working on', 'The app and window in front, never a password window.', state.contextAware, () => act('ctxaware'), 'ctxaware') : null,
+        state.clipHistory != null ? toggle('Remember what I copy', 'The last 10 texts, never on disk. Passwords are skipped.', state.clipHistory, () => act('cliphistory'), 'cliphistory') : null,
+        state.away?.on ? toggle('Call my iPhone when you need me', 'When a question waits for you and you are away from this Mac. 8:00 to 22:00.', state.away.need, () => act('callneed'), 'callneed') : null,
+        state.away?.on && state.instinctLink?.set ? toggle('If I miss it, ask Instinct to phone me', null, state.away.backup, () => act('callbackup'), 'callbackup') : null,
+        state.away ? toggle('Finish what the voice starts', 'When I only talk about doing something, a second model does it.', state.away.finisher, () => act('finisher'), 'finisher') : null,
+        state.instinctLink?.set ? toggle('Link with Instinct', state.instinctLink.canRead ? 'I read its messages as they come and tell you.' : 'I need Full Disk Access to read them: System Settings, Privacy & Security, Full Disk Access, Terminal (it starts me). Then restart me.', state.instinctLink.on, () => act('instinctlink'), 'instinctlink') : null,
+        state.instinctLink?.set && state.instinctLink.on ? toggle('Do simple things Instinct asks', 'Reminders, timers, notes, web pages, music, calendar. For anything else I ask you.', state.instinctLink.act, () => act('instinctact'), 'instinctact') : null,
+        state.instinctLink?.set && state.instinctLink.on ? toggle('Share my memory with Instinct', 'You see the list first. Never health, money or passwords.', state.instinctLink.share, () => act('instinctshare'), 'instinctshare') : null,
+        state.instinctAsk != null ? toggle('Ask before texting Instinct', null, state.instinctAsk, () => act('instinctask'), 'instinctask') : null,
         state.recentActivity != null ? toggle('Recent activity', 'Show history on Home until I quit.', state.recentActivity, () => act('recentactivity'), 'recentactivity') : null,
         state.learnSkills != null ? toggle('Learn skills', 'Save steps from successful long tasks.', state.learnSkills, () => act('learnskills'), 'learnskills') : null,
       ),
+      state.screenMemory ? group('Screen memory', 'The text of the window in front, kept on this Mac for 30 days. Never pictures, passwords, banking or private windows.', null,
+        toggle('Remember what was on my screen', null, state.screenMemory.status !== 'off', () => act('screenmem'), 'screenmem'),
+        state.screenMemory.status !== 'off' ? el('div', { className: 'actions' }, btn(state.screenMemory.status === 'paused' ? 'Resume screen memory' : 'Pause screen memory for 1 hour', () => act('screenmem:pause'), { k: 'screenmem-pause' })) : null,
+      ) : null,
+      mobileGroup(),
       state.sync ? group('Memory sync', null, null,
         el('div', { className: 'setting' },
           el('span', {}, 'Sync memory', el('small', { title: state.sync.dir, textContent: !state.sync.dir ? 'Share reminders and memory across devices.' : state.sync.error ? `Not syncing: ${state.sync.error}` : `Via ${state.sync.dir.split(/[\\/]/).filter(Boolean).pop()}${state.sync.at ? ` · ${new Date(state.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}` })),
@@ -1312,13 +1447,34 @@
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' }))) : null,
     ];
   }
+  // Jarvis changes himself (sidecar/upgrade.mjs): what to change, the yes, the progress, the second yes, and the way back.
+  function changeGroup() {
+    const u = state.upgrade, desc = 'Say what should be different. I work on a copy of my code, test it, and ask before installing.';
+    if (!u) return group('Change Jarvis', desc, null, el('p', { className: 'empty', textContent: 'This works on the Mac.' }));
+    const tell = (what, more) => send({ type: 'upgrade', do: what, ...more });
+    const line = (text, extra = {}) => el('p', { className: 'empty', dir: 'auto', textContent: text, ...extra });
+    const yesNo = (yes, no) => el('div', { className: 'actions' }, btn(yes, () => tell('yes'), { kind: 'primary', k: 'up-yes' }), btn(no, () => tell('no'), { k: 'up-no' }));
+    let body;
+    if (u.phase === 'confirm') body = [line(u.title), yesNo('Yes, do it', 'No')];
+    else if (u.phase === 'working' || u.phase === 'installing') body = [line(`Working on: ${u.title}`, { role: 'status' }),
+      el('ul', { className: 'list', 'aria-label': 'Steps' }, u.steps.map((s) => el('li', { className: 'item mem' }, el('span', { className: 'text', textContent: s })))),
+      u.phase === 'working' ? el('div', { className: 'links' }, link('Stop', () => tell('stop'), { k: 'up-stop', danger: true })) : null];
+    else if (u.phase === 'ready') body = [line(u.summary), yesNo('Install it', 'Discard')];
+    else {
+      const input = el('input', { id: 'upgrade-text', value: ui.change ?? '', maxLength: 1500, autocomplete: 'off', dir: 'auto', placeholder: 'Add a button that…', 'aria-label': 'What should change', on: { input: (e) => { ui.change = e.target.value; } } });
+      body = [el('form', { className: 'keyform', on: { submit: (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return input.focus(); ui.change = ''; input.value = ''; input.blur(); tell('request', { text }); } } }, el('span', { className: 'px field' }, input), el('button', { className: 'px btn primary', type: 'submit', textContent: 'Change it', 'data-k': 'up-send' })),
+        u.message ? line(u.message, { role: 'status' }) : null,
+        u.canGoBack ? el('div', { className: 'links' }, link('Undo the last upgrade', () => tell('goback'), { k: 'up-back' })) : null];
+    }
+    return group('Change Jarvis', desc, null, ...body);
+  }
   // Update Jarvis (self-built copies only: state.jarvisUpdate is null elsewhere). Asks once, then the app pulls,
   // rebuilds and restarts itself; the last lines of progress show here meanwhile.
   function jarvisUpdateGroup() {
     const u = state.jarvisUpdate;
     if (!u) return null;
     const running = u.phase === 'running' || u.phase === 'done';
-    return group('Update Jarvis', 'Gets the latest version, rebuilds it and restarts me. It takes a few minutes.', null,
+    return group('Update Jarvis', 'Builds the newest version, the one on this Mac or else the latest online, and restarts me. It takes a few minutes. No Terminal needed.', null,
       el('div', { className: 'links' },
         running ? el('span', { className: 'empty', role: 'status', textContent: u.phase === 'done' ? 'Restarting…' : `${u.step || 'Starting'}…` })
           : armed('Update Jarvis', 'Yes, update now', 'jarvis-update', 'jarvis_update', 'Update Jarvis and restart it')),
@@ -1377,12 +1533,13 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, chat: chatPage, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
+  const PANES = { home, chat: chatPage, memory, abilities: abilitiesPage, activity: activityPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
     const active = document.activeElement;
     head();
+    try { dashUi?.chrome($('frame'), tab); } catch (e) { console.error('dashboard header', e); }
     // The Chat tab updates in place: its input keeps focus, its draft and its caret.
     if (tab === 'chat' && !focusKey && !animate && $('chat-list') && !$('pane-chat').hidden) return updateChat();
     const typing = active?.id === 'question' && tab === 'home' && !focusKey && !animate;
@@ -1415,7 +1572,7 @@
         node.after(...siblings);
       };
       updateAfter(active, ...Array.from(form.children).slice(1));
-      updateAfter(active.parentElement, composer.querySelector('.quick'));
+      updateAfter(active.parentElement, ...[composer.querySelector('.quick')].filter(Boolean));
       updateAfter(active.closest('.composer'), ...rest);
     } else pane.replaceChildren(...(paged ? [scroller, footer].filter(Boolean) : content));
     keepGone();
@@ -1461,6 +1618,12 @@
 
   // ---------------------------------------------------------------- sidebar and keys
   const TABS = Object.keys(PANES);
+  // The dashboard (dash.js): its header, its screens and its bar, drawn with this page's tools.
+  const dashUi = window.PanelDash?.({ el, icon, send, act, ui, get: () => state, render, show, ago, card: taskCard,
+    // Writes a sentence into the ask box for him to finish. The cursor goes to the first gap (two spaces), else to the end.
+    fill: (t) => { if (tab !== 'home') show('home'); question = t; render('question'); const i = $('question'); if (!i) return; i.focus(); const gap = t.indexOf('  '), at = gap < 0 ? t.length : gap + 1; i.setSelectionRange?.(at, at); } }) ?? null;
+  // Full window: the header moves it, like any window's title bar.
+  $('dash-top')?.addEventListener('mousedown', (e) => { if (state?.dash?.full && e.button === 0 && e.detail === 1 && !e.target.closest('button')) invoke('drag_window').catch(() => {}); });
   const navi = (t) => $(`nav-${t}`);
   function show(name, focus = false) {
     // Pages that became Abilities tabs (and Memory's old Skills tab) open that tab.
@@ -1469,7 +1632,7 @@
     const changed = name !== tab;
     if (!changed && !focus) return;
     if (changed && (tab === 'chat' || name === 'chat')) send({ type: 'chat_watch', on: name === 'chat' }); // the sidecar sends the messages only while the tab is open
-    tab = name;
+    tab = name; if (name === 'activity') { ui.task = null; send({ type: 'dash', do: 'history' }); }
     disarm(); ui.key = null; ui.rec = null;
     for (const t of TABS) {
       if (t === name) navi(t).setAttribute('aria-current', 'page'); else navi(t).removeAttribute('aria-current');
@@ -1582,6 +1745,7 @@
     }
     else if (m.kind === 'asked') asked(m.id, m.error);
     else if (m.kind === 'note') note(m.text, m.bad, m.copy);
+    else if (m.kind === 'close') hide(); // "close the dashboard"
     else if (m.kind === 'copied' && m.which === 'problem') note(m.ok ? 'Copied the error details. Paste them into your report.' : "Couldn't copy the error details. Try Save diagnostics.", !m.ok);
     else if (m.kind === 'copied') {
       if (!m.ok && state?.bind?.[m.which]) { ui.bindShown.add(m.which); render(`bind-${m.which}`); }

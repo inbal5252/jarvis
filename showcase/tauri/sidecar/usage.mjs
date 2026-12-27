@@ -7,7 +7,7 @@ export const dayKey = (t) => {
   const d = new Date(t);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
-const empty = () => ({ requests: 0, tokens: 0, input: 0, cacheRead: 0, cacheWrite: 0, out: 0 });
+const empty = () => ({ requests: 0, tokens: 0, input: 0, cacheRead: 0, cacheWrite: 0, out: 0, key1: 0, key2: 0 });
 
 export function createUsageLog(file, { now = Date.now } = {}) {
   const byDay = new Map();
@@ -18,6 +18,7 @@ export function createUsageLog(file, { now = Date.now } = {}) {
     const u = byDay.get(key) ?? empty();
     byDay.set(key, u);
     u.requests++;
+    if (rec.key === 1) u.key1++; else if (rec.key === 2) u.key2++; // which Google key it went out on (counts only)
     u.input += rec.in ?? 0;
     u.cacheRead += rec.cacheRead ?? 0;
     u.cacheWrite += rec.cacheWrite ?? 0;

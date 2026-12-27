@@ -411,8 +411,8 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   await again.loaded;
   // A plain agent cut off by a restart is reported to the owner (failed, untold), not silently stopped. A mission's agents report to the mission.
   assert.equal(again.get(live.id).state, 'failed');
-  assert.match(again.get(live.id).reason, /^Roamies closed before it finished/);
-  assert.ok(again.news().some((n) => n.id === live.id && n.kind === 'failed' && /Roamies closed/.test(n.reason)), 'it is in the news');
+  assert.match(again.get(live.id).reason, /^Jarvis closed before it finished/);
+  assert.ok(again.news().some((n) => n.id === live.id && n.kind === 'failed' && /Jarvis closed/.test(n.reason)), 'it is in the news');
   assert.equal(again.get(a.id).title, 'Dog brand landing page', 'earlier agents are known again');
   again.stopAll();
   await tick();
@@ -535,6 +535,13 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.match(content, /inputs\/snap-\d+\.png \(the picture Ken sent; your model can't see pictures\)/);
   assert.match(content, /inputs\/logo\.png/);
   assert.ok(fs.existsSync(path.join(a.dir, 'inputs', 'logo.png')), 'the files are still copied in');
+  // "Suggest a plan for my Downloads": a folder is given by its path, never copied and never a failed launch.
+  fs.mkdirSync(path.join(home, 'Downloads'));
+  mgr.stop(a.id); children[0].emit('close', 0, null); await new Promise((r) => setTimeout(r, 20));
+  const t = await mgr.start({ type: 'organizer', title: 'Downloads plan', brief: 'Suggest a plan.', returns: 'answer', inputs: ['~/Downloads'], deliver_to: '~/Downloads' });
+  const said = children[1].sent[0].content;
+  assert.ok(String(said).includes(`What it is about: ${path.join(home, 'Downloads')} (a folder, not copied`), said);
+  assert.deepEqual(fs.readdirSync(path.join(t.dir, 'inputs')), []);
 }
 
 // Connections (#214): the agent's requests run on the chat's connections, and Skip Allow never answers an ask that

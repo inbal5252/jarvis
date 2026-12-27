@@ -29,6 +29,7 @@ for (const t of [mac, win, linux]) {
   assert.match(t, /github\.com\/KenKaiii\/Roamies/);
   assert.ok(!/\$\{|undefined/.test(t), 'every part is filled in');
 }
+for (const x of ['Open conversation', 'Apple Health', 'PayPal', 'make a picture of', 'and a health check', 'Frosted, Clear or Solid']) { assert.ok(mac.includes(x), x); assert.ok(!win.includes(x), `${x} is only on the Mac`); }
 console.log('about tests: passed');
 // Scheduled jobs, skills and connections: one Abilities page with a tab each, and that they're made by asking.
 for (const t of [mac, win, linux]) {

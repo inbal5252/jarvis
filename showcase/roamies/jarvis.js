@@ -2,7 +2,7 @@
 (() => {
   const R = window.Roamie;
   function gyro(c, x, y, radius, st, pen = false) {
-    const mint='#78ffe2',teal='#28c4b8',ice='#e6fffa',dark='#061618',deep='#0e5c60',tau=TAU;
+    const mint='#67d3cd',teal='#45aca6',ice='#eafaf9',dark='#161b21',deep='#28595a',tau=TAU;
     const t=st.reduced?0:st.t, r=pen?10:radius*.89, big=r>24;
     const energy=st.voice ?? (st.mode==='listen'?st.heard || 0:st.mode==='talk'?.5+.4*Math.sin(t*14):.14);
     const thinking=st.mode==='think', phase=st.reduced?0:st.spin, turn=phase, entry=1, shock=0, landing=st.happy;

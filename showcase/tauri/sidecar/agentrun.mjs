@@ -3,7 +3,7 @@
 //
 // in:  {t:'start', agent, model, content} {t:'reply', id, value} {t:'steer', text} {t:'allow', on}
 // out: {t:'beat'} {t:'tick'} {t:'tool', name} {t:'turn', usage} {t:'plan', text} {t:'ask', id, question} {t:'ask_cancel', id} {t:'ui', m:{kind:'hands',…}}
-//      {t:'creds', id} {t:'mcp', id, op, server, tool?, query?, args?} {t:'finish', result} {t:'end', ok, error?}
+//      {t:'creds', id} {t:'googlekey', id} {t:'mcp', id, op, server, tool?, query?, args?} {t:'finish', result} {t:'end', ok, error?}
 import { Agent } from '@kenkaiiii/gg-agent';
 import './models.mjs';
 import { pointScale, registerRuntimeModels } from '@kenkaiiii/gg-core';
@@ -13,12 +13,14 @@ import { z } from 'zod';
 import { ClaudeCodeAgent } from './claudecode.mjs';
 import { agentEvents } from './agentstream.mjs';
 import { createTools } from './tools.mjs';
+import { DATA_DIR } from './datadir.mjs';
 import { leanTools } from './lean.mjs';
 import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
 import { createMcpTools } from './mcp.mjs';
 import { checkMcpCall } from './safety.mjs';
 import { createToolTicker } from './toolticker.mjs';
 import { statusFor } from './statusline.mjs';
+import { noWaiting } from './quick.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
 console.log = console.info = (...a) => console.error(...a);
@@ -115,6 +117,8 @@ async function run({ agent: a, model: md, content }) {
     allowActions: () => allow, ui: (m) => { if (m?.kind === 'hands') send({ t: 'ui', m }); }, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
     commitmentsText: () => '', userName: a.userName || 'The user', workdir: a.dir, own: a.dir, pointScale: () => pointScaleFor(md.model ?? '', pointScale(md.model ?? '')),
     ask,
+    // A researcher's web_search gets Google's grounded answer too (searchplus.mjs), with the same monthly count.
+    ...(a.type === 'researcher' ? { google: { key: async () => (await request({ t: 'googlekey' }))?.key ?? null, dir: DATA_DIR } } : {}),
     // web_search's side search runs on the same Anthropic sign-in as this agent; other providers use the keyless engines.
     sideSearch: async () => {
       if (md.provider !== 'anthropic') return null;
@@ -171,7 +175,9 @@ async function run({ agent: a, model: md, content }) {
   // A tool call that takes minutes (a download, a long command) is not "stuck": a tick goes out every ~20 s while one is open.
   const open = createToolTicker({ tick: () => { lastTick = Date.now(); send({ t: 'tick' }); } });
   const once = async (input) => {
-    for await (const e of agentEvents(agent.prompt(input))) {
+    // hop: another model is ready to go on with this work, so a full, broken or silent one is left at once instead of tried ten times without a word ("Got stuck").
+    const events = agentEvents(agent.prompt(input));
+    for await (const e of a.hop ? noWaiting(events, { model: md.model, stop: () => ctl.abort(), firstMs: 60_000 }) : events) {
       if (e.type === 'text_delta' || e.type === 'thinking_delta' || e.type === 'toolcall_delta') tick();
       else if (e.type === 'tool_call_start') { open.start(e.toolCallId ?? e.name); send({ t: 'tool', name: e.name, label: statusFor(e.name, e.args) }); }
       else if (e.type === 'tool_call_end') { open.end(e.toolCallId ?? e.name); tick(); }

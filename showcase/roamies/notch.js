@@ -48,7 +48,7 @@
   /* Centred by its left edge (the host sets it from var(--w)), never a percentage translate: WebKit freezes those at
      the size an animation started at, so it came out off-centre. Squash and hover scale are set by the frame loop for
      the same reason (no animation handed to the GPU). */ background: #000; color: var(--ink); border-radius: 0 0 var(--r) var(--r);
-  font: 400 13px/20px "Martian Mono", "Roamies Arabic", ui-monospace, Menlo, monospace;
+  font: 400 14px/20px "Roamies Arabic", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   pointer-events: none; visibility: hidden; contain: layout style;
   transition: --w .46s cubic-bezier(.22, 1, .36, 1), --h .4s cubic-bezier(.22, 1, .36, 1), --r .4s cubic-bezier(.22, 1, .36, 1),
     top .6s cubic-bezier(.3, 1.35, .5, 1), box-shadow .35s ease, --glow-a .6s ease, --glow-b .6s ease; }
@@ -65,7 +65,7 @@
 /* Drop: a floating pill, no fillets (the neck joins it to the notch instead), a shadow to lift it off the page. */
 .nc.drop::before, .nc.drop::after { display: none; }
 .nc.drop { border-radius: var(--r); }
-.nc.drop.compact, .nc.drop.full { box-shadow: 0 12px 32px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(120, 190, 255, .07); }
+.nc.drop.compact, .nc.drop.full { box-shadow: 0 12px 32px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(255, 255, 255, .1); }
 .nc.drop.hot { cursor: pointer; }
 .nc.drop.full.hot { cursor: default; }
 /* Drop: the name on the left glow, the globe in the middle like a camera lens, the status on the right glow. */
@@ -78,7 +78,7 @@
 .nc.drop .nc-body { --cw: var(--w); top: 0; left: calc(50% - var(--cw) / 2); right: auto; width: var(--cw);
   height: var(--row); overflow: hidden; box-sizing: border-box; opacity: 0;
   background: #000; border-radius: 20px; pointer-events: none;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(120, 190, 255, .07), inset 0 1px 0 rgba(255, 255, 255, .06);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(255, 255, 255, .1), inset 0 1px 0 rgba(255, 255, 255, .06);
   transition: opacity .12s ease .2s, --cw .32s cubic-bezier(.4, 0, .2, 1), height .3s cubic-bezier(.4, 0, .2, 1), top .32s cubic-bezier(.4, 0, .2, 1); }
 .nc.drop.full .nc-body { --cw: var(--bw, 440px); top: calc(var(--row) + 8px); height: var(--bh, auto); opacity: 1; pointer-events: auto;
   transition: opacity .1s ease, --cw .44s cubic-bezier(.22, 1, .36, 1), height .4s cubic-bezier(.22, 1, .36, 1), top .52s cubic-bezier(.3, 1.25, .5, 1); }
@@ -87,7 +87,7 @@
 /* The pill (its black, glow and contents) stays above the card while it slides out from under it. */
 .nc.drop .nc-skin, .nc.drop .nc-row { z-index: 1; }
 .nc.drop .nc-skin { background: #000; }
-.nc.drop .nc-globe { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #0b1626 0, #000 72%);
+.nc.drop .nc-globe { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #10201f 0, #000 72%);
   box-shadow: 0 0 0 2px #070a12, 0 0 0 3.5px rgba(255, 255, 255, .08), inset 0 0 6px #000; }
 
 /* The concave corners either side, so the capsule flows out of the top edge instead of sitting under it. */
@@ -128,14 +128,14 @@
 .nc:not(.drop) .nc-glow.r { right: calc(var(--f) - var(--row) * 1.5); }
 /* Each state has its colour: listening cyan, thinking indigo, responding blue, waiting for an OK a calm teal,
    trouble coral (the panel's and the cursor's error colour). The colours ease from one to the next (registered properties, see @property below). */
-.nc[data-mode="listen"] { --glow-a: #7ff3ff; --glow-b: #1fa8ff; }
+.nc[data-mode="listen"] { --glow-a: #9ae5e0; --glow-b: #45aca6; }
 .nc[data-mode="think"], .nc[data-mode="tool"] { --glow-a: #a9b6ff; --glow-b: #5a4dff; }
-.nc[data-mode="ask"] { --glow-a: #8ff5e0; --glow-b: #1fb5a0; }
+.nc[data-mode="ask"] { --glow-a: #9ae5e0; --glow-b: #45aca6; }
 .nc[data-mode="error"] { --glow-a: #ffb4a8; --glow-b: #ff6a5a; }
-@property --glow-a { syntax: '<color>'; inherits: true; initial-value: #6fd6ff; }
-@property --glow-b { syntax: '<color>'; inherits: true; initial-value: #2a6bff; }
-.nc-mark { flex: none; color: #fff; font: 800 15px/1 "Doto", "Martian Mono", "Roamies Arabic", ui-monospace, monospace;
-  letter-spacing: .02em; text-shadow: 0 0 10px rgba(0, 30, 90, .55); white-space: nowrap; }
+@property --glow-a { syntax: '<color>'; inherits: true; initial-value: #9ae5e0; }
+@property --glow-b { syntax: '<color>'; inherits: true; initial-value: #2f8f89; }
+.nc-mark { flex: none; color: #fff; font: 600 14px/1.2 "Roamies Arabic", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  white-space: nowrap; }
 .nc:not(.drop) .nc-globe { order: -1; }
 .nc:not(.drop) .nc-status { margin-left: auto; max-width: min(${STATUS_MAX}px, var(--wing) - 20px); }
 .nc:not(.drop) .nc-mark { max-width: calc(var(--wing) - 54px); overflow: hidden; text-overflow: ellipsis; }
@@ -151,7 +151,7 @@
 .nc.closing .nc-row, .nc.closing .nc-body { opacity: 0; transition: opacity .1s ease; }
 /* desktop.html pins every canvas to the page's top-left (the sidekick's stage): not these. */
 .nc canvas { position: static; left: auto; top: auto; transform: none; will-change: auto; cursor: inherit; touch-action: auto; }
-.nc-globe { flex: none; width: 28px; height: 28px; image-rendering: pixelated; }
+.nc-globe { flex: none; width: 28px; height: 28px; }
 /* The status is capped (STATUS_MAX), so a long tool line ends in … instead of stretching the pill past the card. */
 .nc-status { flex: none; display: flex; align-items: center; gap: 8px; color: var(--ink); white-space: nowrap; max-width: ${STATUS_MAX}px;
   overflow: hidden; text-overflow: ellipsis; }
@@ -191,55 +191,55 @@
    system draws it over the content (macOS's default) or beside it; the words keep the same width either way. */
 .nc-text { --sb: 12px; margin: 0 calc(-1 * var(--sb)) 0 0; padding-right: var(--sb); box-sizing: border-box; scrollbar-gutter: stable;
   max-height: ${MAX_BODY}px; overflow: hidden auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink);
-  scrollbar-width: thin; scrollbar-color: rgba(120,255,226,.35) transparent;
+  scrollbar-width: thin; scrollbar-color: rgba(103,211,205,.35) transparent;
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
 /* Long replies scroll (wheel or trackpad); the edges fade only where there's more to see. */
 .nc-text::-webkit-scrollbar { width: 6px; }
-.nc-text::-webkit-scrollbar-thumb { background: rgba(120,255,226,.35); border-radius: 3px; }
+.nc-text::-webkit-scrollbar-thumb { background: rgba(103,211,205,.35); border-radius: 3px; }
 .nc-text::-webkit-scrollbar-track { background: transparent; }
 .nc-text.top { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%); }
 .nc-text.end { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
 .nc-text.top.end { -webkit-mask-image: none; }
 .nc-heard { color: var(--ink-3); }
 /* Each line is its own paragraph with its own direction (Arabic and Hebrew run right to left, in the Arabic font). */
-.nc-line:dir(rtl) { font-family: "Roamies Arabic RTL", "Martian Mono", "Roamies Arabic", ui-monospace, Menlo, monospace; }
+.nc-line:dir(rtl) { font-family: "Roamies Arabic RTL", "Roamies Arabic", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
 .nc-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 .nc-choices button { display: inline-flex; align-items: center; gap: 8px; font: inherit; letter-spacing: inherit; line-height: 1.3; border-radius: var(--roam-radius);
   padding: 4px 14px; cursor: pointer; border: 1px solid var(--roam-edge); background: transparent; color: var(--ink);
   transition: background-color .15s ease, border-color .15s ease; }
 .nc-choices button.k { padding: 5px 8px 5px 14px; }
-.nc-choices button:hover { background: rgba(220, 255, 246, .08); }
+.nc-choices button:hover { background: rgba(243, 246, 248, .08); }
 .nc-choices button:first-child { background: var(--accent); border-color: var(--accent); color: #000; }
-.nc-choices button:first-child:hover { background: #a8ffed; border-color: #a8ffed; }
+.nc-choices button:first-child:hover { background: #9ae5e0; border-color: #9ae5e0; }
 .nc-choices button:focus-visible, .nc-choices button.sel { outline: 2px solid var(--ink); outline-offset: 2px; }
 .nc-choices button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 /* The key that answers it, inside its button. */
-.nc-choices kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 5px; font: 600 10px/1 "Martian Mono", ui-monospace, monospace;
-  border: 1px solid rgba(220, 255, 246, .28); color: rgba(220, 255, 246, .7); }
-.nc-choices button:first-child kbd { border-color: rgba(3, 39, 34, .35); color: rgba(3, 39, 34, .75); }
+.nc-choices kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 5px; font: 600 11px/1 "Roamies Arabic", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  border: 1px solid rgba(243, 246, 248, .28); color: rgba(243, 246, 248, .7); }
+.nc-choices button:first-child kbd { border-color: rgba(5, 7, 10, .35); color: rgba(5, 7, 10, .75); }
 /* Was this right? under a reply that did something: a footer of its own, quiet buttons (not Allow's accent), and the
    thanks takes their place at the same height so the card doesn't jump. */
 .nc-rate { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 12px; min-height: 24px;
-  border-top: 1px solid rgba(220, 255, 246, .1); font-size: 12px; line-height: 1.3; color: var(--ink-2); }
+  border-top: 1px solid rgba(243, 246, 248, .1); font-size: 12px; line-height: 1.3; color: var(--ink-2); }
 .nc-q { margin-inline-end: auto; }
 /* Copy under the full text: the agents panel's chip (a quiet filled pill, mono 11px), shown only when there is text to copy. */
 .nc-copy { all: unset; box-sizing: border-box; height: 24px; margin-top: 10px; padding: 0 11px; display: inline-grid; place-items: center; cursor: pointer; white-space: nowrap;
-  font: 700 11px/1.25 var(--roam-mono, ui-monospace, monospace); border-radius: var(--roam-radius); background: rgba(220, 255, 246, .08); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(220, 255, 246, .18);
+  font: 700 11px/1.25 var(--roam-mono, system-ui, sans-serif); border-radius: var(--roam-radius); background: rgba(243, 246, 248, .08); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(243, 246, 248, .18);
   transition: background-color .12s ease, color .12s ease; }
 .nc-copy[hidden] { display: none; }
-.nc-copy:hover { background: rgba(220, 255, 246, .16); }
+.nc-copy:hover { background: rgba(243, 246, 248, .16); }
 .nc-copy:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .nc-rate button { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 5px 10px; border: 0; border-radius: var(--roam-radius);
-  font: inherit; letter-spacing: inherit; line-height: 1.3; background: transparent; color: rgba(220, 255, 246, .82); cursor: pointer;
+  font: inherit; letter-spacing: inherit; line-height: 1.3; background: transparent; color: rgba(243, 246, 248, .82); cursor: pointer;
   transition: background-color .15s ease, color .15s ease; }
-.nc-rate button:hover { background: rgba(220, 255, 246, .1); color: var(--ink); }
+.nc-rate button:hover { background: rgba(243, 246, 248, .1); color: var(--ink); }
 .nc-rate button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .nc-rate button::before, .nc-thanks::before { content: ""; flex: none; width: 14px; height: 14px; background: currentColor;
   -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat; }
 .nc-rate .up { --ico: url("data:image/svg+xml,${ICON(UP)}"); }
 .nc-rate .down { --ico: url("data:image/svg+xml,${ICON(DOWN)}"); }
-.nc-thanks { display: inline-flex; align-items: center; gap: 8px; padding: 5px 0; color: rgba(220, 255, 246, .82);
+.nc-thanks { display: inline-flex; align-items: center; gap: 8px; padding: 5px 0; color: rgba(243, 246, 248, .82);
   --ico: url("data:image/svg+xml,${ICON(CHECK)}"); animation: nc-thanks .28s cubic-bezier(.2, .8, .2, 1); }
 .nc-thanks::before { background: var(--accent); }
 @keyframes nc-thanks { from { opacity: 0; transform: translateY(3px); } }
@@ -937,9 +937,9 @@
       if (!st.text && !talking) {
         // Nothing to show and nothing playing: only a deliberate quiet end, or a reply that was heard (voice only), closes
         // without a word. Anything else is a turn that produced nothing, and he is told so instead of the capsule vanishing.
-        const heard = (R.voiceOut?.played?.() ?? 0) > 0;
-        if (quiet || heard || ran) settle(); // a turn whose tools ran and answered, or one he talked over, is never "not caught"
-        else this.fail("I didn't catch an answer. Ask me again?");
+        // It used to say "I didn't catch an answer" here. That was never his fault and mostly untrue: a shortcut had done the work and was about to
+        // speak by itself. The sidecar answers every real request (finisher.mjs), so an empty end has nothing to tell him: it closes.
+        settle();
         return;
       }
       if (talking) { setMode('talk'); show(); }
@@ -1001,7 +1001,7 @@
           st.text = st.reply ?? ''; st.reply = null; render();
           if (R.notch._busy?.()) R.notch.think();
           else if (quiet && !st.text && back) { setMode('listen', 'Listening'); render(); }
-          else if (quiet && !st.text) settle(); // a chip's end is not a turn: no "didn't catch an answer", no announcement; the mission label or the notch comes back
+          else if (quiet && !st.text) settle(); // a chip's end is not a turn: no announcement; the mission label or the notch comes back
           else R.notch.done({ speech: st.speech });
         },
         set() {}, focus() {},

@@ -137,7 +137,7 @@ assert.equal($('#pane-chat').hidden, true);
 const src = read('../sidekick.mjs');
 const handler = src.match(/function panelAsk\([\s\S]*?\n}/)[0];
 const queued = [], replies = [];
-const shell = { busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, send: (m) => replies.push(m.msg), ensureModel: () => true, whereNow: noop, enqueue: (...a) => queued.push(a), openPanel: noop, frontSoon: null };
+const shell = { busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, voiceAsks: { answer: () => null }, logLine: noop, send: (m) => replies.push(m.msg), ensureModel: () => true, whereNow: noop, enqueue: (...a) => queued.push(a), openPanel: noop, frontSoon: null };
 const ask = vm.runInNewContext(`(${handler})`, shell);
 ask({ id: 1, text: 'typed on home' });
 ask({ id: 2, text: ' typed in chat ', chat: true });

@@ -24,6 +24,7 @@ export function describe(name, args = {}) {
     case 'search_files': return ['Searching your files', 'Searched your files'];
     case 'write_file': return [`Saving ${short(base(args.path))}`, `Saved ${short(base(args.path))}`];
     case 'run_command': return ['Running a command', 'Ran a command'];
+    case 'web_page': { const u = (args.steps ?? []).find((s) => s?.url)?.url; return u ? [`Working on ${host(u)}`, `Worked on ${host(u)}`] : ['Working on a website', 'Worked on a website']; }
     case 'web_fetch': return [`Opening ${host(args.url)}`, `Read ${host(args.url)}`];
     case 'web_search': return ['Searching the web', 'Searched the web'];
     case 'remember_commitment': return ['Adding a reminder', 'Added a reminder'];

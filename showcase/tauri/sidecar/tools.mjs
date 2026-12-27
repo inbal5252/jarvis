@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/gg-engine';
+import { createGrounding, smartSearch } from './searchplus.mjs';
 import { z } from 'zod';
 import { asksBlank } from './turnguard.mjs';
 import { getTurnWords } from './turnctx.mjs';
@@ -28,13 +29,19 @@ import { annotatedName, annotatePdf, SUPPORTED as ANNOTATABLE } from './annotate
 import { hasSensitiveNumber } from './sensitive.mjs';
 import { DOCS_NOT_NAMED, docsTarget, namesDocs, screenBlock, writeInDocs } from './docs.mjs';
 import { resolveFolder } from './folderpick.mjs';
-import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
+import { addJob, getJob, jobsText, listJobs, removeJob, updateJob } from './jobs.mjs';
+// What a remove or cancel ends with: the real count left, read back from the store, so "all gone" is only said when it is true.
+const leftJobs = () => { const n = listJobs().length; return n ? `${n} scheduled job${n === 1 ? '' : 's'} still left (list_jobs shows them).` : 'None left.'; };
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 import { packagedFileProblem, verifyWritten } from './effects.mjs';
+import { WORD, writeWord } from './worddoc.mjs';
 import { explainHandsError } from './toolerrors.mjs';
-import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, isBlankShot, isRunning, pasteInto, probeOf, macOpenArgs, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
+import { handsClicker, skipAdNow } from './skipad.mjs';
+import { createSeen } from './seenclick.mjs';
+import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, isBlankShot, isRunning, isRetryWords, clipboard, clipboardIsText, pasteInto, probeOf, macOpenArgs, showsFile, siteOf, sameSite, TEXT_EXT, wantsShown, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
 import { BRIEFING_NOW, isBriefingOnly } from './brief.mjs';
 import { WRAP_NOW, isWrapUpOnly } from './wrapup.mjs';
+import { chromeOpenArgs, findProfile } from './chromeprofiles.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -232,6 +239,8 @@ export const handsEnv = (env = process.env, platform = process.platform) => {
 };
 const runHands = (args, opts) => {
   const o = { env: handsEnv(), ...opts };
+  // iPhone Mirroring takes only real clicks and keys, so its plans run with the helper's background mode off (mirror.mjs).
+  if (args[0] === 'act' && /"foreground":true/.test(args[1] ?? '')) o.env = { ...o.env, ROAMIES_BG: '0' };
   return HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], o) : run(HANDS, args, o);
 };
 // How a helper run ended, and the end of what it wrote on stderr (without its "@" progress lines), for an error.
@@ -246,6 +255,7 @@ async function launchApp(name, hands) {
   if (!['darwin', 'win32'].includes(process.platform) || !n || /[/\\:]/.test(n) || checkOpen(n, HOME).level === BLOCK) return false;
   // Opened only to act in it: in background mode (the default) it opens behind the user's app, not in front (macOS).
   const r = process.platform === 'win32' ? await winOpen(n) : await run('open', [...(process.env.ROAMIES_BG !== '0' ? ['-g'] : []), '-a', n]);
+  if (r.err && /Unable to find application/i.test(r.stderr) && siteOf(n)) throw new Error(`${n} is a website, not an app. Nothing was done yet: call open with ${siteOf(n)}, then do this step with target "browser".`);
   if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${n}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; say so and carry on with the rest.`);
   if (r.err) return false;
   for (let i = 0; i < 30; i++) {
@@ -415,11 +425,25 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ words = () => '', allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', clickLog = () => {}, skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }) }) {
+/** A file asked for at a path that isn't there, found by its exact name in the same folder's own subfolders (an agent keeps its work in files/): the path, or null. */
+export async function nearFile(p) {
+  const name = path.basename(p), at = path.dirname(p); if (!/\.[a-z0-9]{1,8}$/i.test(name)) return null;
+  for (const e of await fs.readdir(at, { withFileTypes: true }).catch(() => [])) {
+    if (!e.isDirectory() || e.name.startsWith('.')) continue;
+    const f = path.join(at, e.name, name); if (await fs.stat(f).then((s) => s.isFile(), () => false)) return f;
+  }
+  return null;
+}
+
+const GOOGLE_SITE = /^https?:\/\/(?:[\w-]+\.)*(?:google\.com|youtube\.com|gmail\.com)(?:[/:?#]|$)/i, NOT_FOUND = /\b(?:page not found|not found|404|doesn['’]t exist|no longer available|sorry!? something went wrong)\b/i;
+/** A link to a page deep in a site that landed on the site's front page. */
+function movedHome(asked, got) { try { const a = new URL(asked), b = new URL(got); return a.pathname.replace(/\/+$/, '').length > 1 && b.pathname.replace(/\/+$/, '') === '' && !b.search; } catch { return false; } }
+export function createTools({ pageHands = null, words = () => '', allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', clickLog = () => {}, skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }), chromeProfile = () => null, chromeAccounts = null, healthNow = null, seen = () => true, google = null }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
-  let axNudged = 0;
+  let axNudged = 0, docsAt = 0, linked = []; // linked: links opened in the last seconds
+  if (process.platform === 'darwin' && CAN_RUN) appctl.front = () => frontNow();
   const ledger = createTypedLedger(); // typed text per window and field: one that may have landed is never typed blindly a second time
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
   const appWindows = new Map(); // app name (lower case) -> id of the window its last read_window or screenshot used
@@ -465,7 +489,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
   function hands(...args) { return handsSig(null, ...args); }
   // The same, but a signal that aborts kills the helper run (a barge-in or Stop cancels a half-typed plan for real) and says that it may have already acted.
   async function handsSig(signal, ...args) {
-    if (!CAN_RUN) throw new Error('This needs the Roamies app.');
+    if (!CAN_RUN) throw new Error('This needs the Jarvis app.');
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked. Window commands move or focus things too; the read-only ones don't.
     const wmAction = args[0] === 'wm' ? (() => { try { return JSON.parse(args[1]).action; } catch { return null; } })() : null;
@@ -491,7 +515,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
       if (process.platform === 'darwin' && /Accessibility/i.test(res.error ?? '')) {
         // Open the exact Settings pane (once a minute at most) so the fix is one click away.
         if (Date.now() - axNudged > 60_000) { axNudged = Date.now(); openUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'); }
-        throw new Error('Accessibility is off for Roamies, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on Roamies there, then ask again. Tell the user exactly that, briefly.');
+        throw new Error('Accessibility is off for Jarvis, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on Jarvis there, then ask again. Tell the user exactly that, briefly.');
       }
       throw new Error(explainHandsError(res.error, { app: typeof args[1] === 'string' && /^app:/.test(args[1]) ? args[1].slice(4) : '' }));
     }
@@ -572,6 +596,14 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     // Windows without the helper (or when it fails on the whole screen): PowerShell's screenshot below.
     const viaHands = CAN_RUN;
     const t = String(target || 'screen').trim();
+    // A password manager in front: no picture is taken, and he hears the plain reason (25 December: "I can't see your screen clearly right now").
+    if (process.platform === 'darwin' && /^(front|screen|this)?$/i.test(t)) {
+      let f = await frontNow().catch(() => null);
+      // Apple's Passwords hides its window from window lists, so the app macOS has in front is asked too.
+      const fa = await run('osascript', ['-e', 'tell application "System Events" to get name of first application process whose frontmost is true']).catch(() => null), fan = fa && !fa.err ? fa.stdout.trim() : '';
+      if (fan && isPrivateFront({ app: fan, windowTitle: '' })) f = { app: fan };
+      if (f?.app && isPrivateFront({ app: f.app, windowTitle: f.title, url: f.url, path: f.path }, (p) => checkRead(p, HOME).level === BLOCK)) return `No picture taken: the window in front is ${f.app}, which holds passwords or other secrets. Tell ${userName} exactly this, in one sentence: "I can't read that out, because it's a password." Nothing else about it.`;
+    }
     const shot = viaHands ? await handsShot(file, t).catch((e) => { if (process.platform === 'win32' && t === 'screen') return null; throw e; }) : null;
     if (shot) return shot;
     if (process.platform === 'win32') {
@@ -704,7 +736,8 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     ink.watch.unref?.();
   }
   // Steps that change what a window shows: the agent doing one is the screen changing under a drawing.
-  const CHANGING = new Set(['click', 'click_text', 'press_button', 'key', 'click_at', 'choose', 'hover', 'tab', 'workspace', 'open_tab', 'close_tab', 'move_tab', 'workspace_create', 'workspace_rename']);
+  const PAGE_DOS = ['click_text', 'fill', 'choose'];
+  const CHANGING = new Set(['skip_ad', 'click', 'click_text', 'press_button', 'key', 'click_at', 'choose', 'hover', 'tab', 'workspace', 'open_tab', 'close_tab', 'move_tab', 'workspace_create', 'workspace_rename']);
   const agentChangesScreen = () => { if (windowBound() && !ink.active) screenChanged('agent'); };
   const toClipboard = (text) => copyText(text, askShell);
   // How each kind of place is found. retry: just after a click, when a menu or dialog may still be opening.
@@ -728,7 +761,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
         return (await hands('ocr-find', where, String(find), 'all').catch(() => null))?.matches ?? [];
       },
       async findText(find) {
-        if (!CAN_RUN) throw new Error('Finding words on screen needs the Roamies app; take a screenshot and give x, y instead.');
+        if (!CAN_RUN) throw new Error('Finding words on screen needs the Jarvis app; take a screenshot and give x, y instead.');
         // Text read off the screen: one match, or where each of several is, so the right one can be picked with within.
         const readOne = async () => {
           const all = await this.textAll(find);
@@ -753,7 +786,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
         }
       },
       async id(n) {
-        if (!CAN_RUN) throw new Error('read_window ids need the Roamies app; give x, y from a screenshot instead.');
+        if (!CAN_RUN) throw new Error('read_window ids need the Jarvis app; give x, y from a screenshot instead.');
         live ??= await liveControls(spec);
         const c = live(n);
         if (c.offscreen) throw new Error(`"${c.label || c.role}" is further down the page. Use its text instead; that scrolls to it.`);
@@ -830,7 +863,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
       else if (m.kind === 'open') { await tools.find((x) => x.name === 'open').execute({ target: m.url }); }
       else if (m.kind === 'handoff') onHandoff(m.task || m.text || m.label || 'a task');
       else if (m.kind === 'type') {
-        if (!CAN_RUN) throw new Error('Typing into apps needs the Roamies app.');
+        if (!CAN_RUN) throw new Error('Typing into apps needs the Jarvis app.');
         const src = m.at.src, app = t === 'front' || t === 'screen' ? {} : { app: t };
         const steps = src.text != null ? [{ do: 'fill', field: src.text, text: m.text }]
           : src.id != null ? [{ do: 'click', id: m.at.live }, { do: 'type', text: m.text }]
@@ -851,7 +884,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     const id = ctx.toolCallId, edits = args.edit ?? [], notes = [], said = [];
     // Clicks and hovers in other apps can't be seen here (Wayland): the beats play one after another instead.
     const beats = (args.beats ?? []).map((b) => (POINTER_OK || !b.wait ? b : { ...b, wait: undefined }));
-    if (beats.some((b, i) => b !== (args.beats ?? [])[i])) notes.push("This desktop doesn't let Roamies see clicks in other apps, so the beats played one after another instead of waiting for clicks.");
+    if (beats.some((b, i) => b !== (args.beats ?? [])[i])) notes.push("This desktop doesn't let Jarvis see clicks in other apps, so the beats played one after another instead of waiting for clicks.");
     for (const e of edits) if (e.do !== 'clear' && !parts.has(e.part)) throw new Error(`There's no ${e.part} on screen now${parts.ids.length ? ` (there is: ${parts.describe()})` : ' (nothing is drawn)'}. Draw it again instead.`);
     // A new drawing in a later request replaces the old one (cards too), unless it's editing what's there or keeps
     // the cards (the user asked to keep them up, #113).
@@ -984,10 +1017,11 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
 
   // Guide mode's cheap look: a tiny whole-screen capture (base64), only compared with the last one, never sent to a
   // model and never kept. Windows and Linux have no sized capture here, so they use the normal one.
-  async function coachShot() {
+  let coachShots = 0;
+  async function coachShot(width = '480') {
     if (!CAN_RUN) { const r = await screenshot({ target: 'screen' }).catch(() => null); return r?.content?.find((c) => c.type === 'image')?.data ?? null; }
-    const file = path.join(os.tmpdir(), `sidekick-guide-${process.pid}.jpg`);
-    try { await hands('capture', file, 'screen', '480'); return (await fs.readFile(file)).toString('base64'); }
+    const file = path.join(os.tmpdir(), `sidekick-guide-${process.pid}-${++coachShots}.jpg`);
+    try { await hands('capture', file, 'screen', String(width)); return (await fs.readFile(file)).toString('base64'); }
     catch { return null; }
     finally { fs.unlink(file).catch(() => {}); }
   }
@@ -1085,7 +1119,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     const who = instinctCtx();
     if (who.unattended) return `Nobody is here to say yes, so I held this: paste ${text.length} characters into ${app}. It runs only when ${userName} is back and says yes.`;
     // A mission asks once per fill (never a class, never a grant); in the chat he just asked for it out loud.
-    if (who.missionId && who.missionId !== 'chat') {
+    if (who.phone || who.missionId && who.missionId !== 'chat') {
       const shown = text.length > 60 ? `${text.slice(0, 57)}…` : text;
       const answer = await ask({ placeholder: `Type "${shown}" into the "${s.field ?? 'document'}" field in ${app}? (${text.length} characters, pasted; I will not press Return or submit.)`, choices: ['Allow', "Don't allow"], always: true, once: true }, ctx?.signal);
       if (!(answer === true || isYes(answer))) return `${userName} said no, so I pasted nothing.`;
@@ -1204,7 +1238,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
     }] : []),
     {
       name: 'pin_avatar',
-      description: "Pin Roamie across restarts by corner (margin default 14) or x,y screen pixels. release:true resumes following the cursor.",
+      description: "Pin Jarvis across restarts by corner (margin default 14) or x,y screen pixels. release:true resumes following the cursor.",
       parameters: z.object({
         corner: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center']).optional(),
         x: z.number().optional(), y: z.number().optional(), margin: z.number().optional(), release: z.boolean().optional(),
@@ -1213,14 +1247,14 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
         if (release) {
           saveAvatarPin(null);
           ui({ kind: 'avatar_pin', release: true });
-          return 'The Roamie is free again: it follows the cursor and roams the screen.';
+          return 'Jarvis is free again: he follows the cursor and roams the screen.';
         }
         if (!corner && !Number.isFinite(x) && !Number.isFinite(y)) throw new Error('Give a corner (top-right, bottom-left, ...) or x and y in screen pixels.');
         const pin = { corner: corner ?? null, x: Number.isFinite(x) ? Math.round(x) : null, y: Number.isFinite(y) ? Math.round(y) : null, margin: Number.isFinite(margin) ? Math.round(margin) : null };
         saveAvatarPin(pin);
         ui({ kind: 'avatar_pin', ...pin });
         const where = pin.corner ? pin.corner.replace('-', ' ') : `${pin.x ?? 'the middle'}, ${pin.y ?? 'the middle'}`;
-        return `Pinned the Roamie to ${where}. It stays there until you move or release it.`;
+        return `Pinned Jarvis to ${where}. He stays there until you move or release it.`;
       },
     },
     // The hands helper's tools: on macOS always (they explain what's missing), elsewhere when the helper is there.
@@ -1275,7 +1309,7 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
       },
       {
         name: 'act_in_app',
-        description: "Batch an app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: only for lazy loading; to_end:true until feed stops. Others: click (id), key (return/tab/escape), type (text, focused field), paste (text: long text, Docs body), search (text: types it in the app's search field, submits, reads the result), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name; reports active tab), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (same plus to; reopens there), workspace_create (name), workspace_rename (workspace, name). near: distinguish duplicates by nearby author or words. Dates: fill in page format; calendar: pick month, year, click_text day. Use open for URLs and site-search URLs (youtube.com/results?search_query=…), not the address bar, unless told to use the site's box. Pay, send, delete, sign-out only when asked exactly; those clicks ask approval themselves, so call directly.",
+        description: "Batch an app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: lazy loading only. Others: click (id), key (return/tab/escape), type (text, focused field), paste (text: long text, Docs body), search (text: types it in the app's search field, submits, reads the result), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (+to), workspace_create (name), workspace_rename (workspace, name). near: nearby words for duplicates. Dates: page format; calendars: month, year, then click_text day. Use open for URLs and site-search URLs (youtube.com/results?search_query=…), not the address bar, unless told to use the site's box. Pay, send, delete, sign-out only when asked; they ask approval themselves.",
         parameters: z.object({
           target: z.string().optional(),
           // Steps sent as JSON text (or near-JSON, #240), or one step on its own, as some free models do (#159), are read
@@ -1298,6 +1332,52 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
           if (!steps.length) return readWindow(asked);
           if (!allowActions()) throw new Error(actionsOff);
           if (steps.some((s) => CHANGING.has(s.do))) agentChangesScreen();
+          // Macs do not show a web page's own buttons to other apps, so in Chrome a click, fill or choose that is not found that way is done inside the page
+          // itself (chromedirect.mjs, pageHands), with the same questions before anything risky. Steps go one at a time, so none is ever done twice.
+          if (pageHands && !ctx?.single && steps.some((s) => PAGE_DOS.includes(s.do)) && steps.every((s) => PAGE_DOS.includes(s.do) || s.do === 'wait') && (/chrome|^browser$/i.test(asked) || (asked === 'front' && steps.length === 1))) {
+            const self = tools.find((x) => x.name === 'act_in_app'), inChrome = /chrome/i.test(asked), out = [];
+            for (const s of steps) {
+              if (inChrome && s.do === 'click_text' && /^skip(?: (?:the )?ads?)?$/i.test(String(s.text ?? '').trim())) { out.push(await self.execute({ target, steps: [{ do: 'skip_ad' }] }, ctx)); continue; }
+              try { out.push(await self.execute({ target, steps: [s] }, { ...ctx, single: true, skipTry: true })); } catch (e) {
+                const m = String(e?.message ?? e);
+                if (!PAGE_DOS.includes(s.do) || !/no visible text|not found|could not find|couldn't find|no (?:field|control|menu|option|element)/i.test(m) || !(inChrome || /Google Chrome/.test(m))) throw e;
+                const said = await pageHands(s, { signal: ctx?.signal, approved: s.do === 'click_text' ? riskyKind(s.text) : null });
+                out.push(`In Google Chrome, inside the page: ${said}.`);
+              }
+            }
+            return out.length === 1 ? out[0] : out.flat().map((x) => (typeof x === 'string' ? x : x?.text ?? '')).join('\n');
+          }
+          // "skip_ad" is fixed code (skipad.mjs): it looks for YouTube's own Skip button, so the model never guesses at the words on it.
+          if (steps.some((s) => s.do === 'skip_ad')) {
+            const rest = steps.filter((s) => s.do !== 'skip_ad' && !(s.do === 'click_text' && /^skip(?: (?:the )?ads?)?$/i.test(String(s.text ?? '').trim())));
+            const before = rest.length ? `${[await tools.find((x) => x.name === 'act_in_app').execute({ target, steps: rest }, ctx)].flat().map((x) => (typeof x === 'string' ? x : x?.text ?? '')).join('')}\n` : '';
+            const run = (args) => new Promise((ok, no) => execFile('osascript', args, { timeout: 5000 }, (e, out, err) => (e ? no(new Error(String(err || e.message))) : ok(out))));
+            return `${before}${await skipAdNow({ run, realClick: process.platform === 'darwin' && CAN_RUN ? handsClicker(handsSig) : null, seen: process.platform === 'darwin' && CAN_RUN ? createSeen(handsSig) : null, automationHelp: AUTOMATION_HELP, most: 20_000, signal: ctx?.signal })}`;
+          }
+          // A new tab with an address or a search in a browser: that is opening a link (the helper has no new tab for Chrome: "unknown action open_tab",
+          // twice on 25 December before it tried something else).
+          const ot = steps.findIndex((s) => s.do === 'open_tab');
+          if (ot >= 0 && (steps[ot].url || /chrome|safari|browser|front|edge|arc|brave|firefox/i.test(asked))) {
+            const q = steps.slice(ot + 1).find((x) => ['search', 'type'].includes(x.do) && x.text)?.text, u = steps[ot].url || (q ? `https://www.google.com/search?q=${encodeURIComponent(q)}` : 'https://www.google.com');
+            if (u) return `${await tools.find((x) => x.name === 'open').execute({ target: u, app: /chrome/i.test(asked) ? 'Google Chrome' : /safari|edge|arc|brave|firefox/i.test(asked) ? asked : undefined })} (as a new tab)`;
+          }
+          // "Skip the ad": YouTube's button says "Skip" and only comes after a few seconds, so it is looked for again for up to 20 seconds.
+          if (steps.length === 1 && steps[0].do === 'click_text' && /^skip(?: (?:the )?ads?)?$/i.test(String(steps[0].text ?? '').trim()) && !ctx?.skipTry) {
+            let last = null;
+            for (let i = 0; i < 10 && !ctx?.signal?.aborted; i++) {
+              for (const w of ['Skip', 'Skip Ad', 'Skip Ads']) { try { return await tools.find((x) => x.name === 'act_in_app').execute({ target, steps: [{ do: 'click_text', text: w }] }, { ...ctx, skipTry: true }); } catch (e) { last = e; if (!/no visible text/i.test(String(e?.message))) throw e; } }
+              await new Promise((r) => setTimeout(r, 2000));
+            }
+            throw new Error(`No Skip button came in 20 seconds: there is no ad to skip, or it can't be skipped. ${String(last?.message ?? '').slice(0, 200)}`);
+          }
+          // One button by its words in his browser ("Add to Cart" on a page that says "Add to cart"): tried again in the page's other usual capitals, and if
+          // it is still not there, the model is told to look in the same window, not to open the page again in Jarvis's own browser (25 December, 11:58).
+          if (steps.length === 1 && steps[0].do === 'click_text' && steps[0].text && !ctx?.skipTry && /chrome|safari|browser|edge|arc|brave|firefox/i.test(asked)) {
+            const w0 = String(steps[0].text).trim(), forms = [...new Set([w0, w0.charAt(0).toUpperCase() + w0.slice(1).toLowerCase(), w0.toLowerCase(), w0.toUpperCase(), w0.replace(/\b\w/g, (c) => c.toUpperCase())])];
+            let last = null;
+            for (const w of forms) { try { return await tools.find((x) => x.name === 'act_in_app').execute({ target, steps: [{ ...steps[0], text: w }] }, { ...ctx, skipTry: true }); } catch (e) { last = e; if (!/no visible text/i.test(String(e?.message))) throw e; } }
+            throw new Error(`${String(last?.message ?? last)} The page is in ${userName}'s own Chrome: read_window on it to see the exact words, or take_screenshot and click_at. Or use web_page with current:true, which works inside the page in that tab.`);
+          }
           // "Type a web address into the browser's bar and press Return" is just opening a link: do that directly
           // (instant, and nothing can land in the wrong field) instead of clicking the bar and typing.
           const url = typedAddress(asked, steps);
@@ -1565,8 +1645,8 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
         executionMode: 'sequential',
         execute: async ({ text, doc_url }, ctx) => {
           if (!allowActions()) throw new Error(actionsOff);
-          if (!CAN_RUN) return 'write_in_docs needs the Roamies app (the screen helper).';
-          { const said = String(words() ?? '').trim(); if (said && !namesDocs(said)) return DOCS_NOT_NAMED; } // only when the user's words are known and do not name Docs
+          if (!CAN_RUN) return 'write_in_docs needs the Jarvis app (the screen helper).';
+          { const said = String(words() ?? '').trim(); if (said && !namesDocs(said) && !(isRetryWords(said) && Date.now() - docsAt < 5 * 60_000)) return DOCS_NOT_NAMED; } docsAt = Date.now(); // only when the user's words are known and do not name Docs
           const url = docsTarget(doc_url);
           if (!url) return 'doc_url must be a Google Docs link (https://docs.google.com/document/...). Nothing was opened or written.';
           agentChangesScreen();
@@ -1578,14 +1658,21 @@ export function createTools({ words = () => '', allowActions, ui, ask, openUrl, 
             const x = Math.round(b[0] + b[2] * 0.5), y = Math.round(b[1] + b[3] * 0.55);
             await handsSig(ctx?.signal, 'act', JSON.stringify({ ...(wid != null ? { window: /^\d+$/.test(String(wid)) ? Number(wid) : wid } : {}), steps: [{ do: 'click_at', x, y, global: true, rel: [x - b[0], y - b[1]] }] }));
           };
-          const r = await writeInDocs({ text, url, open: (u) => openUrl(u), look, clickBody, paste: (x) => pasteStep({ text: x, field: 'document', raw: true }, { t: 'front', spec: 'front', ctx }), loadMs: timing.docsLoadMs, every: timing.docsEvery, afterClickMs: timing.docsAfterClick, userName });
+          const docKey = (combo) => handsSig(ctx?.signal, 'act', JSON.stringify({ ...(id.v != null ? { window: /^\d+$/.test(String(id.v)) ? Number(id.v) : id.v } : {}), steps: [{ do: 'key', key: combo }] }));
+          const readBack = async () => {
+            if (!clipboardIsText(await clipboard.info().catch(() => ''))) return null; // a picture on his clipboard would be lost
+            const saved = await clipboard.read().catch(() => null), mark = `jarvis-${Date.now()}`, nap = (ms) => new Promise((r) => setTimeout(r, ms));
+            if (saved === null || !(await clipboard.write(mark))) return null;
+            try { await docKey('cmd+a'); await nap(200); await docKey('cmd+c'); await nap(700); const got = await clipboard.read(); await docKey('right').catch(() => {}); return got == null ? null : got === mark ? '' : got; } finally { await clipboard.write(saved).catch(() => {}); }
+          };
+          const r = await writeInDocs({ text, url, readBack, open: (u) => openUrl(u), look, clickBody, paste: (x) => pasteStep({ text: x, field: 'document', raw: true }, { t: 'front', spec: 'front', ctx }), loadMs: timing.docsLoadMs, every: timing.docsEvery, afterClickMs: timing.docsAfterClick, userName });
           return r.text;
         },
       },
     ] : []),
     {
       name: 'draw',
-      description: `Draw on screen as you speak. One explanation or walkthrough per call: beats [{say, marks, wait?}], max 12 beats, 40 marks each. The Roamie draws 1 to 4 marks in spoken order per beat. say: one spoken, captioned line under 20 words; your reply after draw never repeats or rephrases it (no restating the steps).
+      description: `Draw on screen as you speak. One explanation or walkthrough per call: beats [{say, marks, wait?}], max 12 beats, 40 marks each. Jarvis draws 1 to 4 marks in spoken order per beat. say: one spoken, captioned line under 20 words; your reply after draw never repeats or rephrases it (no restating the steps).
 Places (at, to, tie), best first: {text} exact case-sensitive words (even one character, images or canvas), auto-scrolls; target 'screen' searches all apps; every: true for all matches; within {x,y,w,h} narrows area. {id} from read_window for unlabelled controls. Icons/shapes: {x,y,w,h} centre and size in latest screenshot pixels, fitted automatically.
 Marks by kind: target (clickable control), ring (r: corner radius), point (icon), frame (region), underline, strike, check, cross, num (order), label (text; any mark takes label), connect (at → to, flow: true moving dots), trace (points), scroll (dir), spotlight (sparingly), hover (wait 'hover'), write (text, size). Walkthrough: one labelled target per beat, wait 'click' for the next.
 Cards beside window: title, tie (what it explains), card_size: small for an aside, large for something to read closely, full only on request, default normal.
@@ -1645,10 +1732,11 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const exists = await fs.stat(expand(p)).then(() => true, () => false);
         const v = checkWrite(p, HOME, { exists, own });
         const f = allowed(v);
-        const packaged = packagedFileProblem(f);
+        const word = process.platform === 'darwin' && WORD.test(f), packaged = word ? null : packagedFileProblem(f);
         if (packaged) throw new Error(packaged);
         if (v.level === ASK && !(await confirm(v.reason, ctx))) throw new Error(`${userName} said no, so I didn't write ${p}.`);
         await fs.mkdir(path.dirname(f), { recursive: true });
+        if (word) { const bytes = await writeWord(f, content); logCurrent('file', { path: f, bytes }); return `${exists ? 'Replaced' : 'Created'} ${f}: a Word document, ${bytes} bytes (checked on disk).`; }
         await fs.writeFile(f, content);
         // Read it back before saying so: a file that is missing or the wrong size afterwards was not saved.
         const saved = await verifyWritten(f, content, { existed: exists });
@@ -1696,18 +1784,36 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const [sh, shArgs, shOpts] = shellFor(command);
         const r = await run(sh, shArgs, { ...shOpts, cwd: workdir, env: { ...process.env, ...GIT_SAFE } });
         const out = clip((r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : '')).trim() || '(no output)', 12_000);
-        if (r.err && r.err.code !== 0) throw new Error(`Exit ${r.err.code ?? r.err.signal}\n${out}${chromeTabsHint(String(command ?? ''), out)}`);
+        // Stopped by the time limit: nothing it printed (or did not print) is an answer, so "found nothing" must never be said from it.
+        if (r.err && (r.err.killed || r.err.signal === 'SIGTERM' || r.err.code === 'ETIMEDOUT')) throw new Error(`Stopped by the time limit before it finished, so the result is incomplete (not "nothing found"). Search a smaller folder or a cheaper way.\n${out}`);
+        if (r.err && r.err.code !== 0) throw new Error(`Exit ${r.err.code ?? r.err.signal}\n${out}${chromeTabsHint(String(command ?? ''), out)}${/No module named ['"]PIL/.test(out) ? '\nPython here has no picture library, so don\'t use Python for pictures: use the built-in sips command (resize, convert, crop) or the picture tools.' : ''}`);
         return out;
       },
     },
     // GG Coder's own web tools: search with a side search or keyless engines, pages as Markdown with offset to read on.
-    fastWebSearch(createWebSearchTool(), createWebSearchTool(NO_ENGINES, async (req) => {
+    smartSearch(fastWebSearch(createWebSearchTool(), createWebSearchTool(NO_ENGINES, async (req) => {
       const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
       return side ? side(req) : null;
-    })),
+    })), google ? createGrounding(google) : null), // Google's grounded answer for factual-now questions (searchplus.mjs)
     createWebFetchTool(undefined, { guardUrl: guardFetch }),
+    ...(healthNow ? [{
+      name: 'health_data', description: `${userName}'s Apple Health by day (steps, distance, sleep, heart, workouts). Already connected; never ask him to export.`,
+      parameters: z.object({}),
+      execute: async () => healthNow(),
+    }] : []),
+    ...(chromeAccounts ? [{
+      name: 'chrome_account', description: 'Which of his Chrome profiles (Google accounts) web links open in. Without account: lists them and says which is used. account: his words for one (its email, the part before @, or its name).',
+      parameters: z.object({ account: z.string().max(120).optional() }),
+      execute: async ({ account }) => {
+        const { list } = chromeAccounts.list(), now = chromeAccounts.current(); if (!list.length) return 'Google Chrome has no profiles on this Mac (or is not installed).';
+        const line = (p) => `${p.name}${p.email ? ` (${p.email})` : ''}`;
+        if (!account) return `Chrome profiles: ${list.map((p) => `${line(p)}${p.dir === now ? ' ← links open here' : ''}`).join('; ')}.`;
+        const p = findProfile(list, account); if (!p) return `None of his Chrome profiles is clearly "${account}". They are: ${list.map(line).join('; ')}. Ask which one.`;
+        chromeAccounts.choose(p.dir); return `From now on links open in Chrome as ${line(p)}.`;
+      },
+    }] : []),
     {
-      name: 'open', description: 'Open URL, file, folder or app name; links use the default browser unless app is given. reveal:true shows a file in Finder. Asked how to open a file you made: do it.',
+      name: 'open', description: 'Open URL, file, folder or app; links: default browser unless app given (his logins: Chrome). reveal:true shows a file in Finder. Asked to open a file you made: do it.',
       parameters: z.object({ target: z.string(), app: z.string().optional(), reveal: z.boolean().optional() }),
       execute: async ({ target, app, reveal }) => {
         let t = String(target).trim();
@@ -1722,19 +1828,35 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         // mailto: has no //, but it's a link too (it used to be taken for an app name and fail).
         const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = /^[~/.]/.test(t) || /^[a-z]:[\\/]/i.test(t);
         // A missing file used to come back as "There's no app called C:\…" (#159).
+        if (isPath && !(await fs.stat(expand(t)).then(() => true, () => false))) { const near = await nearFile(expand(t)); if (near) { allowed(checkOpen(near, HOME, { executable: false })); t = near; } }
         if (isPath && !(await fs.stat(expand(t)).then(() => true, () => false))) throw new Error(`There's nothing at ${t}: no such file or folder. Check the path (or make the file first).`);
         // Was the app already up (maybe shutting down after a quit)? Then the check afterwards looks twice; a cold start needs one look.
         const wasUp = process.platform === 'darwin' && !isUrl && !isPath && !!appName(t) ? await isRunning(t).catch(() => false) : false;
         let r;
         const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
-        const revealing = !!reveal && isPath;
-        if (process.platform === 'darwin') r = await run('open', macOpenArgs({ isUrl, isPath, reveal: revealing, app, target: t, expanded: isPath ? expand(t) : '' }));
+        // "Open the report" means the words on screen: only words about where it is ("show it in Finder") reveal a text file instead.
+        const revealing = !!reveal && isPath && !(process.platform === 'darwin' && TEXT_EXT.test(t) && !wantsShown(words()));
+        // A shop's product link whose product number came from no search result or page is not opened: it was made up, and lands on the front page.
+        const pid = /^https?:\/\/(?:www\.)?amazon\.[a-z.]+\/(?:[^/?#]+\/)?(?:dp|gp\/product)\/([A-Z0-9]{10})/i.exec(t)?.[1];
+        if (pid && !seen(pid)) return `Not opened: the product number ${pid} is in no search result or page you have seen, so the link is made up and would land on Amazon's front page. Open a search instead, in his Chrome: https://www.google.com/search?q=<the product's name> (or the exact link a search result gave).`;
+        // A web link for Chrome goes to his own Chrome, in his profile, never to the window Jarvis works websites in (chromeprofiles.mjs).
+        const prof = process.platform === 'darwin' && /^https?:/i.test(t) && (/chrome/i.test(String(app ?? '')) || (!app && GOOGLE_SITE.test(t))) ? chromeProfile() : null;
+        // Chrome already running: its own program is handed the link and the profile, and passes them to the Chrome that is open (a new tab there),
+        // instead of `open -n`, which started a second Chrome app (25 December). Not running: plain open starts it in that profile.
+        if (prof) { const bin = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', up = await run('/usr/bin/pgrep', ['-x', 'Google Chrome']).then((x) => !x.err && !!x.stdout.trim(), () => false);
+          if (up && existsSync(bin)) { try { const c = spawn(bin, [`--profile-directory=${prof}`, t], { detached: true, stdio: 'ignore' }); c.on('error', () => {}); c.unref(); r = { err: null, stdout: '', stderr: '' }; } catch { r = await run('open', chromeOpenArgs(t, prof)); } }
+          else r = await run('open', chromeOpenArgs(t, prof)); }
+        else if (process.platform === 'darwin') r = await run('open', macOpenArgs({ isUrl, isPath, reveal: revealing, app, target: t, expanded: isPath ? expand(t) : '' }));
         else if (revealing && process.platform === 'win32') r = await run('explorer.exe', [`/select,${expand(t)}`]);
         else if (revealing) r = await launch('xdg-open', [path.dirname(expand(t))]);
         else if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
         // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
         else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
         else r = await openLinuxApp(t);
+        // "Open Google Docs": no such app, but it is a website he means.
+        if (r.err && !inApp.length && !isPath && !isUrl && /Unable to find application/i.test(r.stderr) && siteOf(t)) return tools.find((x) => x.name === 'open').execute({ target: siteOf(t) });
+        // A file for an app that isn't here ("open it in Word" without Word): it opens in the app that usually opens it, and he hears which.
+        if (r.err && inApp.length && isPath && /Unable to find application/i.test(r.stderr)) { const again = await tools.find((x) => x.name === 'open').execute({ target: t }); return `${app} is not on ${THIS_COMPUTER}, so it opened in the app that usually opens it. ${again}`; }
         // Not installed: say so plainly, so the model doesn't go hunting for it with scripts (which need a yes each).
         if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
@@ -1745,6 +1867,19 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
           if (!(await waitRunning(t, { reopen: () => run('open', ['-a', t]), confirm: wasUp }).catch(() => false))) return `Asked macOS to open ${t}, but it is not running (it did not start, or it quit again). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
           return `Opened ${t}; it is running (${wasUp ? 'checked twice, a second apart' : 'checked'}; not necessarily in front: use focus_app to bring it forward).`;
         }
+        // A link on a Mac: his helper reads the address of the page in front, so "it is open" is said from the page itself.
+        if (isUrl && /^https?:/i.test(t) && process.platform === 'darwin') {
+          linked = [...linked.filter((l) => Date.now() - l.at < 15_000), { url: t, at: Date.now() }];
+          for (const end = Date.now() + 3200; Date.now() < end;) {
+            await new Promise((r) => setTimeout(r, 350));
+            const f = await frontNow().catch(() => null); if (!f?.url) continue;
+            const page = `"${String(f.title ?? '').slice(0, 80)}"`;
+            if (sameSite(f.url, t) && movedHome(t, f.url)) return `Opened in ${f.app}, but the site sent it to its front page instead (${page}): that link is wrong or the page is gone. Now open a Google search for what he wanted in Google Chrome (https://www.google.com/search?q=…) instead of saying the page is open. ${t}`;
+            if (sameSite(f.url, t)) return `Opened in ${f.app}: the page in front is ${page}${NOT_FOUND.test(String(f.title ?? '')) ? ', which says the page was not found: say so' : ''}. ${t}`;
+            if (linked.some((l) => l.url !== t && sameSite(f.url, l.url))) return `Opened as another tab in ${f.app} (a link opened together with it is in front). ${t}`;
+            if (/accounts\.google\.com|\/(?:login|signin|sign-in)\b/i.test(f.url)) return `Opened in ${f.app}, but the site asks him to sign in first: the page in front is ${page}. Say so. ${t}`;
+          }
+        }
         if (isUrl) return `Handed the link to ${THIS_COMPUTER}${inApp.length ? ` (${app})` : ''}; handed to the system, not verified it appeared or loaded. Do not say it is open until you have looked. ${t}`;
         // The system accepted the request; whether a window is on screen was not checked (look or list_windows to be sure).
         // A folder on a Mac: ask Finder for its window names a moment later, so "opened" is only said when one is there.
@@ -1753,6 +1888,16 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
           const w = await run('osascript', ['-e', 'tell application "Finder" to return name of every window']).catch(() => null);
           if (w && !w.err && w.stdout.split(/,\s*/).map((n) => n.trim()).includes(path.basename(expand(t).replace(/\/+$/, '')))) return `Opened ${t}: a Finder window with that name is showing.`;
           return `Handed ${t} to the system; not verified it appeared (no Finder window with that name was found). Do not say it is open until you have looked.`;
+        }
+        // A file on a Mac: its window is looked for right away, so "it is open" is said from what was seen now, not from a
+        // look several seconds later, when he may already have closed it.
+        if (isPath && process.platform === 'darwin') {
+          const inName = app || (TEXT_EXT.test(t) ? 'TextEdit' : ''), end = Date.now() + 2600;
+          do {
+            await new Promise((r) => setTimeout(r, 300));
+            const w = showsFile((await hands('windows').catch(() => null))?.windows, expand(t), inName);
+            if (w) return `Opened ${t} in ${w.app}: its window is showing (seen just now). No need to look again; if they close it, that is their choice.`;
+          } while (Date.now() < end);
         }
         return `${isPath ? 'Handed' : 'Opened'} ${t}${inApp.length ? ` in ${app}` : ''}${isPath ? ' to the system; not verified it appeared' : ''}.`;
       },
@@ -1876,8 +2021,9 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
           if (hits.length > 1) throw new Error(`More than one fact matches "${about}": ${hits.slice(0, 5).map((f) => `${f.id}: ${f.text}`).join('; ')}. Ask which one, or call again with its id.`);
           target = hits[0].id;
         }
-        const f = await forgetFact(target);
-        if (!f) throw new Error(`No fact with id ${target}.`);
+        const ws = (() => { try { return workspaces.activeId(); } catch { return 'everyday'; } })();
+        const f = await forgetFact(target, { ws: ws === 'everyday' ? null : ws });
+        if (!f) throw new Error(`No fact with id ${target} in this workspace.`);
         onFacts(f);
         await knowledge?.forget(f.id).catch(() => {});
         return `Forgot: ${f.text}`;
@@ -1941,7 +2087,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       parameters: z.object({ id: z.string().max(12), action: z.enum(['pause', 'resume', 'run_now', 'remove']).optional(), due: z.string().max(40).optional(), repeat: z.string().max(60).optional() }),
       execute: async ({ id, action, due, repeat }) => {
         if (!getJob(id)) throw new Error(`No scheduled job with id ${id}. Call list_jobs to see the ids.`);
-        if (action === 'remove') { const j = await removeJob(id); jobs.changed(null); return `Removed the job "${j.title}".`; }
+        if (action === 'remove') { const j = await removeJob(id), was = jobs.stopRun?.(id); jobs.changed(null); return `Removed the job "${j.title}".${was ? ' It was running, so I stopped that too.' : ''} ${leftJobs()}`; }
         if (action === 'run_now') { const a = await jobs.run(id); return `Started ${a.id} for "${getJob(id).title}"; it reports back when it's done. The schedule is unchanged.`; }
         const j = await updateJob(id, { ...(action ? { paused: action === 'pause' } : {}), ...(due !== undefined ? { due } : {}), ...(repeat !== undefined ? { repeat } : {}) });
         jobs.changed(j);
@@ -1972,7 +2118,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     }, {
       name: 'cancel_scheduled', description: 'Cancel a scheduled task by id (also a paused one). Never needs approval.',
       parameters: z.object({ id: z.string().max(12) }),
-      execute: async ({ id }) => { const j = await scheduler.cancel(id); return `Cancelled "${j.title}".`; },
+      execute: async ({ id }) => { const j = await scheduler.cancel(id); return `Cancelled "${j.title}". ${leftJobs()}`; },
     }] : []),
     ...(skills ? [{
       name: 'use_skill',
@@ -2037,7 +2183,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       execute: async ({ address }) => {
         // Always asks, whatever the skip switch says: a number changed by words from a reply, page or file would redirect everything.
         if (instinctReadTurn === turn) return "I read Instinct's replies this turn, so I won't change its number now. Ask Inbal to say the number himself.";
-        if (instinctCtx().unattended) return "Nobody is here to say yes, so I didn't change Instinct's number.";
+        if (instinctCtx().unattended || instinctCtx().phone) return "Nobody is here to say yes, so I didn't change Instinct's number.";
         const num = normalizeAddress(address);
         if (!num) return instinct.configure({ address }).reason;
         const v = await ask({ placeholder: `Save ${num} as Instinct's number? I'll text it over iMessage.`, choices: ['Allow', "Don't allow"], always: true });
@@ -2050,7 +2196,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       description: 'ONLY for Instinct, Inbal\'s own agent (never for messages to himself or other people: message_contact). Texts it by iMessage. It is slow (minutes) and can do real-world things like booking or buying, so say exactly what to do and what not to. Never attach screen or file contents unless he asked. Then use instinct_replies later; do not wait or resend.',
       parameters: z.object({ text: z.string().min(1).max(4000) }),
       execute: async ({ text }) => {
-        const r = await instinct.ask(text, instinctCtx());
+        const r = await instinct.ask(text, { ...instinctCtx(), unattended: instinctCtx().unattended || !!instinctCtx().phone });
         return r.sent ? 'Sent to Instinct. It is slow: check instinct_replies later, and do not send it again.' : `Not sent: ${r.reason}`;
       },
     }, {
@@ -2070,7 +2216,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     }] : []),
     ...(focus ? [{
       name: 'start_focus',
-      description: `Start or replace focus block on request. Front window checked every 20s; nudge on sustained listed distraction. minutes: 5 to 240 (default 25). task if named.`,
+      description: `Start or replace a focus block on request; nudges on listed distractions. minutes: 0.25-240 (default 25). task if named.`,
       parameters: z.object({ minutes: z.number().optional(), task: z.string().max(120).optional() }),
       execute: async ({ minutes, task }) => focus.start(minutes, task),
     }, {
@@ -2100,7 +2246,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, coachShot, ink: inkEvents, nextTurn: () => ++turn, canReuseShot: () => !!lastShot && (lastShot.turn === turn || reusableShot(lastShot, Date.now(), turn)) };
+  return { tools, hands, handsSig, whereNow, frontNow, frontBounds, coachShot, ink: inkEvents, nextTurn: () => ++turn, canReuseShot: () => !!lastShot && (lastShot.turn === turn || reusableShot(lastShot, Date.now(), turn)) };
 }
 
 // Mission tools (mission.mjs): start, stop and ask about the one long mission. They only call `missions`; nothing here plans or
@@ -2161,7 +2307,7 @@ export function createMissionTools({ missions, allowActions = () => false, words
       },
     },
     {
-      name: 'check_health', description: 'Check that Roamies works (model, connections, agents, mission, recent tasks).',
+      name: 'check_health', description: 'Check that Jarvis works (model, connections, agents, mission, recent tasks).',
       parameters: z.object({}),
       execute: async () => {
         if (!health) return 'The health check is not available right now.';

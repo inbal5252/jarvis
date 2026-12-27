@@ -1,7 +1,9 @@
 // Composio as the connection layer (https://connect.composio.dev/mcp): the address, the app → toolkit names, how its answers are read,
 // and the helper the briefing / proactive / deadline code uses to find "the Gmail" or "the Calendar" whether that is a Google connection
 // of its own or Composio. Nothing here talks to the network: calls go through mcp.mjs, which keeps the key in the secret store.
+import { jsonIn } from './phrases.mjs';
 import { COMPOSIO_SERVER, checkMcpCall } from './safety.mjs';
+import { routeFor } from './routes.mjs';
 
 export const COMPOSIO_NAME = COMPOSIO_SERVER;
 export const COMPOSIO_URL = 'https://connect.composio.dev/mcp';
@@ -24,7 +26,7 @@ export function resolveApp(name) {
   return app ? { app, title: app === 'spotify' ? 'Spotify' : APP_TITLES[app] } : null;
 }
 /** The plain answer when a name has no toolkit. Nothing is connected. */
-export const noToolkit = (name) => `I don't have a connection for "${String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)}": there is no toolkit for it here, so I connected nothing. I can connect Gmail, Google Calendar, Google Drive, YouTube, Notion, Slack or Spotify.`;
+export const noToolkit = (name) => `I don't have a connection for "${String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)}": there is no toolkit for it here, so I connected nothing. I can connect Gmail, Google Calendar, Google Drive, YouTube, Notion, Slack or Spotify. ${routeFor(name)}`;
 
 // Calendar write access. A Composio write that fails for want of access is reported plainly, once as "read-only" (offer a reconnect that asks for write access),
 // and, if it fails again after a reconnect, as 'not_possible_via_api' (the screen fallback may be offered later: Phase 6; nothing here builds it).
@@ -126,20 +128,63 @@ export function serverFor(mcp, app) {
   if (own) return { server: own.name, composio: false };
   return rows.some((s) => s.name === COMPOSIO_NAME && s.state === 'connected') ? { server: COMPOSIO_NAME, composio: true } : null;
 }
+/** Right after a start the connections are still coming up: wait for them, instead of saying that his calendar is not connected. */
+export async function whenReady(mcp, ms = 9000) {
+  try { if (!(mcp?.status?.() ?? []).some((s) => s.enabled && ['idle', 'connecting'].includes(s.state))) return; } catch { return; }
+  let t; try { await Promise.race([Promise.resolve(mcp.ready?.()), new Promise((r) => { t = setTimeout(r, ms); })]); } catch { /* what is there is used */ } finally { clearTimeout(t); }
+}
+/** Set up, but not there right now (no internet, or the service is down). */
+export const outOfReach = (mcp) => { try { return mcp.status().some((s) => s.enabled && /composio|calendar|gcal|gmail/i.test(s.name) && ['idle', 'connecting', 'error'].includes(s.state)); } catch { return false; } };
 /**
  * Run ONE read-only action through Composio's COMPOSIO_MULTI_EXECUTE_TOOL (the briefing and the bill scan use this, never a write). The same
  * classifier that judges the model's calls must call it a read first, or nothing runs. → the action's data (see unwrap), or throws.
  */
-export async function composioRead(mcp, slug, args = {}) {
-  const call = { tools: [{ tool_slug: slug, arguments: args }] };
+export async function composioRead(mcp, slug, args = {}, { account } = {}) {
+  const toolkit = String(slug).split('_')[0].toLowerCase(), use = account ?? accounts.get(toolkit) ?? null;
+  const call = { tools: [{ tool_slug: slug, arguments: args, ...(use ? { account: use } : {}) }] };
   const v = checkMcpCall({ server: COMPOSIO_NAME, name: 'COMPOSIO_MULTI_EXECUTE_TOOL', args: call });
   if (v.level !== 'safe') throw new Error(`${slug} is not a read-only action, so it was not run.`);
   const t = await mcp.tool(COMPOSIO_NAME, 'COMPOSIO_MULTI_EXECUTE_TOOL');
-  const out = await t.execute({ ...call, sync_response_to_workbench: false }, {});
+  // A failed call comes back as an answer, or thrown with that same answer as its text: both are read the same way.
+  let out; try { out = await t.execute({ ...call, sync_response_to_workbench: false }, {}); } catch (e) { const m = String(e?.message ?? ''); let f = jsonIn(m); if (!f) { const flat = m.replace(/\\+n/g, '\n').replace(/\\+"/g, '"'); if (accountsIn(flat).length) f = { error: flat }; } if (!f || typeof f !== 'object' || !(f.successful === false || f.error || f.data)) throw e; out = JSON.stringify({ ...f, successful: false }); }
   const j = jsonOf(out);
-  if (j && (j.successful === false || j.error)) throw new Error(String(j.error ?? 'Composio could not run that').slice(0, 160));
+  if (j && (j.successful === false || j.error)) {
+    const why = readFailure(j);
+    // Several accounts for this app and none chosen: the first one Composio lists, and the list is kept so he can pick another.
+    const names = accountsIn(why);
+    // The saved account is gone from Composio: forget it and let it choose again.
+    if (use && account === undefined && accounts.get(toolkit) === use && /account/i.test(why) && !names.length && !quotaIn(why)) { accounts.delete(toolkit); onAccounts(toolkit); return composioRead(mcp, slug, args); }
+    if (names.length && !use && account === undefined) { known.set(toolkit, names); accounts.set(toolkit, names[0]); onAccounts(toolkit); return composioRead(mcp, slug, args, { account: names[0] }); }
+    throw new Error(why.slice(0, 300));
+  }
   return unwrap(out);
 }
+// The account chosen per app ('youtube' → 'WhatIfProductions') when Composio has several; set from the settings at start.
+const accounts = new Map(), known = new Map();
+let onAccounts = () => {};
+export const composioAccounts = { set(toolkit, name) { if (name) accounts.set(toolkit, name); else accounts.delete(toolkit); }, get: (toolkit) => accounts.get(toolkit) ?? null, list: (toolkit) => known.get(toolkit) ?? [], setList(toolkit, names) { if (Array.isArray(names) && names.length) known.set(toolkit, names.map(String).slice(0, 10)); }, onChange(fn) { onAccounts = fn; } };
+/** The real reason a run failed: the first tool's own error, not "1 out of 1 tools failed". */
+export function readFailure(j) {
+  const r = (Array.isArray(j?.data?.results) ? j.data.results : Array.isArray(j?.results) ? j.results : [])[0];
+  const msg = r?.error ?? r?.response?.error ?? r?.response?.data?.message ?? j?.error ?? 'Composio could not run that';
+  return typeof msg === 'string' ? msg : JSON.stringify(msg);
+}
+/** "Multiple youtube accounts connected ... - \"A\"\n- \"B\"" → ['A', 'B']. */
+export const accountsIn = (why) => (/multiple \w+ accounts connected/i.test(String(why)) ? [...String(why).matchAll(/^\s*-\s*"([^"]{1,80})"/gm)].map((m) => m[1]) : []);
+/** An app linked more than once ("Multiple googlecalendar accounts connected"), from an answer or an error: nothing ran. → { toolkit, names } or null */
+export function manyAccounts(x) {
+  const flat = (x instanceof Error ? x.message : textOf(x)).replace(/\\+n/g, '\n').replace(/\\+"/g, '"'), names = accountsIn(flat); if (names.length < 2) return null;
+  const toolkit = /multiple (\w+) accounts connected/i.exec(flat)[1].toLowerCase(); known.set(toolkit, names); if (!names.includes(accounts.get(toolkit))) accounts.set(toolkit, names[0]); onAccounts(toolkit); return { toolkit, names };
+}
+/** The same call, with the account filled in for that app wherever none was given: one name, or every name (a read of all of them at once). */
+export const withAccounts = (call, toolkit, names) => ({ ...call, tools: (call.tools ?? []).flatMap((t) => (t.account || String(t.tool_slug).split('_')[0].toLowerCase() !== toolkit ? [t] : names.map((account) => ({ ...t, account })))) });
+/** composioRead from every linked account of that app: a list with each one's data. One that fails is left out; only when all do it throws. */
+export async function composioReadAll(mcp, slug, args = {}) {
+  const first = await composioRead(mcp, slug, args), toolkit = String(slug).split('_')[0].toLowerCase(), used = accounts.get(toolkit), rest = used ? (known.get(toolkit) ?? []).filter((n) => n !== used).slice(0, 5) : [];
+  return [first, ...(await Promise.all(rest.map((account) => composioRead(mcp, slug, args, { account }).catch(() => null)))).filter((x) => x != null)];
+}
+/** Google's daily allowance for this app is used up (YouTube's comes back at midnight California time). */
+export const quotaIn = (why) => /quotaExceeded|exceeded your\s+(?:<a[^>]*>)?\s*quota|request cannot be completed because you have exceeded|dailyLimitExceeded/i.test(String(why));
 
 // ---------------------------------------------------------------- calendar_create (a virtual tool of use_connection on Composio)
 // Composio shows only meta-tools; the real Google Calendar slug is found once with COMPOSIO_SEARCH_TOOLS, run through
@@ -150,6 +195,14 @@ const slugs = { create: null, read: null };
 export const resetSlugCache = () => { slugs.create = null; slugs.read = null; };
 const ISO_LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})?$/;
 /** The Composio tools a call may name; anything else does not exist there. */
+/** What COMPOSIO_SEARCH_TOOLS would have found, for when it is not offered: the usual actions, by the names Composio uses (checked 23 December 2026). */
+export const KNOWN_ACTIONS = `COMPOSIO_SEARCH_TOOLS is not offered on this connection. Do not call it again. Call COMPOSIO_MULTI_EXECUTE_TOOL with args {"tools":[{"tool_slug":"...","arguments":{...}}]} and one of these:
+- GOOGLECALENDAR_EVENTS_LIST {"calendarId":"primary","timeMin":"2026-12-24T00:00:00Z","timeMax":"...","singleEvents":true,"orderBy":"startTime"}
+- GOOGLECALENDAR_UPDATE_EVENT {"event_id","start_datetime"}; GOOGLECALENDAR_DELETE_EVENT {"event_id"}. To add an event use the tool calendar_create with {title,start,end}.
+- GMAIL_FETCH_EMAILS {"query":"in:inbox newer_than:1d","max_results":10}; GMAIL_CREATE_EMAIL_DRAFT {"recipient_email","subject","body"}; GMAIL_SEND_EMAIL {"recipient_email","subject","body"}
+- GOOGLEDRIVE_FIND_FILE {"q":"name contains 'report'"}
+- YOUTUBE_GET_CHANNEL_STATISTICS {"mine":true,"part":"snippet,statistics"}
+For another app: COMPOSIO_GET_TOOL_SCHEMAS {"tool_slugs":["APP_ACTION"]} shows whether a name exists.`;
 export const NO_SUCH_COMPOSIO_TOOL = (tool) => `Composio has no tool called "${String(tool).slice(0, 60)}", so nothing ran and nothing was done. It has only COMPOSIO_SEARCH_TOOLS (finds the real action slug), COMPOSIO_GET_TOOL_SCHEMAS, COMPOSIO_MULTI_EXECUTE_TOOL (the slug goes inside tools[]), COMPOSIO_MANAGE_CONNECTIONS and COMPOSIO_WAIT_FOR_CONNECTIONS. Search first; never guess a slug. For a calendar event use tool "${CALENDAR_CREATE}" with args {"title":"…","start":"2026-12-20T15:00:00","end":"…","location":"…"}.`;
 /** "Sat 20 Dec 2026, 15:00" from an ISO local time, with no time-zone arithmetic. */
 export function whenText(iso) {
@@ -166,12 +219,26 @@ export function pickSlugs(found) {
   const read = f.find((s) => /(EVENTS_GET|GET_EVENT)$/.test(s)) ?? f.find((s) => /(FIND_EVENT|EVENTS_LIST|LIST_EVENTS)$/.test(s)) ?? null;
   return { create, read };
 }
-const failureOf = (out) => {
+export const failureOf = (out) => {
   const j = jsonOf(out); let why = null;
   if (j && (j.successful === false || (typeof j.error === 'string' && j.error))) why = String(j.error ?? 'it did not work');
   walk(j, (o) => { if (!why && (o.successful === false || (typeof o.error === 'string' && o.error))) why = String(o.error ?? o.message ?? 'it did not work'); });
   return why;
 };
+/** Money apps are never done through the screen for him. */
+const MONEY = /PAYPAL|STRIPE|BANK|PAYMENT|PAYOUT|INVOICE|TRANSFER|WALLET|COINBASE|PLAID|WISE|REVOLUT|VENMO/i;
+/**
+ * The screen fallback: a write the connection cannot do (refused, or not offered at all) can still be done in the app or its website. The note asks for
+ * his one yes first. null when the call worked, when it only failed on its details or its sign-in, for a read, or for a money app.
+ */
+export function screenOffer(out, args) {
+  const names = (Array.isArray(args?.tools) ? args.tools : []).map((t) => String(t?.tool_slug ?? '')).filter(Boolean);
+  if (!names.length || names.some((n) => MONEY.test(n)) || names.every((n) => /(?:^|_)(GET|LIST|FETCH|SEARCH|FIND|READ)(?:_|$)/.test(n))) return null;
+  const why = failureOf(out);
+  if (!why || /no (?:active )?connect|not connected|sign[- ]?in|expired|token|\b401\b|rate limit|\b429\b|quota|timed? ?out/i.test(why)) return null;
+  if (!REFUSED.test(why) && !/not (?:supported|available|possible|implemented|allowed)|unsupported|premium|no such (?:tool|action)|(?:tool|action) not found/i.test(why)) return null;
+  return 'The connection cannot do this. Say so in one sentence, then ask him: "I can try through your screen instead, approve?" Only after his yes: open the app or its website, take_screenshot, do it step by step, and take_screenshot again to check it before you say it is done. Without a yes, do nothing.';
+}
 const eventIdIn = (out) => { let id = null; walk(unwrap(out), (o) => { if (!id && typeof o.id === 'string' && o.id.length > 5) id = o.id; }); return id; };
 /**
  * Plan a calendar event: validates the arguments and finds (once, cached) the real slugs. run(metaToolName, args) → the tool's answer.
@@ -185,8 +252,8 @@ export async function calendarPlan({ run, args }) {
   const end = String(args?.end ?? args?.end_datetime ?? '').trim();
   if (end && !ISO_LOCAL.test(end)) throw new Error('calendar_create needs end in the same form as start, like 2026-12-20T16:00:00. Nothing was added.');
   if (!slugs.create) {
-    const out = await run('COMPOSIO_SEARCH_TOOLS', { queries: [{ use_case: 'create an event in Google Calendar' }, { use_case: 'get a Google Calendar event by id' }], session: { generate_id: true } });
-    const p = pickSlugs(slugsIn(out));
+    // The search is gone from some accounts' tool list (his, since 18 December): then the names Composio uses today are taken as they are.
+    let p; try { p = pickSlugs(slugsIn(await run('COMPOSIO_SEARCH_TOOLS', { queries: [{ use_case: 'create an event in Google Calendar' }, { use_case: 'get a Google Calendar event by id' }], session: { generate_id: true } }))); } catch (e) { if (!/no tool called/i.test(String(e?.message))) throw e; p = { create: 'GOOGLECALENDAR_CREATE_EVENT', read: 'GOOGLECALENDAR_EVENTS_GET' }; }
     if (!p.create) throw new Error("Composio's search found no Google Calendar action to create an event (Google Calendar may not be connected: call connect_app with app calendar). Nothing was added.");
     slugs.create = p.create; slugs.read = p.read;
   }
@@ -195,7 +262,7 @@ export async function calendarPlan({ run, args }) {
   else { const m = Math.max(1, Math.round(Number(args?.minutes) || 60)); if (m >= 60) arguments_.event_duration_hour = Math.floor(m / 60); if (m % 60) arguments_.event_duration_minutes = m % 60; }
   if (args?.location) arguments_.location = String(args.location).slice(0, 200);
   if (args?.description) arguments_.description = String(args.description).slice(0, 1000);
-  return { call: { tools: [{ tool_slug: slugs.create, arguments: arguments_ }] }, create: slugs.create, read: slugs.read, title, start };
+  return { call: { tools: [{ tool_slug: slugs.create, arguments: arguments_, ...(accounts.get('googlecalendar') ? { account: accounts.get('googlecalendar') } : {}) }] }, create: slugs.create, read: slugs.read, title, start };
 }
 /** Run the planned create, read the event back, and say only what was verified. */
 export async function calendarFinish({ run, plan }) {
@@ -205,13 +272,21 @@ export async function calendarFinish({ run, plan }) {
   const why = failureOf(out);
   if (why) throw new Error(`The calendar event was NOT created: ${why.replace(/\s+/g, ' ').slice(0, 200)}`);
   const id = eventIdIn(out);
-  let seen = false;
-  if (plan.read) {
+  // The answer to "create" is the saved event itself: an id with its own link or "confirmed" is Google saying that it is there.
+  let made = false; walk(unwrap(out), (o) => { if (typeof o.id === 'string' && o.id === id && (/^confirmed$/i.test(String(o.status ?? '')) || /google\.com\/calendar/i.test(String(o.htmlLink ?? '')))) made = true; });
+  let seen = made;
+  if (!seen && plan.read) {
     try {
       const day = plan.start.slice(0, 10);
       const rargs = /EVENTS_GET$|GET_EVENT$/.test(plan.read) && id ? { calendar_id: 'primary', event_id: id } : { calendar_id: 'primary', timeMin: `${day}T00:00:00Z`, timeMax: `${day}T23:59:59Z`, q: plan.title };
       const back = await run('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: plan.read, arguments: rargs }], sync_response_to_workbench: false });
       seen = !failureOf(back) && (id ? textOf(back).includes(id) : false) || (!failureOf(back) && textOf(back).toLowerCase().includes(plan.title.toLowerCase()));
+    } catch { seen = false; }
+  }
+  if (!seen) { // looked for in the list of that day
+    try {
+      const d = new Date(plan.start.slice(0, 19)), back = await run('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GOOGLECALENDAR_EVENTS_LIST', arguments: { calendarId: 'primary', timeMin: new Date(d.getTime() - 864e5).toISOString(), timeMax: new Date(d.getTime() + 864e5).toISOString(), singleEvents: true, orderBy: 'startTime' } }], sync_response_to_workbench: false });
+      seen = !failureOf(back) && ((!!id && textOf(back).includes(id)) || textOf(back).toLowerCase().includes(plan.title.toLowerCase()));
     } catch { seen = false; }
   }
   const when = whenText(plan.start);

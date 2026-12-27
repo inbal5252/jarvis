@@ -5,6 +5,8 @@ fn main() {
     {
         build_swift_helper("voice");
         build_swift_helper("hands");
+        build_live_helper();
+        build_recall_helper();
     }
     tauri_build::build()
 }
@@ -21,14 +23,71 @@ fn build_swift_helper(name: &str) {
     std::fs::create_dir_all(&dir).expect("create binaries dir");
     let out = dir.join(format!("roamies-{name}-{target}"));
     let status = Command::new("swiftc")
-        .args(["-O", "-swift-version", "5", "-target", &format!("{arch}-apple-macos11.0")])
-        // Newer than macOS 11: loaded only where it exists (used behind #available).
+        .args(["-O", "-swift-version", "5", "-target", &format!("{arch}-apple-macos13.5")]) // the same oldest macOS as tauri.conf.json (minimumSystemVersion)
+        // Loaded only where it exists (its newer calls are used behind #available).
         .args(["-Xlinker", "-weak_framework", "-Xlinker", "ScreenCaptureKit", "-o"])
         .arg(&out)
         .args(sources(name))
         .status()
         .expect("swiftc not found (install the Xcode Command Line Tools)");
     assert!(status.success(), "compiling the {name} helper failed");
+}
+
+/// roamies-live (the phone app's live view of the screen), put beside the app. An extra: if it can't be built the app is still built,
+/// and the phone shows pictures instead of video.
+#[cfg(target_os = "macos")]
+fn build_live_helper() {
+    use std::path::PathBuf;
+    println!("cargo:rerun-if-changed=live");
+    let (Ok(target), Ok(out)) = (std::env::var("TARGET"), std::env::var("OUT_DIR")) else { return };
+    let arch = if target.starts_with("aarch64") { "arm64" } else { "x86_64" };
+    // OUT_DIR is somewhere inside target/<profile>/build (how deep depends on the Cargo version); the app itself is in target/<profile>.
+    let out = PathBuf::from(out);
+    let Some(dir) = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()) else { return };
+    let bin = dir.join("roamies-live");
+    let _ = std::fs::remove_file(&bin);
+    let built = std::process::Command::new("swiftc")
+        .args(["-O", "-swift-version", "5", "-target", &format!("{arch}-apple-macos13.5"), "-o"])
+        .arg(&bin)
+        .arg("live/main.swift")
+        .output();
+    match built {
+        Ok(o) if o.status.success() => println!("cargo:warning=live view helper: built"),
+        Ok(o) => {
+            for line in String::from_utf8_lossy(&o.stderr).lines().filter(|l| l.contains("error:")).take(12) {
+                println!("cargo:warning=live view helper: {line}");
+            }
+        }
+        Err(e) => println!("cargo:warning=live view helper: {e}"),
+    }
+}
+
+/// roamies-recall (screen memory and "watch me"), put beside the app. An extra like roamies-live: if it can't be built (or swiftc is
+/// missing) the app is still built, and Jarvis says those two features are off.
+#[cfg(target_os = "macos")]
+fn build_recall_helper() {
+    use std::path::PathBuf;
+    println!("cargo:rerun-if-changed=recall");
+    let (Ok(target), Ok(out)) = (std::env::var("TARGET"), std::env::var("OUT_DIR")) else { return };
+    let arch = if target.starts_with("aarch64") { "arm64" } else { "x86_64" };
+    let out = PathBuf::from(out);
+    let Some(dir) = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()) else { return };
+    let bin = dir.join("roamies-recall");
+    let _ = std::fs::remove_file(&bin);
+    let built = std::process::Command::new("swiftc")
+        .args(["-O", "-swift-version", "5", "-target", &format!("{arch}-apple-macos13.5"), "-o"])
+        .arg(&bin)
+        .arg("recall/main.swift")
+        .output();
+    match built {
+        Ok(o) if o.status.success() => println!("cargo:warning=screen memory helper: built"),
+        Ok(o) => {
+            for line in String::from_utf8_lossy(&o.stderr).lines().filter(|l| l.contains("error:")).take(12) {
+                println!("cargo:warning=screen memory helper: {line}");
+            }
+        }
+        Err(e) => println!("cargo:warning=screen memory helper: {e}"),
+    }
 }
 
 /// Every .swift file in the helper's folder, main.swift first (it holds the top-level code), then the shared ones.

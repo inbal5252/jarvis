@@ -8,6 +8,7 @@ import { SAFE, checkFact } from './safety.mjs';
 import { hasSensitiveNumber, redactSensitive } from './sensitive.mjs';
 import { ClaudeCodeAgent } from './claudecode.mjs';
 import { agentEvents } from './agentstream.mjs';
+import { noWaiting } from './quick.mjs';
 
 const TIMEOUT_MS = 120_000;
 const TIER = { low: 0, medium: 1, high: 2 };
@@ -29,7 +30,8 @@ export function sideThinking(provider, model, cap) {
   return LEVELS.indexOf(cap) < LEVELS.indexOf(lowest) ? cap : lowest;
 }
 
-async function once({ system, text, provider, model, cc, credsFor, cwd, signal, chatThinking }) {
+async function once({ system, text, provider, model, cc, credsFor, cwd, signal: given, chatThinking, impatient = false }) {
+  const hop = new AbortController(), signal = AbortSignal.any([hop.signal, ...(given ? [given] : [])]);
   const thinking = sideThinking(provider, model, chatThinking);
   const common = { model, system, tools: [], maxTurns: 1, thinking, signal };
   const agent = cc
@@ -40,7 +42,8 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
       baseUrl: (await credsFor(model).catch(() => null))?.baseUrl,
     });
   let out = '';
-  for await (const e of agentEvents(agent.prompt(text))) {
+  const events = agentEvents(agent.prompt(text)); // impatient: he is waiting, so a full model ends at once and another one is asked
+  for await (const e of impatient ? noWaiting(events, { model, stop: () => hop.abort() }) : events) {
     if (e.type === 'text_delta') out += e.text;
     else if (e.type === 'error') throw e.error;
   }

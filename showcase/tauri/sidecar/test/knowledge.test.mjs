@@ -173,4 +173,9 @@ const mk = (n, over = {}) => createKnowledge({ dir: dirOf(n), embed, now: () => 
   assert.equal((await big.remember({ text: 'x'.repeat(300), source: 'user' }, {})).ok, false);
   assert.match((await big.remember({ text: 'x'.repeat(300), source: 'user' }, {})).reason, /too big/);
 }
+// "Noted" never waits for the internet: a slow embedding goes on in the background, and is left out when the note was forgotten meanwhile
+{
+  let go; const k = mk('slow', { embed: () => new Promise((r) => { go = () => r([[1, 0]]); }) }), t0 = Date.now(), id = await k.remember({ text: 'the gym closes at nine', source: 'note' }); assert.ok(typeof id === 'string'); assert.ok(Date.now() - t0 < 1500, 'answered at once');
+  assert.equal((await k.list({ source: 'note' })).length, 1); await k.forget(id); go(); await new Promise((r) => setTimeout(r, 30)); assert.ok(!fs.existsSync(path.join(dirOf('slow'), 'embeddings.jsonl')) || !fs.readFileSync(path.join(dirOf('slow'), 'embeddings.jsonl'), 'utf8').includes(id));
+}
 console.log('knowledge ok');

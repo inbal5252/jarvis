@@ -70,7 +70,8 @@ for (const provider of ['openai', 'gemini', 'deepseek', 'local', 'anthropic']) {
     const lookup = first.tools.at(-1);
     const extra = resolveToolSchema(lookup).properties.names.items.enum;
     assert.deepEqual(extra, all.filter(t => !CHAT_TOOLS.has(t.name)).map(t => t.name));
-    assert.equal(lookup.parameters.safeParse({ names: ['unregistered'] }).success, false);
+    assert.match(await lookup.execute({ names: ['unregistered'] }), /Nothing was loaded.*no tool called unregistered/);
+    assert.match(await lookup.execute({ names: ['unregistered', extra[0], 'open'] }), new RegExp(`Available now: ${extra[0]}, open\\..*no tool called unregistered`), 'one wrong name does not refuse the others');
     assert.equal(lookup.parameters.safeParse({ names: [] }).success, false);
     assert.equal(requests[1].tools.filter(t => t === jobs).length, 1);
     assert.equal(requests[1].tools.find(t => t.name === 'draw'), all.find(t => t.name === 'draw'));

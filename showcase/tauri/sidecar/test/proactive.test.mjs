@@ -22,7 +22,7 @@ const yTask = { id: 't-1', instruction: 'Draft the Q4 summary for the board', st
 const ev = (id, title, h, mi, len = 60) => ({ id, title, start: at(16, h, mi), end: at(16, h, mi) + len * 60_000 });
 let s = evaluate({ now: NOW, tasks: [yTask, { id: 't-2', instruction: 'today', status: 'failed', startedAt: at(16, 8), source: 'chat' }, { id: 't-3', instruction: 'fine', status: 'done', startedAt: at(15, 10) }] }, {});
 assert.deepEqual(s.map((x) => x.id), ['task:t-1'], "only yesterday's unfinished task");
-assert.match(s[0].text, /Yesterday's task did not finish: Draft the Q4 summary/);
+assert.match(s[0].text, /The job you asked for yesterday did not finish: Draft the Q4 summary/);
 s = evaluate({ now: NOW, calendar: 'ok', events: [ev('a', 'Standup', 9, 15, 30), ev('b', 'Dentist', 9, 30, 60)] }, {});
 assert.equal(s[0].id, 'clash:a:b'); assert.equal(s[0].interrupt, true); assert.match(s[0].text, /Standup at 09:15 overlaps with Dentist at 09:30/);
 assert.ok(evaluate({ now: NOW, calendar: 'ok', events: [ev('a', 'Standup', 9, 15, 30), ev('b', 'Lunch', 12, 0)] }, {}).every((x) => !x.id.startsWith('clash')), 'no clash, no warning');
@@ -134,7 +134,7 @@ const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const src = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), panelSrc = readFileSync(new URL('../../../panel/panel.js', import.meta.url), 'utf8');
 assert.match(src, /const proactiveDesk = newsDesk\(\{\n  gates: \(\) => proactiveGates\(deskGates\(\), \{ live: live\.on, processing: voiceProcessing \}\), news: \(\) => \{ if \(!config\.onboarded \|\| focusQuiet\.active\(\)\) return \[\];/, 'the same quiet gates as the news desk; Live no longer holds it (it is delivered as a chip and a notification, not spoken)');
 assert.match(src, /proactiveDesk\.tick\(\)/); assert.match(src, /id\.startsWith\('proactive:'\)/);
-assert.match(src, /!m\.area && proactiveByVoice\(m\.text\)/); assert.match(src, /if \(proactiveByVoice\(h\)\) return;/);
+assert.match(src, /!m\.area && proactiveByVoice\(m\.text\)/); assert.match(src, /if \(proactiveByVoice\(h, \{ live: true \}\)\) return true;/);
 assert.match(src, /open: facts\.open, held: facts\.held/, 'the timed briefing carries the unfinished work and held approvals');
 assert.match(panelSrc, /act\(`proactive:\$\{x\}`\)/, 'the settings control');
 
@@ -169,7 +169,7 @@ assert.match(panelSrc, /act\(`proactive:\$\{x\}`\)/, 'the settings control');
   timeouts[0].fn(); await sleepMs(30);   // the first look, as sidekick's own timer runs it
   tick(); await sleepMs(1600); tick();
   assert.equal(spoken.length, 1, 'one suggestion is spoken once it is quiet');
-  assert.match(spoken[0], /Yesterday's task did not finish/);
+  assert.match(spoken[0], /The job you asked for yesterday did not finish/);
   // the cap: three a day, however many minutes go by
   for (let i = 0; i < 6; i++) { t0 += MIN_GAP_MS + 1000; refresh.fn(); await sleepMs(30); tick(); await sleepMs(1600); tick(); }
   assert.equal(spoken.length, 3, 'capped at the daily limit of three'); assert.equal(new Set(spoken).size, 3);

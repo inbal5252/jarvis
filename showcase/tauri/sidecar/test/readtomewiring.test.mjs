@@ -6,7 +6,7 @@ import fs from 'node:fs';
 const sk = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
 assert.match(sk, /from '\.\/readtome\.mjs'/, 'sidekick imports readtome');
 assert.match(sk, /readRoute\(text, \{ textOnly \}\)/, 'typed turns go through the read route first');
-assert.match(sk, /if \(readRoute\(h, \{ live: true \}\)\) return;/, 'a Live model hears it too');
+assert.match(sk, /if \(readRoute\(h, \{ live: true \}\)\) return true;/, 'a Live model hears it too');
 assert.match(sk, /reader\.pause\('talking'\)/, 'speaking over the reading pauses it');
 assert.match(sk, /reader\.stop\(true\)/, 'stop and Esc end the reading');
 assert.match(sk, /istate\('reading'/, 'the pill label');

@@ -14,7 +14,7 @@ const CHANGE = /^(send|create|post|write|reply|draft|update|delete|remove|trash|
 
 // act_in_app takes a list of steps in one call; the line names the kind of the first one that does something.
 const STEP = { search: 'Searching', fill: 'Typing', type: 'Typing', paste: 'Typing', choose: 'Choosing', click_text: 'Clicking', click: 'Clicking', click_at: 'Clicking', hover: 'Pointing',
-  key: 'Pressing keys', tab: 'Switching tabs', open_tab: 'Opening a tab', close_tab: 'Closing a tab', move_tab: 'Moving a tab', scroll: 'Scrolling', set: 'Setting a value', read_window: 'Reading', take_screenshot: 'Looking', screenshot: 'Looking', workspace: 'Switching workspace' };
+  key: 'Pressing keys', tab: 'Switching tabs', open_tab: 'Opening a tab', skip_ad: 'Skipping the ad', close_tab: 'Closing a tab', move_tab: 'Moving a tab', scroll: 'Scrolling', set: 'Setting a value', read_window: 'Reading', take_screenshot: 'Looking', screenshot: 'Looking', workspace: 'Switching workspace' };
 const stepVerb = (steps) => { for (const s of Array.isArray(steps) ? steps : []) { const v = STEP[String(s?.do ?? '')]; if (v) return v; } return null; };
 
 const MUSIC = { play: 'Playing music', pause: 'Pausing the music', next: 'Skipping to the next track', previous: 'Going back a track', volume: 'Changing the volume', now_playing: 'Checking what is playing', play_uri: 'Playing a track' };
@@ -38,8 +38,13 @@ const TABLE = {
   window_control: WINDOW,
   write_in_docs: () => 'Writing in Google Docs',
   desktop_snapshot: () => 'Checking your desktop',
+  screen_memory_search: () => 'Looking back at your screen',
+  second_brain_search: () => 'Searching your things',
+  screen_memory: () => 'Setting screen memory',
+  taught_task: () => 'Doing a taught task',
   pointer_drag: () => 'Dragging with the mouse',
   annotate_copy: () => 'Marking up a copy',
+  web_page: () => 'Working on a website',
   web_fetch: (a) => `Reading ${host(a.url)}`,
   web_search: () => 'Searching the web',
   open: (a) => { const t = String(a.target ?? ''); if (/^https?:\/\//i.test(t)) return `Opening ${host(t)}`; if (/[\\/]/.test(t) || /\.\w{1,5}$/.test(t)) return 'Opening a file'; const w = app(t); return w ? `Opening ${w}` : 'Opening something'; },

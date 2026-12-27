@@ -41,6 +41,7 @@ export function updateModelPicks(config) {
     return `${provider}:${replace(provider, id)}`;
   };
   config.model = replace(config.provider, config.model);
+  if (config.lastModels && (typeof config.lastModels !== 'object' || Array.isArray(config.lastModels))) config.lastModels = {};
   for (const [provider, id] of Object.entries(config.lastModels ?? {})) config.lastModels[provider] = replace(provider, id);
   for (const slots of [config.heavy, config.crew, config.fallbacks]) {
     if (slots && typeof slots === 'object') for (const [key, spec] of Object.entries(slots)) slots[key] = replaceSpec(spec);

@@ -4,14 +4,18 @@
 // message from his own authenticated phone channel marked urgent, and a reminder he flagged important. The state is persisted (load/save), so a
 // restart resumes the remaining time, or ends an expired block with its summary. Only kinds and ids are kept, never the words of a notification.
 // focus.mjs (the distraction nudges) is separate and still runs on top of this where the hands helper exists.
-export const MIN_MINUTES = 5, MAX_MINUTES = 240, DEFAULT_MIN = 25, DEFAULT_ON_MIN = 120, MAX_QUEUE = 50, MAX_SKIP = 20, MAX_HELD = 20;
+export const MIN_MINUTES = 0.25, MAX_MINUTES = 240, DEFAULT_MIN = 25, DEFAULT_ON_MIN = 120, MAX_QUEUE = 50, MAX_SKIP = 20, MAX_HELD = 20;
 
+// Any length he asks for, from 15 seconds ("focus for 30 seconds" was made 5 minutes on 25 December): whole minutes from one minute up.
+export const fitMinutes = (x) => { const v = Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, Number(x) || DEFAULT_MIN)); return v >= 1 ? Math.round(v) : Math.round(v * 60) / 60; };
+/** 0.5 → "30 seconds", 25 → "25 minutes". */
+export const lengthWords = (m) => (m < 1 ? `${Math.round(m * 60)} seconds` : `${m} minute${m === 1 ? '' : 's'}`);
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // ---- durations and the phrase route
 const WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, 'forty five': 45, forty: 40, fifty: 50, sixty: 60, ninety: 90 };
 const NUM = `\\d+(?:\\.\\d+)?|${Object.keys(WORDS).sort((a, b) => b.length - a.length).join('|')}`;
-const UNIT = new RegExp(`\\b(${NUM})\\s*(hours?|hrs?|h|minutes?|mins?|m)\\b(?:\\s+and a half)?`, 'g');
+const UNIT = new RegExp(`\\b(${NUM})\\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\\b(?:\\s+and a half)?`, 'g');
 /** "45 minutes", "an hour and a half", "half an hour", "1 hour 30 minutes" → minutes, or null. */
 export function parseDuration(text) {
   const t = String(text ?? '').toLowerCase().replace(/[,]/g, ' ').replace(/\bthe next\b/, 'an').replace(/\s+/g, ' ').trim();
@@ -20,11 +24,11 @@ export function parseDuration(text) {
   if (/^half an hour$|^half hour$|^a half hour$/.test(t)) return 30;
   for (const m of t.matchAll(UNIT)) {
     const n = /^\d/.test(m[1]) ? parseFloat(m[1]) : WORDS[m[1]], hours = /^h/.test(m[2]);
-    total += hours ? n * 60 : n; any = true;
+    total += hours ? n * 60 : /^s/.test(m[2]) ? n / 60 : n; any = true;
     if (/and a half$/.test(m[0]) && hours) total += 30;
   }
   if (!any) { const bare = /^(an|a|one) hour$/.test(t); return bare ? 60 : null; }
-  return total > 0 ? Math.round(total) : null;
+  return total > 0 ? (total < 1 ? Math.round(total * 60) / 60 : Math.round(total)) : null;
 }
 
 const LEAD = /^(?:(?:hey|ok|okay) )?(?:jarvis\s*[,.:!]?\s*)?(?:please\s*[,.:!]?\s*)?/i;
@@ -109,7 +113,7 @@ export function createFocusQuiet({ load = () => null, save = () => {}, now = Dat
     st.block = null; st.queue = [];
     persist();
     const rest = sum || 'Nothing came in while you were focused.';
-    const line = why === 'time' ? `Your ${minutes}-minute focus block is done. ${rest}`
+    const line = why === 'time' ? `Your ${minutes < 1 ? lengthWords(minutes) : `${minutes}-minute`} focus block is done. ${rest}`
       : why === 'expired' ? (sum ? `Your focus block ended while I was away. ${sum}` : '')
         : `Focus ended after ${minutes} minute${minutes === 1 ? '' : 's'}. ${rest}`;
     return { ended: true, ...(why === 'expired' ? { expired: true } : {}), why, minutes, queue, line, source: b.source, task: b.task };
@@ -125,7 +129,7 @@ export function createFocusQuiet({ load = () => null, save = () => {}, now = Dat
       const t = now();
       let m, end;
       if (source === 'calendar' && Number.isFinite(until)) { end = Math.min(until, t + MAX_MINUTES * 60_000); m = Math.max(1, Math.round((end - t) / 60_000)); }
-      else { m = Math.round(Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, Number(minutes) || DEFAULT_MIN))); end = t + m * 60_000; }
+      else { m = fitMinutes(minutes); end = t + Math.round(m * 60_000); }
       st.block = { startedAt: t, until: end, minutes: m, task: clip(task, 120), source: source === 'calendar' ? 'calendar' : 'voice', ...(eventId ? { eventId: String(eventId) } : {}) };
       persist();
       return { ...st.block };
@@ -134,10 +138,10 @@ export function createFocusQuiet({ load = () => null, save = () => {}, now = Dat
     repeatOf({ minutes, task = '', source = 'voice' } = {}) {
       const b = st.block;
       if (!b || !active() || source !== 'voice' || b.source !== 'voice' || now() - b.startedAt >= 60_000) return null;
-      const m = Math.round(Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, Number(minutes) || DEFAULT_MIN)));
+      const m = fitMinutes(minutes);
       return m === b.minutes && clip(task, 120) === b.task ? { ...b } : null;
     },
-    label() { return active() ? `Focus · ${mins(st.block.until - now())} min left` : ''; },
+    label() { return active() ? (st.block.until - now() < 60_000 ? `Focus · ${Math.max(0, Math.ceil((st.block.until - now()) / 1000))} sec left` : `Focus · ${mins(st.block.until - now())} min left`) : ''; },
     /** Should this notification wait? true = held (and counted for the summary), false = deliver it now. */
     hold(item) {
       if (!active() || isUrgent(item)) return false;

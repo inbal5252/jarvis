@@ -190,7 +190,8 @@ body { font-size: var(--t-body); letter-spacing: -.025em; }
 .pagebox { min-width: 0; }
 /* An account: its row, and its key field under it while that's open. */
 .acct { display: grid; gap: 6px; padding: 4px 0; }
-.acct .note { white-space: normal; }
+/* .note is also the bar for messages, with a capped height: here it is one plain line under the row, always whole. */
+.acct .note { white-space: normal; max-height: none; overflow: visible; padding: 0; border: 0; background: none; color: var(--ink-3); font-size: var(--t-small); animation: none; }
 /* A block that opens in place (panel.js grows it in): lays its rows out like the group around it. */
 /* A field's label sits close to its field and a step away from the switch above it, so it reads as its own group. */
 .reveal { display: grid; gap: 6px; margin-top: 6px; min-width: 0; }
@@ -310,6 +311,8 @@ body .px::before { clip-path: none; border-radius: calc(var(--radius) - 1px); co
 .arm:not(.danger)[aria-pressed="true"] > .yes { background: var(--accent); color: var(--accent-ink); animation: none; }
 .arm > span { overflow-wrap: anywhere; }
 .row-btns .arm { margin-left: auto; }
+.row-btns .arm:first-child:not(:only-child) { margin-left: 0; justify-items: start; }
+.row-btns .arm:first-child:not(:only-child) > .no { padding-inline: 0; } /* two of them: the first at the left, the second at the right */
 .acct-name, .conn small { overflow-wrap: anywhere; }
 .conn-acts { justify-content: space-between; }
 .conn-acts .row-btns { flex: 1 0 auto; }
@@ -459,6 +462,9 @@ body .px::before { clip-path: none; border-radius: calc(var(--radius) - 1px); co
 .ask-box kbd { color: var(--ink-3); font: inherit; font-size: var(--t-small); }
 #question:not(:placeholder-shown) + kbd { display: none; }
 .ask-box .btn { width: 38px; height: 38px; padding: 0; }
+.ask-box .mic { flex: none; width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-2); cursor: pointer; }
+.ask-box .mic:hover { background: var(--hover); color: var(--ink); }
+.ask-box .mic.on { background: var(--accent); color: var(--accent-ink); }
 .quick { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px -6px 0; justify-content: space-between; }
 .quick button { font-size: var(--t-small); gap: 6px; }
 .quick button:disabled { color: var(--ink-3); cursor: default; }
@@ -541,7 +547,12 @@ body .px::before { clip-path: none; border-radius: calc(var(--radius) - 1px); co
 .chat-busy { flex: none; margin: 0; color: var(--ink-3); font-size: var(--t-small); }
 .chat-busy[hidden], #chat-stop[hidden] { display: none; }
 .chat-box { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 12px; border: 1px solid var(--line-hi); background: var(--rail); }
-#chat-input { min-width: 0; flex: 1; max-height: 8em; padding: 0; resize: none; font: inherit; font-stretch: 87.5%; color: var(--ink); background: none; border: none; outline: none; }
+#chat-input { min-width: 0; flex: 1; box-sizing: border-box; min-height: 38px; max-height: 9.5em; padding: 9px 0; line-height: 20px; resize: none; font: inherit; font-stretch: 87.5%; color: var(--ink); background: none; border: none; outline: none; }
 #chat-input::placeholder { color: var(--ink-3); }
 .chat-box .btn { height: 38px; flex: none; }
 #chat-send { width: 38px; padding: 0; }
+
+/* The phone app's address and pairing code (Settings, General) */
+.mob-url, .mob-code { margin: 0; }
+.mob-url { user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; font-weight: 600; }
+.mob-code { font-size: 28px; font-weight: 700; letter-spacing: .12em; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }

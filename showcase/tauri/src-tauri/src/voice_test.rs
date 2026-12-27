@@ -7,9 +7,9 @@ use super::*;
 #[test]
 fn a_take_tells_the_sidecar_what_started_it() {
     let m = for_sidecar(&json!({ "type": "state", "state": "listening", "mode": "wake" })).unwrap();
-    assert_eq!(m, json!({ "type": "voice_state", "state": "listening", "mode": "wake" }));
+    assert_eq!(m, json!({ "type": "voice_state", "state": "listening", "mode": "wake", "cancelled": null }));
     let m = for_sidecar(&json!({ "type": "state", "state": "idle" })).unwrap();
-    assert_eq!(m, json!({ "type": "voice_state", "state": "idle", "mode": null }));
+    assert_eq!(m, json!({ "type": "voice_state", "state": "idle", "mode": null, "cancelled": null }));
 }
 
 #[test]

@@ -20,7 +20,7 @@ export const LIVE_EXCLUDED = new Set(['load_tools']);
 // this list are kept; any tool not listed (a new one) ranks after these, in the order it was registered.
 export const LIVE_PRIORITY = [
   // looking and reading
-  'look', 'take_screenshot', 'read_window', 'list_windows', 'read_file', 'list_files', 'search_files', 'web_search', 'web_fetch', 'open', 'see_photo',
+  'look', 'take_screenshot', 'read_window', 'screen_memory_search', 'second_brain_search', 'screen_memory', 'taught_task', 'list_windows', 'read_file', 'list_files', 'search_files', 'web_search', 'web_fetch', 'web_page', 'open', 'see_photo',
   // pointing and showing
   'draw', 'show_list', 'plan_steps',
   // the owner's own things: commitments, memory
@@ -105,7 +105,7 @@ export function liveDeclarations(tools, { allow = null, resolve = resolveToolSch
 }
 
 // What the model is told when a tool that acts was stopped: it may already have done its work, so it must not repeat it blindly.
-export const EFFECT_TOOLS = new Set(['act_in_app', 'type_in_window', 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app', 'write_in_docs', 'play_music', 'annotate_copy']);
+export const EFFECT_TOOLS = new Set(['act_in_app', 'web_page', 'type_in_window', 'run_command', 'write_file', 'window_control', 'pointer_drag', 'quit_app', 'focus_app', 'write_in_docs', 'play_music', 'annotate_copy']);
 export const STOPPED_EFFECT = 'Stopped. It may already have typed, clicked or run before the stop: do NOT repeat it blindly. Read the window or take a screenshot first, and only redo what is missing.';
 const stoppedText = (name) => (EFFECT_TOOLS.has(name) ? STOPPED_EFFECT : 'Stopped.');
 let lane = Promise.resolve();
@@ -154,6 +154,16 @@ async function runLiveToolOnce(tools, call, { signal, allow = null, takes = null
     if (signal?.aborted) return { text: stoppedText(call.name), isError: true, images: [] };
     return { text: redactValue(String(e?.issues ? 'Invalid arguments for this tool.' : e?.message ?? e), secrets()), isError: true, images: [] };
   }
+}
+
+// A step that had begun when he stopped the answer, and ended by itself: what he is told, or null when nothing changed (it only looked, it failed, he said no). The result is
+// written for the model, with instructions in it ("say only this outcome", "use focus_app…"): he used to get all of that, and the tool's name.
+const NO_CHANGE = /\bNOT SENT\b|did not say yes|said no\b|\bnothing (?:was|is|has)\b|did not change anything|wrote nothing|did(?: not|n['’]t) (?:work|send|open|finish|answer|do)|could(?: not|n['’]t)|cannot|can['’]t|\bblocked\b|\bnot connected\b|\bno such\b|^error/i;
+export function lateLine({ name, text }) {
+  const all = String(text ?? ''); if (!all.trim() || NO_CHANGE.test(all) || !(EFFECT_TOOLS.has(name) || /^(?:open|message_contact|notify|remember_|update_|forget_|snooze_|create_|add_|set_|use_connection|send_)/.test(String(name)))) return null;
+  if (name === 'run_command') return 'You stopped me, but the command had already run.';
+  const t = all.replace(/^Outcome: [A-Z ]+\. ?/, '').replace(/\([^()]*\)/g, '').replace(/\s+/g, ' ').replace(/ (?=[.;!?])/g, '').trim(), first = /^.{3,}?[.!?;](?=\s|$)/.exec(t)?.[0].replace(/;$/, '.') ?? t;
+  return first ? `You stopped me, but this was already done: ${first.length > 160 ? `${first.slice(0, 159)}…` : first}` : null;
 }
 
 // The same effect call (same tool, same arguments) arriving again within a moment in one take is the model repeating itself,

@@ -339,6 +339,10 @@ const tickAt = async (r, t) => { clock.t = t; await r.s.tick(); await S.flushWri
   await tickAt(r, at(2026, 12, 17, 9, 0));
   assert.equal(r.notes.length, 1, 'a cancelled pending job never fires');
   await assert.rejects(r.s.cancel('jnope'), /No scheduled/);
+  // One that is running right now stops with it; another one's run does not.
+  const d = await r.s.schedule({ when: iso(at(2026, 12, 18, 9, 0)), every: 'daily', instruction: 'Find new studio microphones', kind: 'research' }); await tickAt(r, at(2026, 12, 18, 9, 0));
+  assert.equal(r.started.length, 1); let stopped = 0; r.missions.stop = () => { stopped++; return true; };
+  assert.equal(r.s.stopRun('jother'), false); await r.s.cancel(d); assert.equal(stopped, 1); assert.ok(!r.s.list().some((j) => j.id === d));
   assert.ok(a);
 }
 

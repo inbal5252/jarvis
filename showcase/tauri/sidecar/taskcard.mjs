@@ -5,7 +5,7 @@ import { describe } from './activity.mjs';
 import { UNCONFIRMED_RESULT } from './geminilive.mjs';
 
 // Tools that change something (EFFECTISH + the ones that open, play, connect or send).
-export const CARD_TOOLS = new Set(['act_in_app', 'type_in_window', 'window_control', 'pointer_drag', 'focus_app', 'write_in_docs', 'play_music', 'open',
+export const CARD_TOOLS = new Set(['act_in_app', 'web_page', 'type_in_window', 'window_control', 'pointer_drag', 'focus_app', 'write_in_docs', 'play_music', 'open',
   'quit_app', 'run_command', 'write_file', 'add_connection', 'use_connection', 'message_contact', 'schedule_job', 'update_job']);
 
 const clip = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };

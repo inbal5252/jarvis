@@ -37,9 +37,11 @@ assert.equal(fitted['local/ollama/gemma4:12b'].contextWindow, 32768);
 const nim = serverList([{ id: 'nvidia', label: 'NVIDIA', baseUrl: 'https://integrate.api.nvidia.com/v1' }]).at(-1);
 const hosted = Object.fromEntries(localModels([{ endpoint: nim, reachable: true, models: [
   model('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', { endpointId: 'nvidia' }),
+  model('someone/new-model', { endpointId: 'nvidia' }),
   model('served-8k', { endpointId: 'nvidia', contextWindow: 8192, contextWindowKnown: true }),
 ] }]).map((m) => [m.id, m]));
-assert.equal(hosted['local/nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'].contextWindow, MIN_CONTEXT);
+assert.equal(hosted['local/nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'].contextWindow, 131_072); // known by name (hosted.mjs)
+assert.equal(hosted['local/nvidia/someone/new-model'].contextWindow, MIN_CONTEXT);
 assert.equal(hosted['local/nvidia/served-8k'].contextWindow, 8192);
 assert.equal(localModels([probe]).find((m) => m.id === 'local/ollama/qwen3.5:4b').contextWindow, 4096);
 

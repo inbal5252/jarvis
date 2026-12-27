@@ -10,6 +10,10 @@ Roamies is licensed under [AGPL-3.0](LICENSE). It builds on the components below
 | [zod](https://zod.dev) 4.6.7 | schema validation in the sidecar | MIT |
 | [@anthropic-ai/claude-agent-sdk](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) 0.3.337 | Claude sign-in support in the sidecar | Proprietary: "© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance." (not open source) |
 | Claude Code | downloaded at sign-in with Claude, not bundled | Anthropic's terms |
+| [Silero VAD](https://github.com/snakers4/silero-vad) 6.3, 16 kHz weights | tells a voice from noise on calls (`showcase/tauri/sidecar/silero.mjs`, weights in `sileroweights.mjs`) | MIT, © 2020-present Silero Team |
+| [Playwright MCP](https://github.com/microsoft/playwright-mcp) 0.0.88 with Playwright | works on websites in a Chrome window of its own (`webpages.mjs`) | Apache-2.0, © Microsoft Corporation |
+| [obscura](https://github.com/h4ckf0r0day/obscura) 0.2.9, official macOS build without stealth, downloaded at build | a hidden fast browser for websites (`webengine.mjs`, `fetch-obscura.sh`) | Apache-2.0, © the obscura authors |
+| [opusscript](https://github.com/abalabahaha/opusscript) 0.1.1 with [libopus](https://opus-codec.org) | the sound of phone line calls | MIT; libopus BSD-3-Clause |
 | [Doto](https://github.com/oliverlalan/Doto), [Martian Mono](https://github.com/evilmartians/mono) and [Readex Pro](https://github.com/ThomasJockin/readexpro) (its Arabic letters, for replies in Arabic) fonts | text in the app | SIL Open Font License 1.1, texts in `showcase/onboarding/fonts/` |
 | [Natural Earth](https://www.naturalearthdata.com) 1:110m countries | country outlines for map cards (`showcase/roamies/world.js`) and their names (`showcase/tauri/sidecar/countries.mjs`) | Public domain |
 | [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), [ONNX export by istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | Windows speech model, downloaded at setup, not bundled | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
@@ -26,3 +30,6 @@ cd showcase/tauri/sidecar && npm ls --all
 cd showcase/tauri/src-tauri && cargo tree
 cd showcase/tauri/src-tauri/voice-win && cargo tree
 ```
+
+## FFmpeg (macOS builds, for the Shorts studio)
+The static Apple Silicon build from github.com/eugeneware/ffmpeg-static b6.1.1, run as a separate program. It includes libx264 and libass and is built with GPL and nonfree options: for personal use, do not redistribute it.

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { createMissionTools, createTools } from '../tools.mjs';
 import { createAgents, holdAfterLaunch } from '../agents.mjs';
 import { createMcpTools } from '../mcp.mjs';
+import { createChromeDirect } from '../chromedirect.mjs';
 import { createIntegrationTools, explainError as explainIntegrationError } from '../integrations.mjs';
 import { createMessageTools } from '../messages.mjs';
 import { leanTools } from '../lean.mjs';
@@ -29,7 +30,7 @@ const { tools } = createTools({ userName, workdir: '/Users/alex/Roamies', allowA
 const agents = createAgents({ root: '/fixture/Roamies', userName, config: {}, ui: noop });
 const MAC = process.platform === 'darwin', LINUX = process.platform === 'linux';
 runInNewContext(section('// The app\'s own manual', '// Background agents (agents.mjs)') + section('tools.push(...agents.tools)', '// Connections (mcp.mjs)') +
-  section('tools.push(...createMcpTools', '// The step trail:'), { tools, z, agents, phoneGate: { skip: (f) => f, trust: (f) => f, origin: () => null, ctx: () => null, suspicious: () => false, guard: (t) => t }, createMcpTools, createIntegrationTools, createMessageTools, isYes: () => false, turnByApp: false, explainIntegrationError, secrets: {}, capabilities: { recordInstalled: noop }, fingerprintOf: String, openUrl: noop, createMissionTools, missions: {}, config: {}, crewNow: () => [], wsId: () => 'everyday', mcp: {}, ask: noop, isYes: noop, userName, checkMcpCall: noop,
+  section('tools.push(...createMcpTools', '// The step trail:'), { tools, z, agents, phoneGate: { skip: (f) => f, trust: (f) => f, origin: () => null, ctx: () => null, suspicious: () => false, guard: (t) => t }, createMcpTools, createChromeDirect, ask: noop, isYes: () => false, config: {}, userName, AUTOMATION_HELP: 'System Settings', logLine: () => {}, path: { join: (...a) => a.join('/') }, dataFile: () => ({}), turnWords: '', dashArea: 'home', panel: () => {}, bigJobs: { view: () => null }, playwrightCli: () => new URL('../webpages.mjs', import.meta.url).pathname, DATA_DIR: '/fixture/Data', createIntegrationTools, createMessageTools, isYes: () => false, turnByApp: false, explainIntegrationError, secrets: {}, capabilities: { recordInstalled: noop }, fingerprintOf: String, openUrl: noop, createMissionTools, missions: {}, config: {}, crewNow: () => [], wsId: () => 'everyday', mcp: {}, ask: noop, isYes: noop, userName, checkMcpCall: noop,
   process: { platform: process.platform }, MAC, LINUX, HANDS_OK, holdAfterLaunch, leanTools });
 export { tools };
 
@@ -38,7 +39,7 @@ const templates = [section('const LOOKS =', 'const VOICE_OK ='), section('const 
 export function fixture(mode, local = false) {
   const config = { look: 'classic', lite: mode.startsWith('lite'), replies: mode.endsWith('voice') ? 'voice' : 'text' };
   const { system, selected, withLive } = runInNewContext(templates, {
-    config, isUserRequest, tools, LITE_TOOLS, liteSystem, userName, EMOTES, VOICE_CUES, HANDS_OK, VOICE_OK: true, speech: { on: true }, tts: () => ({ local }),
+    config, isUserRequest, tools, LITE_TOOLS, liteSystem, userName, EMOTES, VOICE_CUES, MAC, HANDS_OK, VOICE_OK: true, speech: { on: true }, tts: () => ({ local }),
     DEFAULT_VOICE: '', VERSION: '1.0.0', PANEL: 'the panel (click my menu bar icon)', PLATFORM: platformLine(process.platform, { macVersion: '15.5', arch: 'arm64' }),
     TZ: 'America/New_York', tzOffset: () => 'UTC-04:00', createHash, logLine: noop, livePrompt: (text) => ({ turn: `Front: ${text}`, setup: 'Voice: off', memory: 'No open commitments.' }),
   });

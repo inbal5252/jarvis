@@ -60,8 +60,8 @@ for (const executionMode of [undefined, 'sequential']) {
   assert.match(await wf.execute({ path: 'a.md', content: 'hello' }, {}), /^Created .*a\.md: wrote 5 bytes \(checked on disk\)/);
   assert.equal(fs.readFileSync(path.join(work, 'a.md'), 'utf8'), 'hello');
   assert.match(await wf.execute({ path: 'a.md', content: 'hello again' }, {}), /^Replaced .*wrote 11 bytes/);
-  await assert.rejects(wf.execute({ path: 'report.docx', content: 'text' }, {}), /not plain text/);
-  assert.equal(fs.existsSync(path.join(work, 'report.docx')), false, 'nothing written to a packaged format');
+  await assert.rejects(wf.execute({ path: 'report.xlsx', content: 'text' }, {}), /not plain text/);
+  assert.equal(fs.existsSync(path.join(work, 'report.xlsx')), false, 'nothing written to a packaged format');
 }
 // I-3: a late result goes through the same redaction as a normal one.
 {
@@ -70,5 +70,12 @@ for (const executionMode of [undefined, 'sequential']) {
   const p = runLiveTool([t], { name: 'leak', args: {} }, { signal: ctl.signal, onLate: (x) => late.push(x) });
   await new Promise((r) => setTimeout(r, 10)); ctl.abort(); await p; release(); await new Promise((r) => setTimeout(r, 10));
   assert.equal(late.length, 1); assert.doesNotMatch(late[0].text, /4111 1111 1111 1111/); assert.doesNotMatch(late[0].text, /sk-ant-api03-abcdefgh/);
+}
+// What he is told about a step that ended after he stopped the answer: its result in his words, never the tool's name or what is written for the model
+{
+  const { lateLine } = await import('../livetools.mjs');
+  assert.equal(lateLine({ name: 'open', text: 'Opened Spotify; it is running (checked twice, a second apart; not necessarily in front: use focus_app to bring it forward).' }), 'You stopped me, but this was already done: Opened Spotify.');
+  assert.equal(lateLine({ name: 'message_contact', text: 'Outcome: SENT. The text to Erez was sent.\nSay only this outcome in one short sentence; do not add an apology.' }), 'You stopped me, but this was already done: The text to Erez was sent.');
+  for (const [name, text] of [['message_contact', 'Outcome: NOT SENT. Inbal did not say yes, so I did not send it.\nSay only this outcome in one short sentence.'], ['play_music', "That didn't work: Spotify didn't answer (exit null). I did not change anything I can confirm."], ['write_in_docs', 'The Google Docs page did not finish loading in 20 seconds, so I wrote nothing and made no file. Say so; offer to try again.'], ['connect_app', 'Still connecting Google Calendar: I opened the sign-in.'], ['read_window', 'A window with text.'], ['open', '']]) assert.equal(lateLine({ name, text }), null, `${name}: ${text}`);
 }
 console.log('effects tests: passed');

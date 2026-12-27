@@ -175,6 +175,8 @@ export function createScheduler({
     return j.id;
   }
 
+  /** The job is gone or paused: a run of it that is under way stops too. → true when one was stopped. */
+  const stopRun = (id) => { try { return running?.jobId === id && !!missions.stop?.('schedule'); } catch { return false; } };
   const need = (j, id) => { if (!j) throw new Error(`No scheduled task with id ${id}. Use list_scheduled to see the ids.`); return j; };
   return {
     schedule,
@@ -182,7 +184,8 @@ export function createScheduler({
     get: (id) => jobs.getJob(id),
     pause: async (id) => need(await jobs.updateJob(id, { paused: true }, now()), id),
     resume: async (id) => need(await jobs.updateJob(id, { paused: false }, now()), id),
-    cancel: async (id) => need(await jobs.removeJob(id), id),
+    cancel: async (id) => { const j = need(await jobs.removeJob(id), id); stopRun(id); return j; },
+    stopRun,
     tick, run,
     idle: () => Promise.all([...pending]).then(() => {}),
   };

@@ -33,7 +33,7 @@ export function createPhoneGate({ approve }) {
       ...tool,
       execute: async (args, ctx) => {
         const pc = gate.ctx();
-        if (pc && !approve({ question: String(describe(args ?? {})) }, pc)) throw new Error('This came from a text, so it needs your code from the phone. I texted it; nothing was done.');
+        if (pc?.decide) { if (!(await pc.decide({ question: String(describe(args ?? {})) }, ctx?.signal))) throw new Error('He did not press Allow on his phone, so nothing was done.'); } else if (pc && !approve({ question: String(describe(args ?? {})) }, pc)) throw new Error('This came from a text, so it needs your code from the phone. I texted it; nothing was done.');
         return tool.execute(args, ctx);
       },
     }),
@@ -42,6 +42,8 @@ export function createPhoneGate({ approve }) {
       const pc = gate.ctx();
       if (!pc) return base(opts, signal);
       if (!opts?.choices) return Promise.resolve(null);
+      // The phone app: the question is on its screen, and the work waits for his press. (A text message has no button: there it is a code.)
+      if (pc.decide) return Promise.resolve(pc.decide({ question: String(opts.placeholder ?? opts.prompt ?? ''), command: opts.command, reason: opts.reason }, signal)).then((v) => (v ? 'yes' : false));
       return Promise.resolve(approve({ question: String(opts.placeholder ?? opts.prompt ?? ''), command: opts.command, reason: opts.reason }, pc) ? 'yes' : false);
     },
   };

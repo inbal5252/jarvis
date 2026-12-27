@@ -288,22 +288,25 @@ export function parseMailOut(out) {
   if (typeof v === 'string') { const i = v.search(/[[{]/); try { v = JSON.parse(i >= 0 ? v.slice(i) : v); } catch { return []; } }
   const list = Array.isArray(v) ? v : Array.isArray(v?.threads) ? v.threads : Array.isArray(v?.messages) ? v.messages : Array.isArray(v?.items) ? v.items : [];
   const hdr = (x, n) => x?.headers?.find?.((h) => String(h.name).toLowerCase() === n)?.value;
+  const sent = (x) => { const v = x?.at ?? x?.date ?? x?.internalDate ?? hdr(x, 'date'), n = /^\d{12,14}$/.test(String(v)) ? Number(v) : Date.parse(String(v ?? '')); return Number.isFinite(n) ? { at: n } : null; };
   return list.filter((t) => t && typeof t === 'object').flatMap((t) => {
     const msgs = (Array.isArray(t.messages) ? t.messages : []).filter((x) => x && typeof x === 'object'), pick = msgs.length ? msgs : Array.isArray(t.messages) ? [] : [t];
-    return pick.slice(0, 1).map((x) => ({ id: String(x.id ?? x.threadId ?? t.id ?? ''), from: String(x.from ?? x.sender ?? hdr(x, 'from') ?? t.from ?? ''), subject: String(x.subject ?? hdr(x, 'subject') ?? t.subject ?? ''), text: String(x.snippet ?? x.body ?? x.text ?? t.snippet ?? '') }));
+    return pick.slice(0, 1).map((x) => ({ id: String(x.id ?? x.threadId ?? t.id ?? ''), from: String(x.from ?? x.sender ?? hdr(x, 'from') ?? t.from ?? ''), subject: String(x.subject ?? hdr(x, 'subject') ?? t.subject ?? ''), text: String(x.snippet ?? x.body ?? x.text ?? t.snippet ?? ''), ...(sent(x) ?? sent(t)) }));
   }).filter((m) => m.id);
 }
 /** Reads recent bill-like mail with a READ-ONLY Gmail tool (a name that starts with search/list/get, never one marked not read-only).
  *  → { state: 'ok'|'none'|'error', messages }. mcp: { status(), tools(server, q), tool(server, name) }. */
-export async function readBillMail(mcp) {
+export const readBillMail = (mcp) => readMail(mcp, MAIL_QUERY);
+/** The same read-only search for any Gmail query (the dashboard's unread mail). */
+export async function readMail(mcp, query, max = 15) {
   const found = serverFor(mcp, 'gmail');
   const server = found?.server ?? null;
   if (!server) return { state: 'none', messages: [] };
   if (found.composio) { // Composio: one read-only fetch; its mail objects are renamed to the shape parseMailOut reads
     try {
-      const d = await composioRead(mcp, 'GMAIL_FETCH_EMAILS', { query: MAIL_QUERY, max_results: 15, include_payload: false, verbose: true });
+      const d = await composioRead(mcp, 'GMAIL_FETCH_EMAILS', { query, max_results: max, include_payload: false, verbose: true });
       const list = Array.isArray(d?.messages) ? d.messages : Array.isArray(d) ? d : [];
-      return { state: 'ok', messages: parseMailOut(JSON.stringify(list.filter((m) => m && typeof m === 'object').map((m) => ({ id: m.messageId ?? m.message_id ?? m.id ?? m.threadId, from: m.sender ?? m.from, subject: m.subject, snippet: String(m.messageText ?? m.snippet ?? m.preview?.body ?? m.body ?? '').slice(0, 2000) })))) };
+      return { state: 'ok', messages: parseMailOut(JSON.stringify(list.filter((m) => m && typeof m === 'object').map((m) => ({ id: m.messageId ?? m.message_id ?? m.id ?? m.threadId, from: m.sender ?? m.from, subject: m.subject, date: m.messageTimestamp ?? m.date ?? m.internalDate, snippet: String(m.messageText ?? m.snippet ?? m.preview?.body ?? m.body ?? '').slice(0, 2000) })))) };
     } catch { return { state: 'error', messages: [] }; }
   }
   try {
@@ -311,6 +314,6 @@ export async function readBillMail(mcp) {
     const pick = tools.find((t) => /^(?:search_threads|search_messages|list_threads|list_messages)$/.test(t.name) && !(t.annotations && t.annotations.readOnlyHint === false));
     if (!pick) return { state: 'error', messages: [] };
     const t = await mcp.tool(server, pick.name);
-    return { state: 'ok', messages: parseMailOut(await t.execute({ query: MAIL_QUERY, pageSize: 15 }, {})) };
+    return { state: 'ok', messages: parseMailOut(await t.execute({ query, pageSize: max }, {})) };
   } catch { return { state: 'error', messages: [] }; }
 }

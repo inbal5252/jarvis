@@ -163,7 +163,7 @@ refresh({ loggingIn: 'anthropic', status: { state: 'busy', text: 'Downloading Cl
 assert.equal($('#now').textContent, '↓ 100%');
 assert.equal($('#head-update').textContent, 'Updating…');
 assert.equal($('#head-model svg'), modelArrow);
-assert.equal($('#title').textContent, 'Roamies');
+assert.equal($('#title').textContent, 'Jarvis');
 assert.match(panelCss, /#status-text, #model-name, #head-update span \{[^}]*white-space: nowrap/);
 assert.match(panelCss, /\.arm \{[^}]*align-items: center/);
 assert.match(panelCss, /#note \{[^}]*position: absolute/);
@@ -202,13 +202,14 @@ assert.equal($('#tab-accounts').getAttribute('aria-selected'), 'true');
 const handler = read('../sidekick.mjs').match(/function panelAsk\([\s\S]*?\n}/)[0];
 const replies = [], queued = [];
 const shell = {
-  busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null,
+  busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, voiceAsks: { answer: (t) => (t === 'yes' ? { id: 'a1', verdict: 'yes' } : null) }, logLine: noop,
   send: m => replies.push(m.msg), ensureModel: () => true, whereNow: noop,
   enqueue: text => queued.push(text), openPanel: noop, frontSoon: null,
 };
 const ask = vm.runInNewContext(`(${handler})`, shell);
 for (const text of [null, ' ', 'a'.repeat(2001)]) ask({ id: 1, text });
 shell.busy = true;
+ask({ id: 20, text: 'yes' }); assert.equal(replies.pop().error, null, 'an answer to the question that is open, also while that turn is running'); assert.deepEqual(queued, []);
 ask({ id: 2, text: 'busy' });
 shell.busy = false;
 assert.equal(replies.length, 4);

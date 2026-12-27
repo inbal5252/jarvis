@@ -123,13 +123,14 @@ assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id,
 
 // ---- Gemini Live: read after the turn, wrapped, and only for the live model's own turn
 {
-  assert.match(src, /if \(liveOut\) liveHeardHook\(heardLive\);\n\s+doneWriting\(\);/);
-  const say = []; const answers = []; let stopped = 0;
-  const make = (missions) => runInNewContext(`${section('function liveHeardHook(heard) {', 'tools.push(...agents.tools);')}\nliveHeardHook`, { isMissionStop, captureRoute: () => false, focusRoute: () => false, wrapRoute: () => false, deadlineRoute: () => false, phoneRoute: () => false, readRoute: () => false, proactiveByVoice: () => false, isBriefingRequest: () => false, briefNow() {}, missions, voiceAsks: { answer: (t) => answers.push(t) }, say: (t) => say.push(t) });
+  assert.match(src, /if \(liveOut && !liveLocalDone\) liveHeardHook\(heardLive\);\n\s+doneWriting\(\);/);
+  const say = []; const answers = []; let stopped = 0, open = false;
+  const make = (missions) => runInNewContext(`${section('function liveHeardHook(heard, early = false) {', 'tools.push(...agents.tools);')}\nliveHeardHook`, { isMissionStop, captureRoute: () => false, mobileRoute: () => false, healthRoute: () => false, shortsRoute: () => false, pictureRoute: () => false, focusRoute: () => false, wrapRoute: () => false, deadlineRoute: () => false, phoneRoute: () => false, readRoute: () => false, proactiveByVoice: () => false, isBriefingRequest: () => false, briefNow() {}, missions, voiceAsks: { answer: (t) => { answers.push(t); return open && t === 'yes' ? { id: 'a1', verdict: 'yes' } : null; } }, logLine() {}, say: (t) => say.push(t) });
   const idle = make({ stop: () => { stopped++; return false; }, awaitingApproval: () => false });
   idle('yes'); idle('stop the mission'); idle('');
-  assert.deepEqual(answers, [], 'a yes is not passed on while no mission is waiting');
+  assert.deepEqual(answers, ['yes', 'stop the mission'], 'an ordinary question of his may be answered by the take');
   assert.equal(stopped, 1);
+  open = true; assert.equal(idle('yes', true), 'quiet', 'and then the live voice says nothing about it'); open = false; answers.length = 0;
   const waiting = make({ stop: () => false, awaitingApproval: () => true });
   waiting('  yes please  '); assert.deepEqual(answers, ['yes please'], 'trimmed, and only while a mission waits');
   const running = make({ stop: () => true, awaitingApproval: () => true });
@@ -143,9 +144,9 @@ assert.match(src, /missionAsk: \(a, q, s\) => approvals\.decide\(a\.mission\.id,
   assert.ok(line, 'found the stop command');
   assert.doesNotMatch(line, /mission/i, 'the stop command does not mention missions');
   assert.doesNotMatch(src.split('\n').find((l) => l.startsWith('function interruptQuietly')), /mission/i, 'nor does interrupting a reply');
-  // the only callers of missions.stop are the voice paths
+  // the only callers of missions.stop are the voice paths, and Stop on the light at the top while it shows that very mission
   const callers = src.split('\n').filter((l) => /missions\.stop\(/.test(l));
-  assert.equal(callers.length, 2, callers.join('\n')); for (const l of callers) assert.match(l, /missions\.stop\('voice'\)/);
+  assert.equal(callers.length, 3, callers.join('\n')); for (const l of callers) assert.match(l, /missions\.stop\('voice'\)|id\.startsWith\('mission'\)\) missions\.stop\('you'\)/);
 }
 
 // ---- the stale-task sweep spares the running mission's task
@@ -183,7 +184,7 @@ assert.match(src, /enqueue\(deliveryText\(state, userName\), \{ news: \[`mission
 assert.match(src, /!onLiveModel\(\)\) enqueue\(deliveryText/, 'a Live model gets the plain line, not a system turn into a socket that may be closed');
 assert.doesNotMatch(src, /missions\.markEndTold\(String\(id\)\.slice\(12\)\)/, 'a turn STARTING does not mark the end told (I-1)');
 {
-  const i = src.indexOf('const endIds ='), notReady = src.indexOf('if (notReady) { endLive', i), fin = src.indexOf('missions.markEndTold(id)', i);
+  const i = src.indexOf('const endIds ='), notReady = src.indexOf("endLive('not ready')", i), fin = src.indexOf('missions.markEndTold(id)', i);
   assert.ok(i > 0 && notReady > i && fin > notReady, 'marked after the not-ready exit, in the finally');
   assert.match(src.slice(fin - 200, fin), /!lastFailed && !stalled && !controller\.signal\.aborted && lastReply\.trim\(\)/, 'only after a real reply');
   assert.ok(src.indexOf('missions.undelivered()', i) < notReady, 'a turn that finds the end already told drops out');

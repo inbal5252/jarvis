@@ -102,7 +102,8 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
     try {
       for (let i = 0; i < list.length; i += EMBED_BATCH) {
         const batch = list.slice(i, i + EMBED_BATCH), v = await embed(batch.map((x) => x.text));
-        append(vecsFile, batch.map((x, j) => ({ id: x.id, v: v[j] })));
+        const there = new Set(items().map((r) => r.id)); // it may have been forgotten meanwhile
+        append(vecsFile, batch.map((x, j) => ({ id: x.id, v: v[j] })).filter((x) => there.has(x.id)));
       }
     } catch { /* stays without embeddings; keyword search still finds it */ }
   }
@@ -133,7 +134,8 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
       const r0 = row(item, workspaceId), no = full(1, JSON.stringify(r0).length + 1);
       if (no) return { ok: false, reason: no };
       const [r] = add([r0]);
-      await embedInto([r]);
+      // He gets his "Noted" at once: what the search by meaning needs comes from the internet, and a slow line (six seconds, once twenty) is no reason to keep him waiting.
+      let t; await Promise.race([embedInto([r]), new Promise((res) => { t = setTimeout(res, 200); })]); clearTimeout(t);
       return r.id;
     },
     /** Removes the item and its embedding. */

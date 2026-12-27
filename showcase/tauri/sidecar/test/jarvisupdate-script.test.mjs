@@ -1,5 +1,5 @@
 // The Update Jarvis script itself, against a throwaway git repo with a stub build.sh and a stub cargo: checks
-// that it refuses unsaved changes and the wrong branch, stops plainly when the build fails, and on success
+// that it builds new work already in the folder without downloading over it, refuses the wrong branch, stops plainly when the build fails, and on success
 // fast-forwards, builds and starts the new app after the old one is gone. No real build. Run: npm test
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -41,14 +41,21 @@ const head = (d) => git(d, 'rev-parse', 'HEAD').trim();
 let r = run({ ROAMIES_SRC_DIR: path.join(tmp, 'nope') });
 assert.equal(r.code, 1); assert.match(r.fail, /can't find the Jarvis source folder/);
 
-// Unsaved changes in a tracked file: refuses, touches nothing.
+// New work already in the folder: built as it is, nothing downloaded over it, the edit kept.
 fs.appendFileSync(path.join(src, 'v.txt'), 'local edit\n');
 const before = head(src);
-r = run();
-assert.equal(r.code, 1); assert.match(r.fail, /unsaved changes/); assert.equal(head(src), before);
-assert.ok(!r.out.includes('compiling stub'), 'no build when there are local changes');
+r = run({ ROAMIES_APP_PID: '' });
+assert.equal(r.code, 0, r.out); assert.match(r.out, /STEP Using the new version already on this Mac/); assert.ok(!r.out.includes('Downloading'));
+assert.ok(r.out.includes('compiling stub')); assert.equal(head(src), before); assert.match(fs.readFileSync(path.join(src, 'v.txt'), 'utf8'), /local edit/);
+for (let i = 0; i < 40 && !fs.existsSync(path.join(tmp, 'started')); i++) await new Promise((res) => setTimeout(res, 250));
+fs.rmSync(path.join(tmp, 'started'), { force: true });
 git(src, 'checkout', '--', 'v.txt');
 fs.writeFileSync(path.join(src, 'untracked.txt'), 'x'); // new files alone don't block
+
+// Almost no space left: stops before building (a fake df on the PATH the script uses).
+fs.writeFileSync(path.join(tmp, '.cargo/bin/df'), '#!/bin/bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "/dev/x 100 99 1200000 99% /"\n', { mode: 0o755 });
+r = run(); assert.equal(r.code, 1); assert.match(r.fail, /only 1 GB free.*about 3 GB/); assert.ok(!r.out.includes('compiling stub'));
+fs.rmSync(path.join(tmp, '.cargo/bin/df'));
 
 // Wrong branch.
 git(src, 'checkout', '-q', '-b', 'other');

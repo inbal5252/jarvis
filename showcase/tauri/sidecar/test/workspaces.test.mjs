@@ -151,7 +151,7 @@ assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, 'workspaces.json'), 'utf
   assert.match(tools, /name: 'switch_workspace'/);
   assert.match(tools, /addFact\(text, \{ ws:/);
   assert.ok(LIVE_PRIORITY.includes('switch_workspace') && LIVE_PRIORITY.length <= MAX_DECLARATIONS);
-  assert.equal(side.split('workspaceId: wsId()').length - 1, 2, 'both startTask call sites');
+  assert.equal(side.split('workspaceId: wsId()').length - 1, 3, 'every startTask call site');
   assert.match(side, /pickFacts\(context, 40, \{ ws: wsId\(\) \}\)/);
   assert.match(side, /Live state \(current as of this moment\):\n\$\{wsNote\(\)\}/);
   assert.match(side, /workspace: wsInfo\(\),/);

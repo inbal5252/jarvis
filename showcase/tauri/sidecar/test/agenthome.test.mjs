@@ -1,5 +1,5 @@
-// The agents' corner in the overlay (showcase/roamies/minis.js, agent-home.js): which icon a file gets, the pixel
-// icons themselves, and where the home sits. Run: npm test
+// The agents' corner in the overlay (showcase/roamies/minis.js, agent-home.js): which icon a file gets, the icons
+// themselves, and where the home sits. Run: npm test
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -17,15 +17,11 @@ const kinds = {
 for (const [name, kind] of Object.entries(kinds)) assert.equal(fileKind(name), kind, name);
 assert.equal(fileKind('build', true), 'folder', 'a folder by its flag');
 assert.equal(KINDS.length, 13);
-// Each icon: a 12 x 12 grid of crisp cells in the teal family only, different from every other icon.
-const TEAL = new Set(['#051214', '#0e5c60', '#28c4b8', '#78ffe2', '#e6fffa']);
+// Each icon: a smooth line drawing in the accent, different from every other icon.
 const seen = new Set();
 for (const k of KINDS) {
   const svg = icon(k);
-  assert.match(svg, /^<svg viewBox="0 0 12 12" width="36" height="36" shape-rendering="crispEdges" aria-hidden="true" focusable="false">/, k);
-  const cells = [...svg.matchAll(/<rect x="(\d+)" y="(\d+)" width="1" height="1" fill="(#[0-9a-f]{6})"\/>/g)];
-  assert.ok(cells.length > 20, `${k} has a shape`);
-  for (const [, x, y, fill] of cells) { assert.ok(+x < 12 && +y < 12, `${k} stays in its grid`); assert.ok(TEAL.has(fill), `${k}: ${fill} is a teal-family colour`); }
+  assert.match(svg, /^<svg viewBox="0 0 24 24" [^>]*stroke="#67d3cd"[^>]*aria-hidden="true" focusable="false"><path d="M[^"]+"\/><\/svg>$/, k);
   assert.ok(!seen.has(svg), `${k} looks different from the others`);
   seen.add(svg);
 }
@@ -54,5 +50,7 @@ assert.equal(label({ outcome: 'x', files: [], place: { kind: 'file', name: 'a.pd
 assert.equal(label({ outcome: 'x', files: [{ name: 'a.md' }], place: { kind: 'url', name: 'example.com' } }), 'Open page', 'the place wins');
 assert.equal(label({ outcome: 'Found it.', files: [], place: null }), null, 'an answer with nowhere to go: no button');
 assert.equal(label(null), null);
-assert.ok(/\.ahs-out, \.ahs-need \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis/.test(homeSrc), 'the outcome stays on one line');
+// 22 Dec: "Needs you: …" was cut to one line, so he saw red words and not what was needed. Both are short by rule (90 and 70 characters), so they wrap.
+assert.ok(/\.ahs-out, \.ahs-need \{ overflow-wrap: anywhere/.test(homeSrc) && !/\.ahs-need \{[^}]*nowrap/.test(homeSrc), 'what it did and what it needs are shown whole');
+assert.ok(homeSrc.includes('.ah-chip.ah-copy { display: none'), 'Copy only on an opened row');
 console.log('agenthome tests: passed');

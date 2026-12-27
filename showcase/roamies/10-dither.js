@@ -201,6 +201,40 @@
           for (let k = 0; k < thick; k++) put(b.x + i, b.y + dy - k, 0);
         }
       };
+      // The reaction pop-up on the desktop: a soft dark disc with a line icon, like the app's other badges.
+      const BADGE = 17;
+      let badge = null, dots = [];
+      const drawDots = (ctx) => {
+        ctx.save();
+        ctx.fillStyle = '#a9ece8';
+        const base = ctx.globalAlpha;
+        for (const d of dots) { ctx.globalAlpha = base * d.a; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill(); }
+        ctx.restore();
+      };
+      const BADGE_PATHS = {
+        heart: 'M12 20C7 16.5 4 13.6 4 9.9C4 7.4 5.9 5.5 8.2 5.5c1.6 0 3 .9 3.8 2.3c.8-1.4 2.2-2.3 3.8-2.3C18.100 5.500 20 7.400 20 9.900c0 3.700-3 6.600-8 10.100z',
+        bolt: 'M13 3L5.5 13.5H11L10 21l8-11h-5.5z',
+        excl: 'M12 5v9M12 18.5v.5',
+        clock: 'M12 4a8 8 0 1 0 .01 0zM12 8v4.5l3 2',
+        anger: 'M9 4c0 3-2 5-5 5M15 4c0 3 2 5 5 5M9 20c0-3-2-5-5-5M15 20c0-3 2-5 5-5',
+        flame: 'M12 3c1 4 6 5.5 6 11a6 6 0 0 1-12 0c0-2.5 1.2-4 2.5-5c.2 1.6 1 2.6 2 3c-.5-3.500.3-6.500 1.5-9z',
+      };
+      const drawBadge = (ctx, b) => {
+        const d = BADGE_PATHS[b.icon];
+        const k = Math.min(1, b.a / 0.22, Math.max(0, b.dur - b.a) / 0.2);
+        if (!d || k <= 0.02) return;
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.globalAlpha *= k;
+        ctx.translate(b.x, b.y); ctx.scale(0.8 + 0.2 * k, 0.8 + 0.2 * k);
+        ctx.beginPath(); ctx.arc(0, 0, BADGE - 1, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(21,26,32,.92)'; ctx.fill();
+        ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(103,211,205,.55)'; ctx.stroke();
+        ctx.translate(-10.8, -10.8); ctx.scale(0.9, 0.9);
+        ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#67d3cd';
+        ctx.stroke(new Path2D(d));
+        ctx.restore();
+      };
       const ICONS = {
         heart: ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'],
         bolt: ['...##', '..##.', '.##..', '#####', '..##.', '.##..', '##...'],
@@ -501,8 +535,8 @@
         J.cursor({ctx}, bx, by, bx - dx, by - dy, jst);
         ctx.translate(bx - dx, by - dy);
         const tip = new Path2D('M0 0L12 5L6 7L4 13Z');
-        ctx.lineJoin = 'round'; ctx.lineWidth = 2; ctx.strokeStyle = '#032722'; ctx.stroke(tip);
-        ctx.fillStyle = '#e6fffa'; ctx.fill(tip);
+        ctx.lineJoin = 'round'; ctx.lineWidth = 2; ctx.strokeStyle = '#0b1f1e'; ctx.stroke(tip);
+        ctx.fillStyle = '#eafaf9'; ctx.fill(tip);
       };
       const drawLook = (bx, by, env, ctx) => {
         const J = drawn(look) || Roamie.classic;
@@ -873,7 +907,11 @@
           plug?.gridUnder?.(env);
           if (!vector) drawHands(bx, by);
           mask = null;
+          badge = null;
+          dots = [];
           for (const q of parts) {
+            // On the desktop the sparks are round specks of light, drawn over the body; elsewhere they are grid cells.
+            if (vector) { dots.push({ x: q.x, y: q.y, r: q.size === 1 ? 1.6 : q.size === 2 && q.life > 0.45 ? 2.2 : 1.1, a: clamp(q.life * 1.6, 0, 1) }); continue; }
             const gx = Math.round(q.x / P), gy = Math.round(q.y / P);
             if (q.size === 1) disc(gx, gy, q.life > 0.5 ? 1 : 0, q.life > 0.5 ? 1 : 0, q.lvl);
             else if (q.size === 2 && q.life > 0.45) { put(gx, gy, q.lvl); put(gx - 1, gy, q.lvl - 1); put(gx + 1, gy, q.lvl - 1); put(gx, gy - 1, q.lvl - 1); put(gx, gy + 1, q.lvl - 1); }
@@ -888,7 +926,13 @@
               clamp(Math.round((bx + side * R * 0.95) / P), Math.ceil(((sf.left ?? 0) + R * 0.4) / P), Math.floor((env.w - (sf.right ?? 0) - R * 0.4) / P)),
               Math.max(top, Math.round((by - R * 1.3) / P) - bob),
             ];
-            if (look === 'jarvis') Roamie.jarvis?.readout({ put, L }, gx, gy, icon, act.a, act.dur, o.compactReactions || !(P < 6 && form === 'default'));
+            if (vector) {
+              // Drawn as a smooth round badge over the body, so the patch has to cover it.
+              badge = { icon, x: gx * P, y: gy * P - BADGE, a: act.a, dur: act.dur };
+              const m2 = BADGE + 4;
+              dx0 = Math.max(0, Math.min(dx0, Math.floor((badge.x - m2) / P))); dx1 = Math.min(gw - 1, Math.max(dx1, Math.ceil((badge.x + m2) / P)));
+              dy0 = Math.max(0, Math.min(dy0, Math.floor((badge.y - m2) / P))); dy1 = Math.min(gh - 1, Math.max(dy1, Math.ceil((badge.y + m2) / P)));
+            } else if (look === 'jarvis') Roamie.jarvis?.readout({ put, L }, gx, gy, icon, act.a, act.dur, o.compactReactions || !(P < 6 && form === 'default'));
             else bubble(gx, gy, icon);
           }
           plug?.gridOver?.(env);
@@ -957,6 +1001,11 @@
             drawHands(bx, by, ctx);
           }
           if (glide && vector) ctx.translate(bx - Math.round(bx/P)*P, by - Math.round(by/P)*P);
+          if (dots.length && (!crt || crt.sx > .01)) {
+            // Kept inside the patch that gets cleared, so no speck is left behind.
+            ctx.save(); ctx.beginPath(); ctx.rect(X, Y, DW, DH); ctx.clip(); drawDots(ctx); ctx.restore();
+          }
+          if (badge && (!crt || crt.sx > .01)) drawBadge(ctx, badge);
           if ((!vector || env.transparent) && (!crt || crt.sx > 0.01)) ctx.drawImage(off, sx, sy, sw, sh, X, Y, DW, DH);
           if (crt && crt.flash > 0.01 && crt.sx > 0.01) {
             // over-exposed tube warming up / cooling down

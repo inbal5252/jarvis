@@ -36,7 +36,8 @@ assert.equal(wrapUpDue({ now: at(17, 19, 0), time: '18:30' }), true, 'a custom t
 
 // ---- the text
 const NOW = at(17, 21, 0);
-const task = (id, instruction, status, h = 10, extra = {}) => ({ id, instruction, status, startedAt: at(17, h), source: 'chat', ...extra });
+const wrote = (name) => [{ type: 'step', data: { name: 'write_file', args: { path: name } } }, { type: 'result', data: { tool: 'write_file', result: 'Created' } }];
+const task = (id, instruction, status, h = 10, extra = {}) => ({ id, instruction, status, startedAt: at(17, h), source: 'chat', events: wrote(`${id}.txt`), ...(status === 'failed' ? { events: [] } : {}), ...extra });
 const full = buildWrapUp({
   now: NOW, name: 'Inbal',
   tasks: [task('t1', 'Draft the Q4 report', 'done'), task('t2', 'Rename the photos', 'done', 11), task('t3', 'Book a flight', 'failed', 12), task('old', 'Yesterday thing', 'done', 10, { startedAt: at(16, 10) }), task('s1', 'Scheduled research', 'done', 7, { source: 'scheduled' })],
@@ -45,9 +46,9 @@ const full = buildWrapUp({
   deadlines: [{ id: 'd1', title: 'Car insurance', due: at(19, 12), status: 'open', amount: '120 EUR' }, { id: 'd2', title: 'Rent', due: at(25, 12), status: 'open' }, { id: 'd3', title: 'Old paid', due: at(18, 12), status: 'paid' }],
   notes: [{ text: 'buy oat milk', at: at(17, 9) }, { text: 'older', at: at(16, 9) }],
 });
-assert.match(full.text, /2 tasks? (?:finished|done)/i, 'done today: counts today only, user tasks (scheduled ones are counted apart)');
-assert.match(full.text, /Draft the Q4 report/);
-assert.match(full.text, /1 (?:did not finish|failed)/i);
+assert.match(full.text, /Today I made t1\.txt and made t2\.txt\./, 'what he did: today only, and scheduled ones are counted apart');
+assert.doesNotMatch(full.text, /Draft the Q4 report|Rename the photos|tasks? finished/, 'never his words back');
+assert.match(full.text, /I couldn't book a flight\./);
 assert.match(full.text, /Tomorrow/);
 assert.match(full.text, /2 events/);
 assert.match(full.text, /Standup at 09:30/);
@@ -86,4 +87,5 @@ const panel = fs.readFileSync(new URL('../../../panel/panel.js', import.meta.url
 assert.match(panel, /'wrapup'/); assert.match(panel, /wraptime:/);
 const tools = fs.readFileSync(new URL('../tools.mjs', import.meta.url), 'utf8');
 assert.match(tools, /isWrapUpOnly\(text\)/); assert.match(tools, /isWrapUpOnly\(args\.title\)/, 'a job or reminder titled "wrap up my day" is refused, like a briefing');
+{ const t = buildWrapUp({ now: at(20, 21), tasks: [{ instruction: 'Order flowers', status: 'failed', startedAt: at(20, 9), result: { reason: 'the shop did not answer' } }], failures: [1, 2, 3, 4, 5].map((n) => ({ what: 'Send ' + n, why: 'no connection' })) }).text; assert.match(t, /I couldn't order flowers \(the shop did not answer\)\. I couldn't send 1 \(no connection\)\./); assert.match(t, /2 more did not work\./); }
 console.log('wrapup ok');

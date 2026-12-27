@@ -71,6 +71,12 @@ assert.ok(getModelsForProvider('gemini').some((m) => m.id === 'gemini-3.8-flash'
   s.close();
 }
 
+// Words or sound left over from before can come ahead of setupComplete: the start is not taken for failed (24 December, 20:08: Mac's own voice in a call).
+{
+  const WS = mockWS({ script: (sock, m) => { if (m.setup) { sock.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm(4).toString('base64') } }] }, outputTranscription: { text: 'old' } } }); sock.server({ setupComplete: {} }); } else happy(sock, m); } });
+  const s = mk(WS, { textMode: 'clientContent' }), got = await collect(s.turn('x'));
+  assert.ok(got.some((e) => e.type === 'text' || e.type === 'audio'), 'the turn ran'); s.close();
+}
 // Binary (Blob) frames work, and realtimeInput mode sends text that way.
 {
   const WS = mockWS({ blob: true, script: (sock, m) => { if (m.setup) sock.server({ setupComplete: {} }); else if (m.realtimeInput) { sock.server({ serverContent: { modelTurn: { parts: [{ text: 'plain' }] } } }); sock.server({ serverContent: { turnComplete: true } }); } } });
@@ -90,10 +96,23 @@ assert.ok(getModelsForProvider('gemini').some((m) => m.id === 'gemini-3.8-flash'
   assert.equal(WS.made.length, 2);
   assert.ok(WS.made[1].sent[0].setup.historyConfig.initialHistoryInClientContent);
   const replay = WS.made[1].sent[1].clientContent;
-  assert.equal(replay.turnComplete, false);
+  assert.equal(replay.turnComplete, true, 'the history is closed, or his question becomes part of it');
   assert.deepEqual(replay.turns.map((t) => [t.role, t.parts[0].text]), [['user', 'one'], ['model', 'Hello there.']]);
   assert.equal(WS.made[1].sent[2].clientContent.turns[0].parts[0].text, 'two');
   s.close();
+}
+
+// The server as documented: with initialHistoryInClientContent, everything up to the first turnComplete is history and gets no answer.
+{
+  const gate = (never) => (sock, m) => { if (m.setup) { sock.hist = !!m.setup.historyConfig; sock.server({ setupComplete: {} }); } else if (m.clientContent?.turnComplete) { if (sock.hist) { sock.hist = false; return; } if (never && sock.n2) return; happy(sock, m); } else if (m.realtimeInput?.text) { sock.server({ serverContent: { outputTranscription: { text: 'Second way.' } } }); sock.server({ serverContent: { turnComplete: true } }); } };
+  const WS = mockWS({ script: gate(false) }), s = mk(WS);
+  s.history = [{ user: 'one', model: 'a' }];
+  const t0 = Date.now(), out = await collect(s.turn('two')); assert.ok(out.some((x) => x.type === 'text' && /Hello/.test(x.text)), JSON.stringify(out).slice(0, 200)); assert.ok(Date.now() - t0 < 1500); assert.equal(WS.made.length, 1); s.close();
+  // A line opened before he speaks is the one his words use, also when they come while it opens.
+  const W2 = mockWS({ script: gate(false) }), w = mk(W2); void w.warm(); await collect(w.turn('hi')); assert.equal(W2.made.length, 1); w.close();
+  // No answer to the first words after a history: asked the other way on the same line.
+  const W3 = mockWS({ script: (sock, m) => { if (m.setup) sock.server({ setupComplete: {} }); else if (m.realtimeInput?.text) gate(false)(sock, m); } }), z = mk(W3); z.history = [{ user: 'one', model: 'a' }];
+  assert.ok((await collect(z.turn('two'))).some((x) => x.text === 'Second way.')); assert.equal(W3.made.length, 1); z.close();
 }
 
 // A socket that dies before anything of the turn arrives is retried once; one that dies mid-answer is reported.
@@ -155,6 +174,11 @@ assert.equal(closeMessage(1000, '').kind, 'closed');
   const WS = mockWS({ script: (sock, m) => { if (m.setup) sock.server({ setupComplete: {} }); } });
   const s = mk(WS, { silenceMs: 20 });
   await assert.rejects(collect(s.turn('hi')), /stopped answering/);
+  assert.equal(WS.made.length, 2, 'a dead line is opened again and asked once more, only once');
+  { // the second line answers: he gets the answer, not an error
+    const W = mockWS({ script: (sock, m) => { if (m.setup || W.made.length > 1) happy(sock, m); } }), said = await collect(mk(W, { silenceMs: 20 }).turn('hi'));
+    assert.equal(W.made.length, 2); assert.equal(said.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Hello there.');
+  }
   const ac = new AbortController(), s2 = mk(WS);
   setTimeout(() => ac.abort(), 20);
   assert.deepEqual(await collect(s2.turn('hi', { signal: ac.signal })), []);

@@ -187,7 +187,8 @@ assert.match(LIVE_NOTE, /camera/);
 {
   let refuse = false;
   const WS = mockWS({ script: (s, m) => {
-    if (m.setup) { if (refuse && m.setup.sessionResumption?.handle) return s.close(1008); return s.server({ setupComplete: {} }); }
+    if (m.setup) { if (refuse && m.setup.sessionResumption?.handle) return s.close(1008); s.hist = !!m.setup.historyConfig; return s.server({ setupComplete: {} }); }
+    if (m.clientContent?.turnComplete && s.hist) { s.hist = false; return; } // the replayed history: no answer to that
     if (m.clientContent?.turnComplete) { s.server({ sessionResumptionUpdate: { newHandle: 'H1', resumable: true } }); done(s, 'a'); }
   } });
   const logs = [];
@@ -282,7 +283,7 @@ assert.match(LIVE_NOTE, /camera/);
   assert.match(swift, /mine = PcmRecognizer\(cb\)/);
   assert.match(side, /m\.type === 'voice_pcm'\) return liveMic\.chunk/);
   assert.match(side, /send\(\{ type: 'voice_pcm_mode', on \}\)/);
-  assert.match(side, /const liveMicOn = \(\) => MAC && /, 'mic mode is macOS only');
+  assert.match(side, /const liveMicReady = \(\) => MAC && /, 'mic mode is macOS only');
   assert.match(side, /runTool: \(call, signal\) => runLiveTool\(tools, call, \{ signal[,} ]/, 'live tools run the chat tool objects');
 }
 // An attached area (circled/selected) goes in as a video frame before the words, with the state note on the turn only.

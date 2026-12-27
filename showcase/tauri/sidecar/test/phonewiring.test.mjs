@@ -14,7 +14,7 @@ assert.match(enq, /phoneRun\(text, phone\)/);
 const askFn = sk.slice(sk.indexOf('function ask(opts, signal)'), sk.indexOf('function showAsk('));
 assert.match(sk, /const gatedAsk = phoneGate\.ask\(/, 'every ask goes through the phone gate');
 assert.match(askFn, /gatedAsk\(opts, signal\)/);
-assert.match(sk, /unattended: turnByApp \|\| phoneGate\.suspicious\(\)/, 'ask_instinct is held for a phone turn');
+assert.match(sk, /unattended: turnByApp \|\| \(phoneGate\.suspicious\(\) && !phone\)/); assert.match(fs.readFileSync(new URL('../tools.mjs', import.meta.url), 'utf8'), /instinct\.ask\(text, \{ \.\.\.instinctCtx\(\), unattended: instinctCtx\(\)\.unattended \|\| !!instinctCtx\(\)\.phone \}\)/, 'ask_instinct is held for a phone turn');
 assert.match(sk, /process\.platform === 'darwin'[^\n]*phone\.poll\(\)|phone\.poll\(\)[^\n]*process\.platform/, 'polling only on a Mac');
 assert.match(sk, /createInboxReader\(\)/); assert.match(sk, /createMessageSender\(\)/);
 assert.match(sk, /focusQuiet\.hold\(item\)/, 'the focus block holds phone texts, the urgent one passes');

@@ -137,7 +137,7 @@ assert.equal(explainError('linear', new Error('401')), null);
     const script = args.filter((_, i) => args[i - 1] === '-e').join('\n');
     log.push(script);
     if (!installed) return { code: 1, stdout: '', stderr: "execution error: Can't find application \"Spotify\". (-10814)" };
-    if (script.includes('exists process')) return { code: 0, stdout: `${running}\n`, stderr: '' };
+    if (script.includes('"Spotify" is running) as text')) return { code: 0, stdout: `${running}\n`, stderr: '' };
     if (script.includes('name of current track')) return { code: 0, stdout: `${state.st}|Song|Band|${state.vol}\n`, stderr: '' };
     if (script.includes('to play') && !script.includes('play track')) state.st = 'playing';
     if (script.includes('to pause')) state.st = 'paused';

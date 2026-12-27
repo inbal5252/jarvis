@@ -91,10 +91,10 @@ for (const kind of ['offline', 'key', 'limit', 'setup', 'connect']) {
 // C-2: after a failed connect, the NEXT take reconnects (calls audioStart again) and starts its turn.
 {
   let tries = 0;
-  const r = rig({ audioStart: async () => { tries++; if (tries === 1) throw Object.assign(new Error('x'), { kind: 'connect' }); } });
+  const r = rig({ audioStart: async () => { tries++; if (tries <= 2) throw Object.assign(new Error('x'), { kind: 'connect' }); } }); // the take, and its one second chance
   r.mic.begin(); r.mic.chunk(b64()); assert.equal(await r.mic.end({ spoke: true }), false);
   assert.equal(r.mic.open, false, 'the failed take is closed');
-  r.mic.begin(); assert.equal(tries, 2, 'take 2 reconnects'); r.mic.chunk(b64());
+  r.mic.begin(); assert.equal(tries, 3, 'take 2 reconnects'); r.mic.chunk(b64());
   assert.equal(await r.mic.end({ spoke: true }), true); assert.equal(r.turns, 1); assert.equal(r.told.length, 1);
 }
 console.log('live mic down tests: passed');

@@ -1,9 +1,10 @@
+import { didPhrases, joinDid } from './didlines.mjs';
 // The proactive assistant: a few spoken suggestions a day, picked by plain rules (no model call decides anything),
 // said one at a time through the same quiet gates as the news desk (agents.mjs newsDesk), never while Inbal is
 // speaking or a turn is running. proactiveLevel is the most suggestions spoken per day (default 3, 0 = off).
 // Everything it reads is DATA (task titles, event names, job errors): it only turns them into one fixed sentence.
 import { briefDay, findCalendar } from './brief.mjs';
-import { COMPOSIO_NAME, composioRead } from './composio.mjs';
+import { COMPOSIO_NAME, composioReadAll, outOfReach, whenReady } from './composio.mjs';
 
 export const DEFAULT_LEVEL = 3, MAX_LEVEL = 10;
 export const MIN_GAP_MS = 20 * 60_000;   // between two spoken suggestions (an urgent one may come sooner)
@@ -41,6 +42,10 @@ export function parseProactiveCommand(text) {
   return null;
 }
 
+// "Yes, do it" to a suggestion that is on the screen (or was just read out). The caller checks that one is, and that no question is waiting for a yes.
+const YES = /^(?:(?:yes|yeah|yep|ok(?:ay)?|sure)[, ]*)?(?:(?:please )?(?:do (?:it|that|this)|go ahead|go for it)(?:,? please)?)$|^(?:yes|yeah|yep|sure|ok(?:ay)?)(?:,? please)?$|^(?:accept|do|take) (?:the|that|this|your) suggestion$|^(?:כן|תעשה את זה|קדימה)$/;
+export const acceptsSuggestion = (text) => YES.test(String(text ?? '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '').replace(/^(?:hey jarvis|jarvis)[, ]+/, '').replace(/[, ]+jarvis$/, ''));
+
 const clip = (s, n = 70) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const minutes = (ms) => Math.max(1, Math.round(ms / 60_000));
 const at = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -69,14 +74,14 @@ export function evaluate(context = {}, history = {}) {
     if (m.taskId) taskIds.add(m.taskId);
     const held = heldOf(m.held);
     if (held.length) add(`held:${m.id}`, `A mission stopped at ${held.length === 1 ? 'a step' : `${held.length} steps`} that needed your approval: ${clip(m.objective)}. Say the word and I will go through it with you.`, 85, false, `Walk me through what is waiting for my approval: ${clip(m.objective, 60)}.`);
-    else if (['failed', 'stopped', 'partial', 'interrupted'].includes(m.status) && (m.endedAt ?? m.startedAt ?? now) < today) add(`mission:${m.id}`, `Yesterday's mission is unfinished: ${clip(m.objective)}. Shall I pick it up again?`, 60, false, `Pick up the unfinished mission again: ${clip(m.objective, 60)}.`);
+    else if (['failed', 'stopped', 'partial', 'interrupted'].includes(m.status) && (m.endedAt ?? m.startedAt ?? now) < today) add(`mission:${m.id}`, `The job you asked for yesterday is unfinished: ${clip(m.objective)}. Shall I pick it up again?`, 60, false, `Pick up the unfinished mission again: ${clip(m.objective, 60)}.`);
   }
   for (const t of context.tasks ?? []) {
     const held = heldOf(t.result?.held);
     if (t.source === 'scheduled' && held.length) { add(`held:${t.id}`, `A scheduled run held ${held.length} step${held.length === 1 ? '' : 's'} for your approval: ${clip(t.instruction?.replace(/^Scheduled \w+: /, ''))}.`, 85, false, `Walk me through what the scheduled run held for my approval: ${clip(t.instruction?.replace(/^Scheduled \w+: /, ''), 60)}.`); continue; }
     if (taskIds.has(t.id) || t.source === 'scheduled') continue;
     const old = (t.startedAt ?? now) < today && (t.startedAt ?? 0) >= today - 2 * DAY;
-    if (old && ['failed', 'stopped', 'running'].includes(t.status)) add(`task:${t.id}`, `Yesterday's task did not finish: ${clip(t.instruction)}. Shall I pick it up again?`, 60, false, `Pick up the task that did not finish: ${clip(t.instruction, 60)}.`);
+    if (old && ['failed', 'running'].includes(t.status) && !(t.result?.stale && t.events && !t.events.length)) add(`task:${t.id}`, `The job you asked for yesterday did not finish: ${clip(t.instruction)}. Shall I pick it up again?`, 60, false, `Pick up the task that did not finish: ${clip(t.instruction, 60)}.`);
   }
 
   // The calendar: an event starting soon, or two events overlapping today.
@@ -114,7 +119,10 @@ export function briefingFacts(context = {}, history = {}) {
   const plain = (s) => s.text.replace(/\s*(Shall I|Say the word)[^.?]*[.?]$/, '').trim(); // the briefing asks nothing beyond its own offer
   const open = all.filter((s) => /^(task|mission):/.test(s.id)).map(plain);
   const held = all.filter((s) => s.id.startsWith('held:')).map(plain);
-  return { open, held };
+  const now = context.now ?? Date.now(), midnight = new Date(now).setHours(0, 0, 0, 0);
+  const did = joinDid((context.tasks ?? []).filter((t) => t.source !== 'scheduled' && t.startedAt >= midnight - 864e5 && t.startedAt < midnight)
+    .sort((a, b) => a.startedAt - b.startedAt).flatMap((t) => didPhrases(t, now)), 'Yesterday');
+  return { open, held, did };
 }
 
 /** Reads today's events from the calendar connection with READ-ONLY tools; never calls anything else.
@@ -127,14 +135,15 @@ export async function readTodayEvents(mcp, now = Date.now()) {
   return readEventsBetween(mcp, new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12).getTime());
 }
 /** The same read-only list_events call for any window [from, to) in ms (the evening wrap-up asks for tomorrow). → { state, events, server } */
-export async function readEventsBetween(mcp, fromMs, toMs) {
-  let server = null;
+export async function readEventsBetween(mcp, fromMs, toMs, { allDay = false, max = 50 } = {}) {
+  let server = null; await whenReady(mcp);
   try { server = await findCalendar(mcp); } catch { server = null; }
-  if (!server) return { state: 'none', events: null, server: null };
+  if (!server) return { state: outOfReach(mcp) ? 'error' : 'none', events: null, server: null };
   if (server === COMPOSIO_NAME) { // Composio: one read-only list action; the slug has had two spellings, so the second is tried when the first is unknown
-    const args = { calendarId: 'primary', timeMin: new Date(fromMs).toISOString(), timeMax: new Date(toMs).toISOString(), singleEvents: true, orderBy: 'startTime', maxResults: 50, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    const args = { calendarId: 'primary', timeMin: new Date(fromMs).toISOString(), timeMax: new Date(toMs).toISOString(), singleEvents: true, orderBy: 'startTime', maxResults: max, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
     for (const slug of ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_LIST_EVENTS']) {
-      try { return { state: 'ok', events: parseEvents(await composioRead(mcp, slug, args)), server }; } catch { /* the next spelling, then "error" */ }
+      try { // several Google accounts: all their calendars, and an event that is in two of them once
+        const seen = new Set(), events = (await composioReadAll(mcp, slug, args)).flatMap((x) => parseEvents(x, { allDay })).filter((e) => { const k = `${e.title}|${e.start}|${e.end}`; return !seen.has(k) && !!seen.add(k); }).sort((a, b) => a.start - b.start); return { state: 'ok', events, server }; } catch { /* the next spelling, then "error" */ }
     }
     return { state: 'error', events: null, server };
   }
@@ -142,21 +151,21 @@ export async function readEventsBetween(mcp, fromMs, toMs) {
     const tools = await mcp.tools(server, 'events');
     const pick = tools.find((t) => t.name === 'list_events' && !(t.annotations && t.annotations.readOnlyHint === false));
     if (!pick) return { state: 'error', events: null, server };
-    const args = { startTime: localIso(fromMs), endTime: localIso(toMs), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, orderBy: 'startTime', pageSize: 50 };
+    const args = { startTime: localIso(fromMs), endTime: localIso(toMs), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, orderBy: 'startTime', pageSize: max };
     const t = await mcp.tool(server, pick.name);
     const out = await t.execute(args, {});
-    return { state: 'ok', events: parseEvents(out), server };
+    return { state: 'ok', events: parseEvents(out, { allDay }), server };
   } catch { return { state: 'error', events: null, server }; }
 }
 /** Events out of whatever a calendar tool returned (a JSON string, or text containing it). Unreadable → []. */
-export function parseEvents(out) {
+export function parseEvents(out, { allDay = false } = {}) { // allDay: birthdays and whole days too (when he asks what is on his calendar); without them for suggestions and focus
   let v = out;
   if (typeof v === 'object' && v && !Array.isArray(v) && typeof v.text === 'string') v = v.text;
   if (typeof v === 'string') { const i = v.search(/[[{]/); try { v = JSON.parse(i >= 0 ? v.slice(i) : v); } catch { return []; } }
   const list = Array.isArray(v) ? v : Array.isArray(v?.items) ? v.items : Array.isArray(v?.events) ? v.events : [];
-  const ms = (x) => { const s = typeof x === 'string' ? x : x?.dateTime ?? x?.date; const n = s ? Date.parse(s) : NaN; return Number.isFinite(n) ? n : NaN; };
-  return list.map((e, i) => ({ id: String(e.id ?? i), title: String(e.summary ?? e.title ?? 'an event'), start: ms(e.start), end: ms(e.end), allDay: !!e.start?.date && !e.start?.dateTime, status: e.status }))
-    .filter((e) => Number.isFinite(e.start) && !e.allDay && e.status !== 'cancelled').map((e) => ({ ...e, end: Number.isFinite(e.end) ? e.end : e.start }));
+  const ms = (x) => { const s = typeof x === 'string' ? x : x?.dateTime ?? x?.date; const n = s ? Date.parse(/^\d{4}-\d\d-\d\d$/.test(s) ? `${s}T00:00` : s) : NaN; return Number.isFinite(n) ? n : NaN; };
+  return list.map((e, i) => ({ id: String(e.id ?? i), title: String(e.summary ?? e.title ?? 'an event'), start: ms(e.start), end: ms(e.end), allDay: !!e.start?.date && !e.start?.dateTime, status: e.status, ...(typeof e.location === 'string' && e.location.trim() ? { location: e.location.slice(0, 300) } : {}), ...(String(e.description ?? '').trim() ? { note: true } : {}) }))
+    .filter((e) => Number.isFinite(e.start) && (allDay || !e.allDay) && e.status !== 'cancelled').map((e) => ({ ...e, end: Number.isFinite(e.end) ? e.end : e.start }));
 }
 
 /**

@@ -574,7 +574,21 @@ enum WakeWord {
     private(set) static var names = defaultNames
     /// The chosen name as a word for the recogniser's hints ("Jarvis"); nil for Roamies.
     private(set) static var custom: String?
-    static var hints: [String] { ["Roamies", "Roamie", "JARVIS"] + (custom.map { [$0] } ?? []) }
+    static var hints: [String] { ["Roamies", "Roamie", "JARVIS"] + (custom.map { ["Hey \($0)", $0] } ?? []) }
+
+    // The recogniser often leaves the short "Hey" out (20 of the 28 misses in the log were the name without it). A name of the user's own, heard exactly
+    // and first, wakes it as well when a request comes right after it, or nothing at all. "Jarvis is great" and "I told Jarvis to stop" still don't.
+    static let asks: Set<String> = ["what", "whats", "who", "whos", "where", "wheres", "when", "how", "hows", "why", "open", "close", "call", "send", "text", "message", "play", "pause", "stop", "skip", "set",
+                                    "tell", "show", "remind", "add", "turn", "start", "write", "read", "find", "search", "look", "check", "take", "make", "give", "put", "note", "please", "help"]
+    static let withYou: Set<String> = ["can", "could", "would", "will", "do", "did", "are", "have"]
+    static let fillers: Set<String> = ["ok", "okay", "oh", "um", "uh", "so", "and", "yo", "a", "the", "yes", "no", "well"]
+    /// Where the words after the name start, when the name comes first (after one small word at most); nil when it doesn't.
+    private static func afterName(_ words: [(word: String, range: Range<String.Index>)]) -> Int? {
+        guard custom != nil, let i = words.prefix(2).firstIndex(where: { names.contains($0.word) }), i == 0 || fillers.contains(words[0].word) else { return nil }
+        return i + 1
+    }
+    /// Only the name was said: once a pause follows, that is a call too.
+    static func calledAlone(_ text: String) -> Bool { let words = tokens(text); return afterName(words) == words.count }
 
     /// Sets the name after the greeting; nil, "" or Roamies goes back to Roamies. Letters only, 4 to 20 of them;
     /// anything else is refused (returns false) and the name stays as it was.
@@ -637,6 +651,9 @@ enum WakeWord {
                 }
             }
         }
+        if let i = afterName(words), i < words.count, asks.contains(words[i].word) || (withYou.contains(words[i].word) && i + 1 < words.count && words[i + 1].word == "you") {
+            return (String(text[words[i].range.lowerBound...]).trimmingCharacters(in: .whitespacesAndNewlines), 0, nil)
+        }
         if late { return (nil, closest, "the phrase came after other words") }
         if let c = closest, c <= 4 { return (nil, closest, "a greeting, then a name \(c) letters off") }
         let initial = names.first?.first ?? "r"
@@ -696,6 +713,10 @@ final class Voice {
     // Gemini Live mic mode (PcmRecognizer): set by {"cmd":"pcm"}; pcmTake is whether this take is one (wake takes never are).
     var pcmMode = false
     private var pcmTake = false
+    /// Open conversation ({"cmd":"open","on":true}, Gemini Live only): one long take that no pause ends. The app hears every chunk; the talk
+    /// keys, {"cmd":"open","on":false} or openMax end it. The Mac's sound stays on, because Jarvis answers while the microphone is open.
+    private var openTake = false
+    private static let openMax: Double = 31 * 60
     /// Whether anything has been said yet: words for dictation, a voice-level sound in PCM mode.
     private var heardSomething: Bool { pcmTake ? voiceAt > listenAt + 0.05 : !best.isEmpty }
     // Kept across sessions (same mic, usually), so later takes start at the right boost.
@@ -895,6 +916,7 @@ final class Voice {
             if chord && !prevChord && !blocked { stopWake(); arm(now); return }
             if !wakeOn || wakeHold { stopWake(); return } // while Roamies answers, the mic stays open but unheard
             let paused = !wakeText.isEmpty && now - heardAt > Self.wakePause && now - voiceAt > Self.wakePause / 2
+            if paused && WakeWord.calledAlone(wakeText) { wakeLog("heard the name alone, then a pause"); return wakeUp(wakeText, "", now) }
             // The 30 s refresh waits for a quiet moment, so it can't split "Hey" from "Roamies".
             let quiet = now - voiceAt > Self.wakePause / 2 && now - heardAt > Self.wakePause
             if paused || (now - wakeAt > Self.wakeRecycle && quiet) || now - wakeAt > Self.wakeRecycle * 2 { recycleWake(now) }
@@ -906,6 +928,8 @@ final class Voice {
         case .holding:
             if released { end("released"); finish(); return }
             if now - listenAt > Self.maxSession { end("max length"); finish() }
+        case .handsFree where openTake:
+            if (chord && !prevChord && !blocked) || now - listenAt > Self.openMax { end(chord ? "open line: keys" : "open line: max length"); blocked = true; finish() }
         case .handsFree:
             // Pressing again switches to push-to-talk; letting go then sends.
             if chord && !prevChord && !blocked { phase = .holding; releasedAt = nil; return }
@@ -956,7 +980,7 @@ final class Voice {
                 self.startAudio(device: InputDevice.picked())
             }
         }
-        if !dryRun { OutputMute.begin() }
+        if !dryRun && !openTake { OutputMute.begin() }
         wave.show()
         // wave: the cursor shows the listening, so the app shows no listening bubble.
         emit(["type": "state", "state": "listening", "mode": mode, "wave": true])
@@ -972,7 +996,7 @@ final class Voice {
         wave.think()
         wave.setHidden(true)
         ink.capture { [weak self] in self?.wave.setHidden(false) }
-        if shown { emit(["type": "state", "state": "processing"]) }
+        if shown && !openTake { emit(["type": "state", "state": "processing"]) } // an open line has been answered all along
         guard let r = rec, !failed else { stopAudio(); endedVia = "failed"; finalize(); return }
         // Keep the mic open a moment after release so a word said while letting go isn't clipped.
         let tail = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in
@@ -999,9 +1023,9 @@ final class Voice {
         // along in this mode (it is dropped, as when nothing is said).
         if pcmTake {
             pcmTake = false
-            let spoke = voiceAt > listenAt + 0.05
-            reportEmpty = false
-            if spoke { wave.awaitAnswer() } else { wave.hide() }
+            let spoke = voiceAt > listenAt + 0.05, wasOpen = openTake
+            reportEmpty = false; openTake = false
+            if spoke && !wasOpen { wave.awaitAnswer() } else { wave.hide() }
             ink.take { area in
                 if let file = area?["file"] as? String { try? FileManager.default.removeItem(atPath: file) }
                 emit(["type": "pcm_end", "spoke": spoke])
@@ -1043,7 +1067,7 @@ final class Voice {
         rec?.cancel(); rec = nil
         finishTimer?.invalidate(); finishTimer = nil
         phase = .idle
-        pcmTake = false
+        pcmTake = false; openTake = false
         woke = false; wakeCooldownUntil = uptime() + Self.wakeCooldown
         reportEmpty = false
         ink.clear()
@@ -1061,6 +1085,28 @@ final class Voice {
         phase = .handsFree
         blocked = true // the snap shortcut's keys may still be held: don't read them as a tap
         showListening("handsfree", uptime())
+    }
+
+    /// Open conversation on or off. Only in Gemini Live mic mode: dictation needs its pauses.
+    /// Asked for while a take is still ending (he said "listen while I talk" in it): wait for the mic, at most 8 s.
+    private var openWanted = 0
+    func setOpen(_ on: Bool, tries: Int = 0) {
+        guard on else { openWanted += 1; if openTake { finish() }; return }
+        if tries == 0 { openWanted += 1 }
+        let ask = openWanted
+        guard pcmMode else { emit(["type": "error", "code": "open_busy", "why": "not live"]); return }
+        guard !openTake else { return }
+        if phase == .wake { stopWake() }
+        guard phase == .idle else {
+            if tries >= 32 { log("open line: the mic stayed busy"); emit(["type": "error", "code": "open_busy", "why": "busy"]); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in guard let self, self.openWanted == ask else { return }; self.setOpen(true, tries: tries + 1) }
+            return
+        }
+        openTake = true
+        arm(uptime())
+        phase = .handsFree
+        blocked = true
+        showListening("open", uptime())
     }
 
     func externalCancel() {
@@ -1145,6 +1191,10 @@ final class Voice {
         let (rest, d, miss) = WakeWord.scan(text)
         guard let rest else { if let miss { wakeMiss = miss }; return }
         wakeLog("heard the phrase (distance \(d ?? 0))")
+        wakeUp(text, rest, now)
+    }
+
+    private func wakeUp(_ text: String, _ rest: String, _ now: Double) {
         wakeMiss = nil
         // Same mic, same recogniser: what follows the phrase is already the start of the take.
         woke = true
@@ -1503,6 +1553,20 @@ if args.contains("--test-wake") {
     check("Hey Roamies", nil)
     check("Jarvis is great", nil)
     check("I told him hey Jarvis", nil)
+    check("Jarvis, what's on today?", "what's on today?") // the "Hey" is often lost
+    check("Okay Jarvis open Spotify", "open Spotify")
+    check("Jarvis can you call Erez", "can you call Erez")
+    check("Jarvis can be slow", nil)
+    check("I told Jarvis to stop", nil)
+    check("My Jarvis app", nil)
+    check("Jervis open Notes", nil) // without the greeting, only the name itself
+    check("Jarvis", nil) // only after a pause
+    func alone(_ text: String, _ want: Bool) { let got = WakeWord.calledAlone(text); print("\(got == want ? "ok" : "FAIL") alone \"\(text)\" \(want)"); if got != want { bad += 1 } }
+    alone("Jarvis.", true)
+    alone("Okay, Jarvis", true)
+    alone("Jarvis is", false)
+    alone("Hello there", false)
+    alone("", false)
     named(true, "Nova")
     check("Hey Nova, play music", "play music")
     check("Hey Nora", nil) // a short name must be heard exactly
@@ -1738,6 +1802,8 @@ Thread.detachNewThread {
         case "wake": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.setWake(on) } }
         // Gemini Live mic mode: takes send raw PCM (PcmRecognizer) instead of dictated text.
         case "pcm": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.pcmMode = on; log("pcm mode: \(on)") } }
+        // Open conversation (Gemini Live only): one long take that no pause ends.
+        case "open": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.setOpen(on) }
         // The name after "Hey" (empty: Roamies). Only whether it's custom is logged, never the word.
         case "wake_name":
             let word = msg["word"] as? String ?? ""

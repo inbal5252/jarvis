@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { dataPaths } from './datadir.mjs';
 import { redact, redactKeys } from './diagnostics.mjs';
+import { changedSomething, saysCouldNot } from './didlines.mjs';
 import { environmentSecrets, redactValue } from '@kenkaiiii/gg-ai';
 
 const DIR = path.join(dataPaths().dir, 'tasks');
@@ -82,7 +83,15 @@ export async function logEvent(taskId, { type, data } = {}) {
 export async function finishTask(taskId, { status, result } = {}) {
   if (!STATUSES.has(status)) throw new Error(`taskhistory: bad status "${status}" (expected ${[...STATUSES].join(', ')})`);
   await assertKnown(taskId);
-  return enqueue(taskId, { k: 'finish', at: Date.now(), status, result: clean(result ?? null) });
+  const at = Date.now(), end = clean(result ?? null);
+  // "done" with a reply that says it could not do it, and nothing that changed anything, is a failure.
+  const p = (chains.get(taskId) || Promise.resolve()).then(async () => {
+    let s = status;
+    if (s === 'done' && saysCouldNot(end) && !changedSomething(await load(taskId) ?? {})) s = 'failed';
+    await fs.appendFile(file(taskId), JSON.stringify({ k: 'finish', at, status: s, result: end }) + '\n', { mode: 0o600 });
+  }).catch(() => {});
+  chains.set(taskId, p);
+  return p;
 }
 
 export async function flushTaskHistory() {
@@ -113,14 +122,14 @@ export async function getTask(taskId) {
   return r ? { ...r.task, events: r.events } : null;
 }
 
-export async function listTasks({ workspaceId, limit = 20 } = {}) {
+export async function listTasks({ workspaceId, limit = 20, events = false } = {}) {
   await flushTaskHistory();
   let names; try { names = (await fs.readdir(DIR)).filter((n) => n.endsWith('.jsonl')).sort().reverse(); } catch { return []; }
   const out = [];
   for (const n of names) {
     if (out.length >= limit) break;
     const r = await load(n.slice(0, -6));
-    if (r && (!workspaceId || r.task.workspaceId === workspaceId)) out.push(r.task);
+    if (r && (!workspaceId || r.task.workspaceId === workspaceId)) out.push(events ? { ...r.task, events: r.events } : r.task);
   }
   return out;
 }

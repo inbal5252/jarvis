@@ -20,7 +20,7 @@ assert.ok(LIVE_WAIT >= 3 && LIVE_WAIT <= 15, 'within what the voice helper allow
 {
   const rd = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
   const side = rd('../sidekick.mjs'), rust = rd('../../src-tauri/src/voice.rs'), host = rd('../../../roamies/host.js'), agent = rd('../../../roamies/agent.js');
-  assert.match(side, /m\.mode === 'wake'\) startLive\('wake'\)/, 'the wake word starts it');
+  assert.match(side, /m\.mode === 'wake'\) \{ wokeAt = Date\.now\(\); startLive\('wake'\)/, 'the wake word starts it');
   assert.match(side, /!live\.on && wantsLive\(m\.text\)\) startLive\('asked'\)/, "so does \"let's talk\"");
   assert.match(side, /live\.on && saysGoodbye\(m\.text\)\) live\.ending = true/, 'goodbye ends it after one last reply');
   assert.match(side, /const liveNext = live\.on && !live\.ending && byVoice/, 'it listens again after each spoken reply');
@@ -28,7 +28,7 @@ assert.ok(LIVE_WAIT >= 3 && LIVE_WAIT <= 15, 'within what the voice helper allow
   assert.match(side, /endLive\('esc'\)/, 'Esc ends it');
   assert.match(side, /m\.code === 'nothing_heard' && live\.on\) \{ endLive\('quiet'\)/, 'silence ends it');
   assert.match(side, /\$\{liveLine\(live\)\}/, 'the model is told');
-  assert.match(side, /if \(notReady\) \{ endLive\('not ready'\)/, 'a request that cannot run ends it');
+  assert.match(side, /if \(notReady\) \{ if \(phoneGate\.ctx\(\)\) \{ lastReply = notReady; return; \} endLive\('not ready'\)/, 'a request that cannot run ends it');
   assert.match(side, /Date\.now\(\) - live\.last > LIVE_IDLE\) endLive\('idle'\)/, 'and so does a minute of nothing');
   assert.match(side, /if \(busy \|\| voiceBusy \|\| saidPending\) live\.last = Date\.now\(\)/, 'a reply still being said is not nothing going on');
   const panel = rd('../../../panel/panel.js');

@@ -31,4 +31,8 @@ assert.equal(upd({ available: '0.9.1', page: true }).label, 'Get Roamies 0.9.1�
   const all = ids(menuItems({ look: 'JARVIS', model: 'x', update: { available: '0.9.1' } })), at = all.indexOf('panel');
   assert.deepEqual(all.slice(at - 1, at + 3), ['-', 'panel', 'install_update', '-'], 'the update sits with the panel');
 }
+// A copy built on this Mac gets Update Jarvis…, which only opens the page (that page asks before restarting).
+assert.ok(!idle.some((x) => x.id === 'jarvis_update_page'));
+assert.equal(menuItems({ look: 'JARVIS', selfBuilt: true }).find((x) => x.id === 'jarvis_update_page')?.label, 'Update Jarvis…');
+
 console.log('tray menu tests: passed');

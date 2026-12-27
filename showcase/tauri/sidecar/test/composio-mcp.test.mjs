@@ -73,6 +73,10 @@ for (const [slugs, mark, cls] of [[['GMAIL_FETCH_EMAILS', 'GMAIL_SEND_EMAIL'], '
   assert.ok(asked[0].command.includes(slugs[slugs.length - 1]), 'the whole batch travels with the ask (the phone shows all of it)');
   answers = ['yes']; await multi(...slugs); assert.equal(ran.length, 1);
 }
+// an app action named as the tool runs as that action through COMPOSIO_MULTI_EXECUTE_TOOL, and is checked as it: a read runs, a send asks
+ran.length = 0; asked.length = 0;
+await use('GMAIL_FETCH_EMAILS', { query: 'in:inbox' }); assert.equal(asked.length, 0); assert.deepEqual(ran.map(([n]) => n), ['COMPOSIO_MULTI_EXECUTE_TOOL']);
+ran.length = 0; answers = [null]; await assert.rejects(use('GMAIL_SEND_EMAIL', { recipient_email: 'a@b.c' }), /Inbal said no/); assert.equal(ran.length, 0); assert.ok(asked.at(-1).placeholder.includes('[sends or invites]'));
 // an unparsable batch asks as the strictest class
 ran.length = 0; asked.length = 0; answers = [null];
 await assert.rejects(use('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: 'garbage' }), /said no/);

@@ -73,9 +73,10 @@ test('Chrome by bundle id, and the AX tab fallback picks inactive tabs with thei
   assert.match(AUTOMATION_HELP, /Automation > Jarvis > turn on Google Chrome/);
 });
 
-test('connection_tools points at connect_app for an app name', async () => {
+test('connection_tools never tells him to stop searching for an app', async () => {
   const { createMcpTools } = await import('../mcp.mjs');
   const mcp = { has: () => true, tools: async () => [], status: () => [] };
   const T = Object.fromEntries(createMcpTools({ mcp, ask: async () => 'Allow', isYes: () => true, skipAllow: () => true, userName: 'I', checkCall: () => ({ level: 'safe' }), allowActions: () => true }).map((t) => [t.name, t]));
-  assert.match(await T.connection_tools.execute({ server: 'composio', query: 'YouTube' }), /Use connect_app for YouTube/);
+  assert.match(await T.connection_tools.execute({ server: 'composio', query: 'YouTube' }), /Call connect_app with app youtube/);
+  assert.match(await T.connection_tools.execute({ server: 'composio', query: 'Google Drive' }), /COMPOSIO_SEARCH_TOOLS/);
 });

@@ -3,12 +3,13 @@
 // for it: it is read from session.messages (already saved) plus the turn still in flight.
 import { isUserRequest } from './store.mjs';
 import { textOf, unstamp } from './livehistory.mjs';
+import { bareText } from './phone.mjs';
 
 export const CHAT_LIMIT = 30;
 export const CHAT_CHARS = 3000;
 const NO_REPLY = '(no spoken reply)';
 
-const clean = (t) => { let s = unstamp(t); for (let i = 0; i < 6; i++) { const n = s.replace(/\n\([^)\n]*\)\s*$/, '').trim(); if (n === s) break; s = n; } return s; };
+const clean = (t) => { let s = bareText(unstamp(t)); for (let i = 0; i < 6; i++) { const n = s.replace(/\n\([^)\n]*\)\s*$/, '').trim(); if (n === s) break; s = n; } return s; };
 const cap = (s) => (s.length > CHAT_CHARS ? `${s.slice(0, CHAT_CHARS)}…` : s);
 const mood = (t) => t.replace(/^(\s*\[[a-z_]{3,20}\])+\s*/i, '').trim(); // a leading [happy] / [remind] tag is for the avatar
 

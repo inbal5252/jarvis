@@ -8,8 +8,8 @@
   if (window.ROAMIE_ONLY && !window.ROAMIE_ONLY.includes('sidekick')) return;
   const style = document.createElement('style');
   style.textContent = `
-.guide-pill { position: fixed; right: 14px; bottom: 50px; z-index: 6; display: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
-  border: 1px solid #ff6b6b; border-radius: var(--roam-radius); background: var(--roam-panel); color: #ff6b6b; font: 500 11px/1 var(--roam-mono); cursor: pointer; }
+.guide-pill { position: fixed; right: 14px; bottom: 54px; z-index: 6; display: none; align-items: center; gap: 6px; height: 32px; padding: 0 14px;
+  border: 1px solid #ff8a80; border-radius: 999px; background: var(--roam-panel); color: #ff8a80; font: 500 12px/1 var(--roam-mono); cursor: pointer; }
 .guide-pill.on { display: flex; }
 .guide-pill i { width: 7px; height: 7px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 6px #ff3b30; animation: guide-pulse 1.6s ease-in-out infinite; }
 @keyframes guide-pulse { 50% { opacity: .35; } }

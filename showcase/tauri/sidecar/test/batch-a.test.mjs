@@ -13,7 +13,7 @@ const { z } = await import('zod');
   const exec = async (cmd, args) => {
     if (cmd === 'open') { sent.push('open'); running = true; return { code: 0, stdout: '', stderr: '' }; }
     const script = args.filter((_, i) => args[i - 1] === '-e').join('\n');
-    if (script.includes('exists process')) return { code: 0, stdout: `${running}\n`, stderr: '' };
+    if (script.includes('"Spotify" is running) as text')) return { code: 0, stdout: `${running}\n`, stderr: '' };
     if (script.includes('name of current track')) {
       if (!stateWorks || (running && ++polls < answersAfter)) return { code: 1, stdout: '', stderr: 'not ready' };
       return { code: 0, stdout: `${state}|Song|Band|40\n`, stderr: '' };

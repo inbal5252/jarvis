@@ -1,9 +1,10 @@
 // Pure helpers for acting in other apps without lying or repeating yourself (fix/actions-reliability). Nothing here touches the
 // Mac: tools.mjs and geminilive.mjs pass in the helper calls, so every rule can be tested with fakes.
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 
 /** The `do` values an act_in_app step may have (the zod enum in tools.mjs is built from this, so a guess like "write" is caught early). */
-export const ACT_DOS = ['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'paste', 'search', 'key', 'click_at', 'hover', 'wait', 'tab', 'workspace', 'open_tab', 'close_tab', 'move_tab', 'workspace_create', 'workspace_rename', 'read_window', 'take_screenshot', 'screenshot'];
+export const ACT_DOS = ['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'paste', 'search', 'key', 'click_at', 'hover', 'wait', 'tab', 'workspace', 'open_tab', 'skip_ad', 'close_tab', 'move_tab', 'workspace_create', 'workspace_rename', 'read_window', 'take_screenshot', 'screenshot'];
 
 /** A clear message for a step whose `do` is not one of ACT_DOS (before any screenshot rule can hide it), or null. */
 export function unknownDo(steps) {
@@ -145,13 +146,17 @@ export const timing = { settle: 700, quitMs: 4000, focusMs: 1500, launchMs: 4000
 export const clipboard = {
   info: async () => (await runCmd('osascript', ['-e', 'clipboard info'])).stdout,
   read: async () => { const r = await runCmd('pbpaste', []); return r.err ? null : r.stdout; },
-  write: async (text) => (await pipeTo('pbcopy', [], text)).ok,
+  ownAt: 0, // when Jarvis himself last wrote it: what passes through then is not something he copied (cliphistory.mjs)
+  write: async (text) => { clipboard.ownAt = Date.now(); try { return (await pipeTo('pbcopy', [], text)).ok; } finally { clipboard.ownAt = Date.now(); } },
 };
 /** Asking macOS about apps. Names are checked by appName() before they get here and never contain quotes. */
 export const appctl = {
   supported: () => process.platform === 'darwin',
   osascript: async (script) => { const r = await runCmd('osascript', ['-e', script]); if (r.err) throw new Error(r.stderr.trim() || 'osascript failed'); return r.stdout.trim(); },
   force: async (name) => (await runCmd('pkill', pkillArgs(name))).err == null,
+  open: async (name) => (await runCmd('open', ['-a', name])).err == null,
+  // Set by tools.mjs to his own screen helper: { app, bundle } of what is in front. System Events needs a permission this Mac refuses, so every check came back "unknown" (11 of 11 in the log).
+  front: null,
 };
 /** A plain app name safe to put in an AppleScript string, or null. */
 export const appName = (s) => { const n = String(s ?? '').trim(); return /^[\p{L}\p{N}&+'()_][\p{L}\p{N} .&+'()_-]{0,59}$/u.test(n) ? n : null; };
@@ -185,6 +190,8 @@ end try
 return (name of p) & tab & b & tab & (unix id of p)
 end tell`;
 export async function frontInfo() {
+  const own = await Promise.resolve(appctl.front?.()).catch(() => null);
+  if (own?.app) return { name: String(own.app).trim(), bundle: String(own.bundle ?? '').trim(), pid: null };
   const [name = '', bundle = '', pid = ''] = String(await appctl.osascript(FRONT_SCRIPT)).split('\t');
   return { name: name.trim(), bundle: bundle.trim(), pid: Number(pid) || null };
 }
@@ -198,10 +205,14 @@ export async function focusApp(name) {
   const isIt = (f) => sameApp(f.name, name) || (!!bundle && f.bundle.toLowerCase() === bundle);
   let last = { name: '', bundle: '', pid: null };
   const inFront = await pollUntil(async () => { last = await frontInfo().catch(() => last); return isIt(last); }, { timeoutMs: timing.focusMs, everyMs: timing.focusEvery, sleep: sleepMs });
+  // Asked nicely and still not in front (macOS may ignore a background helper's request): opened the way a click in the Dock does, and looked at again.
+  if (!inFront && appctl.front && last.name && await appctl.open(name).catch(() => false)) {
+    if (await pollUntil(async () => { last = await frontInfo().catch(() => last); return isIt(last); }, { timeoutMs: timing.focusMs, everyMs: timing.focusEvery, sleep: sleepMs })) return { state: 'front', front: last.name, frontBundle: last.bundle, frontPid: last.pid, wasRunning: was };
+  }
   const base = { front: last.name, frontBundle: last.bundle, frontPid: last.pid, wasRunning: was };
   if (inFront) return { state: 'front', ...base };
   // The process may say it is frontmost even when the name and bundle differ (a wrapper): its own flag counts.
-  if ((await appctl.osascript(`tell application "System Events" to frontmost of application process "${name}"`).catch(() => 'false')) === 'true') return { state: 'front', ...base };
+  if (!(appctl.front && last.name) && (await appctl.osascript(`tell application "System Events" to frontmost of application process "${name}"`).catch(() => 'false')) === 'true') return { state: 'front', ...base };
   if (nearApp(last.name, name)) return { state: 'ambiguous', ...base };
   return { state: (await isRunning(name).catch(() => false)) ? 'not_front' : 'failed', ...base };
 }
@@ -252,11 +263,12 @@ export async function pasteInto({ read, key, text }) {
 }
 
 /** The arguments for macOS `open`: a link or path (optionally in an app, or revealed in Finder with -R), or an app by name. */
-// Text files go to the default text editor (TextEdit): plain `open` sends .md to whatever claims it, on this Mac Xcode.
-const TEXT_EXT = /\.(md|markdown|txt|json|csv|log|ya?ml|toml)$/i;
+// Text files always go to TextEdit by name: plain `open` sends .md to whatever claims it (Xcode), and `open -t` to the default
+// text editor, which became VS Code once that was installed.
+export const TEXT_EXT = /\.(md|markdown|txt|text|rtf|json|csv|log|ya?ml|toml|srt|ini|conf)$/i;
 export function macOpenArgs({ isUrl, isPath, reveal, app, target, expanded }) {
   if (reveal && isPath) return ['-R', expanded];
-  if (isPath && !app && !isUrl && TEXT_EXT.test(String(expanded))) return ['-t', String(expanded).startsWith('-') ? `./${expanded}` : expanded]; // never an option
+  if (isPath && !app && !isUrl && TEXT_EXT.test(String(expanded))) return ['-a', 'TextEdit', String(expanded).startsWith('-') ? `./${expanded}` : expanded]; // never an option
   const inApp = app && (isUrl || isPath) ? ['-a', String(app)] : [];
   return isUrl || isPath ? [...inApp, isPath ? expanded : target] : ['-a', target];
 }
@@ -268,6 +280,27 @@ export function isRetryWords(words) {
   if (!t) return false;
   const w = t.split(' ');
   return w.length <= 8 && w.every((x) => RETRY_WORDS.has(x));
+}
+
+// Names people say that are websites, not apps: "open Google Docs". A real app of that name always wins (this is only asked when there is none).
+const SITES = { 'google docs': 'https://docs.google.com', docs: 'https://docs.google.com', 'google sheets': 'https://sheets.google.com', 'google slides': 'https://slides.google.com', 'google drive': 'https://drive.google.com', 'google calendar': 'https://calendar.google.com', gmail: 'https://mail.google.com', 'google mail': 'https://mail.google.com', 'google ai studio': 'https://aistudio.google.com', 'ai studio': 'https://aistudio.google.com', 'google maps': 'https://maps.google.com', 'google photos': 'https://photos.google.com', 'google keep': 'https://keep.google.com', 'google meet': 'https://meet.google.com', gemini: 'https://gemini.google.com', youtube: 'https://www.youtube.com', 'youtube studio': 'https://studio.youtube.com', chatgpt: 'https://chatgpt.com', claude: 'https://claude.ai', tiktok: 'https://www.tiktok.com', instagram: 'https://www.instagram.com', facebook: 'https://www.facebook.com', twitter: 'https://x.com', x: 'https://x.com', reddit: 'https://www.reddit.com', netflix: 'https://www.netflix.com', amazon: 'https://www.amazon.com', paypal: 'https://www.paypal.com', github: 'https://github.com', canva: 'https://www.canva.com', notion: 'https://www.notion.so', linkedin: 'https://www.linkedin.com', wikipedia: 'https://www.wikipedia.org', 'whatsapp web': 'https://web.whatsapp.com' };
+export const siteOf = (name) => SITES[String(name ?? '').toLowerCase().replace(/^(?:the|my)\s+/, '').replace(/\s+(?:app|website|site|page)$/, '').trim()] ?? null;
+/** Whether the page in front is the one that was opened: the same site (a www. or a country page counts). */
+export function sameSite(a, b) {
+  const h = (u) => { try { return new URL(u).hostname.replace(/^(?:www|m)\./, '').toLowerCase(); } catch { return ''; } }, x = h(a), y = h(b);
+  return !!x && !!y && (x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`));
+}
+
+/** Words that ask where a file is, not for what it says ("show it in Finder", "which folder"). */
+export const wantsShown = (w) => /\b(finder|folder|reveal|locat\w*|where)\b|בפיינדר|תיקי|איפה/i.test(String(w ?? ''));
+/** The window that shows this file: its title is the file's name, with or without the ending, maybe with more after it ("a.md — Edited"). */
+export function showsFile(windows, file, app = '') {
+  const name = path.basename(String(file)).normalize('NFC').toLowerCase(), bare = name.replace(/\.[^.]+$/, ''), want = String(app).toLowerCase().replace(/\.app$/, '');
+  return (Array.isArray(windows) ? windows : []).find((w) => {
+    const t = String(w?.title ?? '').normalize('NFC').toLowerCase().trim();
+    if (!t || (want && !String(w.app ?? '').toLowerCase().includes(want))) return false;
+    return t.includes(name) || (bare.length > 2 && (t === bare || t.startsWith(`${bare} `)));
+  }) ?? null;
 }
 
 /** The `open` arguments for something an agent or tile opens: a link as it is, a file by macOpenArgs (text files in the text editor). */

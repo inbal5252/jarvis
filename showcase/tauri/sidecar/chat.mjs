@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { forDisk, isUserRequest } from './store.mjs';
 
 // Keep common tools one call away; the model can fetch the other schemas by name.
-export const CHAT_TOOLS = new Set(['read_file', 'read_window', 'take_screenshot', 'act_in_app', 'open', 'web_search', 'remember_commitment', 'update_commitment', 'connect_app', 'read_clipboard']);
+export const CHAT_TOOLS = new Set(['read_file', 'read_window', 'take_screenshot', 'act_in_app', 'focus_app', 'open', 'web_search', 'remember_commitment', 'update_commitment', 'connect_app', 'read_clipboard']);
 // Batch expiry so a small tool call doesn't invalidate the cached conversation on every turn.
 const TOOL_BATCH_CHARS = 16_000;
 export const resultText = (c) => (typeof c === 'string' ? c : c.map((p) => (p.type === 'text' ? p.text : `[${p.type}]`)).join('\n'));
@@ -57,23 +57,26 @@ function toolPreview(p) {
 export const LOAD_TOOLS = 'load_tools';
 
 // gg-agent refreshes its tool map each model call. Append the real tools, never a proxy executor.
-function catalog(all) {
-  const tools = all.filter(t => CHAT_TOOLS.has(t.name));
-  const extra = new Map(all.filter(t => !CHAT_TOOLS.has(t.name)).map(t => [t.name, t]));
+function catalog(all, ready = []) {
+  const at = t => CHAT_TOOLS.has(t.name) || ready.includes(t.name), tools = all.filter(at);
+  const extra = new Map(all.filter(t => !at(t)).map(t => [t.name, t]));
   if (extra.size) tools.push({
     name: LOAD_TOOLS,
     description: 'Load additional tools for this request. Choose names from the list, then call the loaded tools. For charts, maps, explanations or screen annotations load draw. Loading alone performs no action.',
-    parameters: z.object({ names: z.array(z.enum([...extra.keys()])).min(1).max(8) }),
+    parameters: z.object({ names: z.array(z.string().meta({ enum: [...extra.keys()] })).min(1).max(20) }),
     execute: async ({ names }) => {
-      for (const name of names) {
+      const none = names.filter(n => !extra.has(n) && !tools.some(t => t.name === n)), got = names.filter(n => !none.includes(n)); // one wrong name used to refuse the whole list, and with it his mail and calendar
+      for (const name of got) {
         const tool = extra.get(name);
         if (tool && !tools.includes(tool)) tools.push(tool);
       }
-      return `Available now: ${names.join(', ')}. Call the tools to perform the task.`;
+      return `${got.length ? `Available now: ${got.join(', ')}. Call the tools to perform the task.` : 'Nothing was loaded.'}${none.length ? ` There is no tool called ${none.join(', ')}.` : ''}`;
     },
   });
   const base = tools.length;
-  return { tools, reset: () => { tools.length = base; } };
+  // Called by its exact name without load_tools first: loaded then and run, instead of an "Unknown tool" error and a second try.
+  const resolve = (name) => { const t = extra.get(name); if (t && !tools.includes(t)) tools.push(t); return t ?? undefined; };
+  return { tools, resolve, reset: () => { tools.length = base; } };
 }
 
 function withoutLookups(messages) {
@@ -94,10 +97,10 @@ function withoutLookups(messages) {
 export class ApiChat extends Agent {
   #before;
   #menu;
-  constructor({ toolSearch, ...options }) {
-    const menu = toolSearch ? catalog(options.tools) : null;
+  constructor({ toolSearch, ready = [], ...options }) {
+    const menu = toolSearch ? catalog(options.tools, ready) : null;
     super({
-      ...options, tools: menu?.tools ?? options.tools,
+      ...options, tools: menu?.tools ?? options.tools, ...(menu ? { resolveTool: menu.resolve } : {}),
       transformContext: (msgs, opts) => {
         if (menu && msgs.length && isUserRequest(msgs.at(-1))) msgs = withoutLookups(msgs);
         return options.transformContext(msgs, opts);

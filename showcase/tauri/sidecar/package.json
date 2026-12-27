@@ -23,6 +23,8 @@
     "@kenkaiiii/gg-ai": "7.13.3",
     "@kenkaiiii/gg-core": "7.13.3",
     "@kenkaiiii/gg-engine": "7.13.3",
+    "@playwright/mcp": "0.0.88",
+    "opusscript": "0.1.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -31,6 +33,8 @@
     "unpdf": "2.2.3"
   },
   "overrides": {
-    "@anthropic-ai/sandbox-runtime": { "zod": "$zod" }
+    "@anthropic-ai/sandbox-runtime": {
+      "zod": "$zod"
+    }
   }
 }

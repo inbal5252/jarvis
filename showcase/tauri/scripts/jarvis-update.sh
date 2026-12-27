@@ -1,5 +1,5 @@
 #!/bin/bash
-# Update Jarvis: pull the latest source, rebuild the dev app, restart it. Run only by the panel's Update Jarvis
+# Update Jarvis: build the newest version (the one on this Mac, else the latest from GitHub), restart it. Run only by the panel's Update Jarvis
 # button (sidecar/jarvis-update.mjs); it takes no arguments and reads only these environment variables:
 #   ROAMIES_SRC_DIR   the source checkout (default ~/Developer/roamies-src)
 #   ROAMIES_APP_PID   the running app's process id, which is waited for before the new build starts
@@ -19,20 +19,34 @@ main() {
   cd "$src" || fail "I can't open $src. Nothing was changed."
   command -v git >/dev/null || fail "git isn't installed on this Mac, so I can't update. Nothing was changed."
   [ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" = "$BRANCH" ] || fail "The source folder isn't on the $BRANCH branch, so I won't touch it. Nothing was changed."
-  # Tracked files only: build output and other new files don't block an update.
+  # Changes already written into this folder (new work copied straight to this Mac) are what gets built: nothing is
+  # downloaded over them, and nothing in them is changed. Tracked files only; build output and new files don't count.
   if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
-    fail "There are unsaved changes in the source folder, so I stopped. Ask whoever helps you with Jarvis to save or discard them first. Nothing was changed."
+    echo "STEP Using the new version already on this Mac"
+  else
+    echo "STEP Downloading the latest version"
+    git fetch origin "$BRANCH" 2>&1 || fail "I couldn't reach GitHub. Check the internet and try again. Your Jarvis wasn't changed."
+    local before; before="$(git rev-parse HEAD)"
+    git merge --ff-only "origin/$BRANCH" 2>&1 || fail "The source folder has changes of its own that don't fit the latest version. Ask whoever helps you with Jarvis. Your Jarvis wasn't changed."
+    local after; after="$(git rev-parse HEAD)"
+    [ "$before" = "$after" ] && echo "STEP Already on the latest source; rebuilding anyway"
   fi
 
-  echo "STEP Downloading the latest version"
-  git fetch origin "$BRANCH" 2>&1 || fail "I couldn't reach GitHub. Check the internet and try again. Your Jarvis wasn't changed."
-  local before; before="$(git rev-parse HEAD)"
-  git merge --ff-only "origin/$BRANCH" 2>&1 || fail "The source folder has changes of its own that don't fit the latest version. Ask whoever helps you with Jarvis. Your Jarvis wasn't changed."
-  local after; after="$(git rev-parse HEAD)"
-  [ "$before" = "$after" ] && echo "STEP Already on the latest source; rebuilding anyway"
+  # A build needs about 3 GB; a full disk stops it halfway, so look first.
+  local free_kb; free_kb="$(df -Pk . 2>/dev/null | awk 'NR==2 {print $4}')"
+  if [ -n "$free_kb" ] && [ "$free_kb" -lt 3000000 ]; then
+    fail "Your Mac has only $((free_kb / 1048576)) GB free and a build needs about 3 GB. Free some space and try again. Your Jarvis wasn't changed."
+  fi
+
+  cd showcase/tauri || fail "The source folder looks incomplete. Your Jarvis wasn't changed."
+  # The sidecar's packages: installed again when they are missing, half-installed, or older than the list of them.
+  if [ -f sidecar/package-lock.json ] && ! { [ -x sidecar/node_modules/.bin/esbuild ] && [ sidecar/node_modules/.package-lock.json -nt sidecar/package-lock.json ]; }; then
+    echo "STEP Installing Jarvis's parts (about a minute)"
+    command -v npm >/dev/null || fail "Node.js isn't installed on this Mac, so I can't build. Your Jarvis wasn't changed."
+    (cd sidecar && npm ci --no-audit --no-fund 2>&1) || fail "Installing Jarvis's parts didn't work. Check the internet and the free space, then try again. Your Jarvis wasn't changed."
+  fi
 
   echo "STEP Building Jarvis (this takes a few minutes)"
-  cd showcase/tauri || fail "The source folder looks incomplete. Your Jarvis wasn't changed."
   command -v cargo >/dev/null || fail "The build tools (Rust) aren't installed on this Mac. Your Jarvis wasn't changed."
   ./build.sh dev 2>&1 || fail "The build didn't work, so I kept your current Jarvis running. The last lines above say why; save them for whoever helps you."
   local bin="$PWD/src-tauri/target/debug/roamies"

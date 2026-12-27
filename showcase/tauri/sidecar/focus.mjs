@@ -5,7 +5,7 @@ export const DRIFT_CHECKS = 2;        // in a row on a distraction before a nudg
 export const NUDGE_GAP_MS = 3 * 60_000; // at most one nudge this often
 // A nudge may come now: not over a turn, one queued, a reply still being typed out or spoken, or them talking (#236).
 export const nudgeNow = (g) => !g.busy && !g.queued && !g.saidPending && !g.voice && !g.onboarding && !g.loggingIn;
-export const MIN_MINUTES = 5, MAX_MINUTES = 240;
+export const MIN_MINUTES = 0.25, MAX_MINUTES = 240;
 
 // Sites by address; apps and pages by name (in the app's name or the window title).
 export const DEFAULT_DISTRACTIONS = ['youtube.com', 'YouTube', 'reddit.com', 'x.com', 'twitter.com', 'tiktok.com', 'instagram.com',
@@ -44,8 +44,8 @@ export function distraction(front, list = DEFAULT_DISTRACTIONS) {
 
 /** A new block. minutes is clamped; task is what they're focusing on (optional). */
 export function startBlock(minutes, task = '', now = Date.now()) {
-  const m = Math.round(Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, Number(minutes) || 25)));
-  return { startedAt: now, until: now + m * 60_000, minutes: m, task: String(task ?? '').trim().slice(0, 120), streak: 0, drifts: 0, nudgedAt: 0, on: null };
+  const v = Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, Number(minutes) || 25)), m = v >= 1 ? Math.round(v) : Math.round(v * 60) / 60;
+  return { startedAt: now, until: now + Math.round(m * 60_000), minutes: m, task: String(task ?? '').trim().slice(0, 120), streak: 0, drifts: 0, nudgedAt: 0, on: null };
 }
 
 /**

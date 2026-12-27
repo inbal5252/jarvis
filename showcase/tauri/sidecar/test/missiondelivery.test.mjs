@@ -70,7 +70,7 @@ const lastSaved = (r, id) => [...r.saved].reverse().find((s) => s.id === id);
   const news = r.m.news();
   assert.equal(news.length, 2, news.map((n) => n.text).join('\n'));
   const na = news.find((n) => n.endOf === 'm-aaaa'), nb = news.find((n) => n.endOf === 'm-bbbb');
-  assert.match(na.text, /Build the dog brand site/); assert.match(na.text, /stopped when Roamies closed/); assert.match(na.text, /did not finish/); assert.match(na.text, /2 of 4/);
+  assert.match(na.text, /Build the dog brand site/); assert.match(na.text, /stopped when Jarvis closed/); assert.match(na.text, /did not finish/); assert.match(na.text, /2 of 4/);
   assert.match(nb.text, /Sort my downloads/); assert.match(nb.text, /finished/i);
   r.m.markTold([na.id, nb.id]);
   await until(() => lastSaved(r, 'm-aaaa').told === true && lastSaved(r, 'm-bbbb').told === true, 'told saved');

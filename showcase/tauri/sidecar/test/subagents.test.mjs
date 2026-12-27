@@ -44,7 +44,8 @@ const full = activeCrew({ scout: 'a:b', builder: 'a:b', writer: 'a:b', reviewer:
 assert.ok(crewText(crew, (s) => s.model, 'ask').includes('only when they ask'));
 assert.ok(crewText(crew, (s) => s.model, 'auto').includes('Proactive delegation is on'));
 const who = (t, c = full) => specialistFor(t, c)?.id ?? null;
-assert.equal(who('what is the latest news about dentist chair prices'), 'scout');
+assert.equal(who('what is the latest news about dentist chair prices'), null); // one question: web_search's work
+assert.equal(who('research dentist chair prices online and compare them'), 'scout');
 assert.equal(who('write a python script that renames these'), 'builder');
 assert.equal(who('draft a report on our Q3 numbers'), 'writer');
 assert.equal(who('review my login function for bugs'), 'reviewer');

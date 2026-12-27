@@ -50,7 +50,9 @@ export function createMessageSender({ exec = runInput, platform = process.platfo
 
 // A number as saved in Contacts -> +E.164, or null. Local forms (052-123-4567) take the Mac's region's country code.
 const DIAL = { IL: ['972', true], US: ['1', false], CA: ['1', false], GB: ['44', true], DE: ['49', true], FR: ['33', true], ES: ['34', true], IT: ['39', false], NL: ['31', true], AU: ['61', true], IN: ['91', true], BR: ['55', true], MX: ['52', false], RU: ['7', true], AE: ['971', true], TR: ['90', true] };
-const defaultRegion = () => { try { return new Intl.DateTimeFormat().resolvedOptions().locale.split('-').find((x) => /^[A-Z]{2}$/.test(x)) ?? null; } catch { return null; } };
+// Where the Mac is says more than its language: an English Mac in Israel must read 052… as an Israeli number.
+const ZONES = { 'Asia/Jerusalem': 'IL', 'Asia/Tel_Aviv': 'IL', Israel: 'IL' };
+export const defaultRegion = () => { try { const z = ZONES[new Intl.DateTimeFormat().resolvedOptions().timeZone]; if (z) return z; return new Intl.DateTimeFormat().resolvedOptions().locale.split('-').find((x) => /^[A-Z]{2}$/.test(x)) ?? null; } catch { return null; } };
 export function toE164(raw, region) {
   const direct = normalizeAddress(raw);
   if (direct) return direct;
@@ -58,16 +60,27 @@ export function toE164(raw, region) {
   if (/^\+/.test(s) || !/^[\d\s().-]+$/.test(s)) return null;
   const d = s.replace(/\D/g, ''), r = DIAL[String(region ?? '').toUpperCase()];
   if (!r) return null;
+  if (!r[1] && /^0(?!0)/.test(d)) return null; // no number in that country starts with 0: it belongs to another one
   const [cc, trunk] = r, n = trunk ? d.replace(/^0/, '') : d.replace(new RegExp(`^${cc}(?=\\d{10}$)`), '');
   if (d.startsWith('00')) return normalizeAddress(`+${d.slice(2)}`);
   return normalizeAddress(`+${cc}${n}`);
 }
 
+/** A phone number as he says or types it (052-123-4567, 00972…, +972 …) -> +E.164, or null when it is a name or not a whole number. */
+export function spokenNumber(raw, region) {
+  const s = String(raw ?? '').trim(); if (!/^\+?[\d\s().-]+$/.test(s) || s.replace(/\D/g, '').length < 7) return null;
+  // "+972 054 …": the country code and the 0 used inside the country, both said (25 December). The 0 goes.
+  const d = s.replace(/^00/, '+').replace(/[^\d+]/g, ''), cc = DIAL[String(region ?? '').toUpperCase()]?.[0], fixed = cc && new RegExp(`^\\+?${cc}0`).test(d) ? `+${cc}${d.replace(/^\+/, '').slice(String(cc).length + 1)}` : null;
+  return toE164(fixed ?? s.replace(/^00/, '+'), region);
+}
+
 /** ONE outcome, first, in every message_contact result, so what he says can't contradict it (E7): SENT, SENT NOT CONFIRMED or NOT SENT. */
+export const sendFailures = { note: null }; // the evening wrap-up hears of a message that did not go
 export function outcomeOf(text) {
   const t = String(text ?? '');
   const kind = /^Messages accepted it for |^I pressed send in WhatsApp: the message shows/.test(t) ? 'SENT'
     : /not confirmed sent|could not confirm it was sent/i.test(t) ? 'SENT NOT CONFIRMED' : 'NOT SENT';
+  if (kind === 'NOT SENT' && !/did not say yes|said no|didn[’']t allow|cancell?ed/i.test(t)) sendFailures.note?.(t);
   return `Outcome: ${kind}. ${t}\nSay only this outcome in one short sentence; do not add an apology or promise anything else.`;
 }
 
@@ -83,19 +96,21 @@ export function createWhatsAppOpener({ exec = runInput, platform = process.platf
   };
 }
 
-const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+// WhatsApp puts invisible text-direction marks around names, most of all next to Hebrew.
+const norm = (s) => String(s ?? '').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const flat = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((p) => (p?.type === 'text' ? p.text : '')).join('\n') : String(v?.text ?? v ?? ''));
 const last4 = (n) => String(n).replace(/\D/g, '').slice(-4);
 
 /** What read_window gives: a first line "App — window title", then controls as `id role "label" = "value"`, then free text. → { lines, title, headers, compose, others }. */
 export function readout(text) {
+  if (text && typeof text === 'object') return windowOf(text);
   const lines = String(text ?? '').split('\n').filter((l) => l.trim());
   const out = { lines: lines.length, title: '', headers: [], compose: null, others: [] };
   if (!lines.length) return out;
   const t = /^[^—]*—\s*(.+)$/.exec(lines[0]);
   out.title = t ? t[1].trim() : '';
   for (const l of lines.slice(1)) {
-    const m = /^\s*\S+\s+([A-Za-z]+)(?: "((?:[^"\\]|\\.)*)")?(?: = "((?:[^"\\]|\\.)*)")?/.exec(l);
+    const m = /^\s*\S+\s+([A-Za-z]+(?: [a-z]+)?)(?: "((?:[^"\\]|\\.)*)")?(?: = "((?:[^"\\]|\\.)*)")?/.exec(l);
     if (!m) { out.others.push(l); continue; }
     const [, role, label = '', value = ''] = m;
     if (/^(heading|title|header)/i.test(role)) out.headers.push(label || value);
@@ -104,10 +119,21 @@ export function readout(text) {
   }
   return out;
 }
+/** The same from the helper's own answer ({ window, controls, texts }), where each control has its place. The message box is the lowest
+ *  text box, whatever it is called; the chat's name is a plain button at the top of the same column (WhatsApp marks it as no heading). */
+function windowOf(res) {
+  const b = res.window?.bounds ?? [0, 0, 0, 0], cs = (Array.isArray(res.controls) ? res.controls : []).filter((c) => !c.offscreen && c.bounds?.length === 4), texts = [res.texts ?? []].flat().map(String);
+  const box = cs.filter((c) => /^text (?:area|field)$/.test(c.role) && !/search/i.test(c.label ?? '') && c.bounds[1] + c.bounds[3] > b[1] + b[3] * 0.6).sort((x, y) => y.bounds[1] + y.bounds[3] - x.bounds[1] - x.bounds[3])[0] ?? null;
+  const top = box ? cs.filter((c) => c !== box && c.label && c.bounds[1] + c.bounds[3] / 2 < b[1] + 64 && c.bounds[0] >= box.bounds[0] - 70) : [];
+  return { lines: cs.length + texts.length, title: res.window?.title ?? '', headers: top.map((c) => c.label), compose: box ? { label: box.label ?? '', value: box.full ?? box.value ?? '', id: box.id, focused: box.focused === true } : null, others: [...texts, ...cs.filter((c) => c !== box).map((c) => `${c.label ?? ''} ${c.value ?? ''}`.trim())] };
+}
+// "Erez, last seen today at 14:02" is still Erez: only what WhatsApp itself adds under a name goes, never another name.
+const PRESENCE = /[\s,·]*(?:online|typing…?|typing\.\.\.|last seen [^,]*|(?:click|tap|select) [^,]*info[^,]*|business account|message yourself)$/i;
 const digits = (s) => String(s ?? '').replace(/\D/g, '');
 /** Is the chat the window shows (its header, or the window title) the resolved contact? The full name as a whole phrase, or the whole number: never a first name, never other text on the screen. */
 function chatIs(r, rec) {
-  const heads = [...r.headers, r.title].filter(Boolean);
+  const heads = [...r.headers, r.title].filter(Boolean).map((h) => norm(h).replace(PRESENCE, ''));
+  if (rec.me && heads.some((h) => /\(you\)$/.test(h))) return true; // his own chat: "Name (You)"
   if (rec.literal || rec.me) return heads.some((h) => digits(h).length >= 7 && digits(h) === digits(rec.address));
   const full = norm(rec.name);
   const phrase = full && new RegExp(`(^|[^\\p{L}\\p{N}])${full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u');
@@ -117,9 +143,21 @@ function chatIs(r, rec) {
     || heads.some((h) => digits(h).length >= 7 && digits(h) === digits(rec.address));
 }
 
+/** The same name saved twice (once with an email, once with the number; often he himself) is one person, as long as the numbers do not differ. */
+export function mergeSame(list, region = null) {
+  const by = new Map(); for (const p of list ?? []) { const k = norm(p.name); by.set(k, [...(by.get(k) ?? []), p]); }
+  return [...by.values()].flatMap((l) => { if (l.length < 2) return l; const nums = new Set(l.flatMap((p) => (p.phones ?? []).map((x) => normalizeAddress(x.value) ?? toE164(x.value, region) ?? digits(x.value)))); return nums.size > 1 ? l.filter((p) => p.phones?.length) : [{ ...l[0], phones: l.find((p) => p.phones?.length)?.phones ?? [], emails: l.flatMap((p) => p.emails ?? []) }]; });
+}
+/** His own card with a number: the "Me" card, else the card with his name on it, else the number he told (own). */
+export async function myself({ contacts, own = () => null, region = null }) {
+  const r = await contacts.me().catch(() => null), me = r?.ok ? r.me : null; if (me && pickAddress(me, 'whatsapp', region)) return me;
+  if (own()) return { name: me?.name || 'yourself', phones: [{ value: own() }], emails: me?.emails ?? [] };
+  const twin = me?.name ? mergeSame(((await contacts.find(me.name).catch(() => null))?.matches ?? []).filter((p) => norm(p.name) === norm(me.name)), region) : []; if (twin.length === 1 && pickAddress(twin[0], 'whatsapp', region)) return { ...twin[0], emails: [...(twin[0].emails ?? []), ...(me.emails ?? [])] };
+  return me;
+}
 /** Which number or address to use for one contact: a phone that is a full +international number, else an email (iMessage takes both). */
-export function pickAddress(p, channel = 'imessage') {
-  for (const ph of p.phones ?? []) { const n = normalizeAddress(ph.value); if (n) return { address: n, kind: 'phone' }; }
+export function pickAddress(p, channel = 'imessage', region = null) {
+  for (const ph of p.phones ?? []) { const n = normalizeAddress(ph.value) ?? toE164(ph.value, region); if (n) return { address: n, kind: 'phone' }; }
   if (channel !== 'whatsapp') for (const e of p.emails ?? []) if (EMAIL.test(e.value)) return { address: e.value, kind: 'email' };
   return null;
 }
@@ -129,7 +167,7 @@ export function pickAddress(p, channel = 'imessage') {
  *   screen.read(app) -> the window's text; screen.press(app, key) -> presses a key there (both from the hands helper; absent = WhatsApp can't be verified, so it never sends).
  *   unattended() -> true when nobody is here to say yes (a scheduled run): nothing is ever sent then.
  */
-export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts = createContacts(), send = createMessageSender(), readChat = createChatDbReader(), region = defaultRegion(), whatsapp = createWhatsAppOpener(), screen = null, now = () => Date.now(), unattended = () => false, settleMs = 1500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts = createContacts(), send = createMessageSender(), readChat = createChatDbReader(), region = defaultRegion(), whatsapp = createWhatsAppOpener(), screen = null, now = () => Date.now(), unattended = () => false, own = () => null, said = null, notTo = () => null, settleMs = 250, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const sentAt = [];
   const rateOk = () => { const t = now(); while (sentAt.length && t - sentAt[0] > 3_600_000) sentAt.shift(); return sentAt.length < MAX_PER_HOUR; };
   const isMe = (t) => ME.test(String(t).trim()) || String(t).trim().toLowerCase() === String(userName).toLowerCase();
@@ -140,23 +178,27 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
     const t = String(to ?? '').trim();
     if (!t) return { say: 'Who should it go to? I need a name, or "me".' };
     if (isMe(t)) {
-      const r = await contacts.me();
-      if (!r.ok) return { say: r.reason };
-      const a = pickAddress(r.me, channel);
+      const me = await myself({ contacts, own, region }); if (!me) { const r = await contacts.me(); return { say: r.reason ?? 'I do not know your own number yet. Say “text myself hello” and I ask you for it once.' }; }
+      const r = { me }, a = pickAddress(r.me, channel, region);
       if (!a) return { say: `Your own card has no full international number${channel === 'whatsapp' ? '' : ' or email'}. Add your number with its country code (like +1…) to your card in Contacts and I can text you.` };
       return { name: 'yourself', address: a.address, me: true };
     }
-    const direct = normalizeAddress(t) ?? (EMAIL.test(t) && channel !== 'whatsapp' ? t : null);
+    const direct = spokenNumber(t, region) ?? (EMAIL.test(t) && channel !== 'whatsapp' ? t : null);
+    // A number he did not say is the model's guess (it once put another number in place of his friend's): names go through Contacts.
+    if (direct && notTo() && direct === notTo() && !/\binstinct\b/i.test(said?.() ?? '')) return { say: 'That number is Instinct’s, not a friend’s. Use the name of the person he asked for. Nothing was sent.' };
+    if (direct && said && !read && !(EMAIL.test(direct) ? said().toLowerCase().includes(direct.toLowerCase()) : digits(said()).includes(digits(direct).slice(-7)))) return { say: 'He did not say that number. Call this again with the name of the person he asked for, exactly as he said it. Nothing was sent.' };
     if (direct) return { name: direct, address: direct, literal: true };
     const r = await contacts.find(t);
     if (!r.ok) return { say: r.reason };
+    if (!r.matches.length && r.near?.length) return { say: `Nobody in your Contacts is called exactly that, so I sent nothing. The closest names are ${r.near.map((m) => m.name).join(', ')}. Which one do you mean?` };
     if (!r.matches.length) return { say: `I found nobody called that in your Contacts, so I sent nothing. Give me their number with the country code, or another spelling.` };
+    r.matches = mergeSame(r.matches, region);
     if (r.matches.length > 1) {
       const dup = new Set(); const seen = new Set();
       for (const m of r.matches) { if (seen.has(m.name)) dup.add(m.name); seen.add(m.name); }
-      return { say: `More than one contact fits. Which one do you mean? ${r.matches.map((m) => { const a = pickAddress(m, channel); return dup.has(m.name) && a ? `${m.name} (number ending ${last4(a.address)})` : m.name; }).join('; ')}. Nothing was sent.` };
+      return { say: `More than one contact fits. Which one do you mean? ${r.matches.map((m) => { const a = pickAddress(m, channel, region); return dup.has(m.name) && a ? `${m.name} (number ending ${last4(a.address)})` : m.name; }).join('; ')}. Nothing was sent.` };
     }
-    const m = r.matches[0], a = pickAddress(m, channel);
+    const m = r.matches[0], a = pickAddress(m, channel, region);
     if (!a && read) return { name: m.name, address: '', person: m };
     if (!a) return { say: `${m.name} has no ${channel === 'whatsapp' ? 'phone number with a country code' : 'full number or email'} saved, so I can't ${channel === 'whatsapp' ? 'WhatsApp' : 'text'} them. Nothing was sent.` };
     return { name: m.name, address: a.address, person: m };
@@ -165,19 +207,30 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
   async function viaWhatsApp(rec, text, ctx) {
     if (!screen?.read || !screen?.press) return "I can't check the WhatsApp window on this computer, so I did not send anything. I can only send through WhatsApp Desktop after seeing the chat.";
     if (rec.address.includes('@')) return 'WhatsApp needs a phone number, and I only have an email. Nothing was sent.';
-    const opened = await whatsapp(rec.address, text);
-    if (!opened.ok) return `${opened.reason} Nothing was sent.`;
-    await sleep(settleMs);
-    const before = readout(flat(await screen.read('WhatsApp').catch(() => '')));
-    if (!before.lines) return "WhatsApp is open but I couldn't read its window (it may need the Accessibility permission), so I did not send anything.";
-    if (!chatIs(before, rec)) return "WhatsApp opened, but I could not see in the chat header that the chat is with that person, so I did not send anything. If the message is typed in the wrong chat, clear it.";
-    if (!before.compose) return "I couldn't find WhatsApp's message box in the window, so I did not send anything.";
-    if (norm(before.compose.value) !== norm(text)) return 'The message is not in the message box of that chat (the link may not have filled it in), so I did not send anything.';
-    if (!(await approve(`Text ${rec.name}${rec.me ? '' : ` (${rec.address})`} on WhatsApp: "${text}"? It is typed in the chat now.`, ctx))) return `${userName} did not say yes, so I did not send it. It is still typed in WhatsApp; clear it if you don't want it.`;
-    await screen.press('WhatsApp', 'return');
-    await sleep(settleMs);
+    const look = async () => { const v = await Promise.resolve(screen.read('WhatsApp')).catch(() => ''); return readout(v?.controls ? v : flat(v)); };
+    // His question and WhatsApp's opening run side by side: by the time he has read it and pressed Allow, the chat is ready. Return is pressed only
+    // after both: his yes, and the right chat seen with exactly these words in its box. If the chat can't be used, the question goes away by itself.
+    let no = false; const gone = new AbortController(), sig = ctx?.signal ? AbortSignal.any([ctx.signal, gone.signal]) : gone.signal;
+    const ready = (async () => {
+      const opened = await whatsapp(rec.address, text); if (!opened.ok) return `${opened.reason} Nothing was sent.`;
+      let r = readout('');
+      for (let i = 0; i < 36 && !no; i++) { await sleep(settleMs); if (no) break; r = await look(); // each look can bring WhatsApp forward: never again once he said no
+        if (chatIs(r, rec) && r.compose && norm(r.compose.value) === norm(text)) return null; }
+      if (!r.lines) return "WhatsApp is open but I couldn't read its window (it may need the Accessibility permission), so I did not send anything.";
+      if (!chatIs(r, rec)) return "WhatsApp opened, but I could not see in the chat header that the chat is with that person, so I did not send anything. If the message is typed in the wrong chat, clear it.";
+      if (!r.compose) return "I couldn't find WhatsApp's message box in the window, so I did not send anything.";
+      return 'The message is not in the message box of that chat (the link may not have filled it in), so I did not send anything.';
+    })().catch(() => 'WhatsApp did not open properly, so I did not send anything.');
+    const asked = approve(`Text ${rec.name}${rec.me || rec.literal ? '' : ` (${rec.address})`} on WhatsApp: "${text}"?`, { ...ctx, signal: sig }).catch(() => false).then((v) => { no = !v; return v; });
+    const early = await Promise.race([asked.then(() => null), ready]); if (early) { gone.abort(); return early; }
+    if (!(await asked)) return `${userName} did not say yes, so I did not send it. It is still typed in WhatsApp; clear it if you don't want it.`;
+    const wrong = await ready; if (wrong) return wrong;
+    // He may have clicked another chat while the question was up: look once more right before pressing.
+    const again = await look();
+    if (!chatIs(again, rec) || norm(again.compose?.value) !== norm(text)) return 'The WhatsApp chat changed while I was waiting for your OK, so I did not send anything.';
+    try { await screen.press('WhatsApp', 'return', again.compose.focused === false ? again.compose.id : null); } catch { return 'It is typed in WhatsApp, but I could not press Return (typed, not confirmed sent). Press it yourself if you still want to send it.'; }
     sentAt.push(now());
-    const after = readout(flat(await screen.read('WhatsApp').catch(() => '')));
+    let after = readout(''); for (let i = 0; i < 10; i++) { await sleep(settleMs); after = await look(); if (after.compose && !norm(after.compose.value) && after.others.some((x) => norm(x).includes(norm(text)))) break; }
     const emptied = !!after.compose && !norm(after.compose.value), bubble = after.others.some((x) => norm(x).includes(norm(text)));
     return emptied && bubble && chatIs(after, rec)
       ? `I pressed send in WhatsApp: the message shows as a bubble in the chat with ${rec.name} and the box is empty. I can't see delivery ticks, so I can't promise it arrived.`
@@ -196,9 +249,9 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
     },
     {
       name: 'message_contact',
-      description: 'Text a contact, or "me", by iMessage (channel whatsapp: WhatsApp Desktop; sms only if asked). Shows name and number, asks once. Not for Instinct.',
+      description: 'Text a contact, a number he said, or "me", by iMessage (channel whatsapp: WhatsApp Desktop; sms only if asked). Asks once. Not for Instinct.',
       parameters: z.object({ to: z.string().min(1).max(80), text: z.string().min(1).max(MAX_TEXT), channel: z.enum(['imessage', 'whatsapp', 'sms']).optional() }),
-      executionMode: 'sequential', timeoutMs: 2 * 60_000,
+      executionMode: 'sequential', timeoutMs: 3 * 60_000,
       execute: async (args, ctx) => outcomeOf(await sendOne(args, ctx)),
     },
     {
@@ -244,7 +297,7 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
         if (text.length > MAX_TEXT) return `That message is longer than ${MAX_TEXT} characters, more than I can show you in full to approve. Shorten it or send it in parts. Nothing was sent.`;
         if (unattended()) return "Nobody is here to say yes, so I did not send anything. I will tell you when you're back.";
         if (!rateOk()) return `I have already sent ${MAX_PER_HOUR} messages in the last hour, so I stopped. Ask me again later.`;
-        const rec = await resolve(to, channel);
+        const rec = ctx?.picked ?? await resolve(to, channel); // picked: chosen from his contacts by code (sendword.mjs), never by a model
         if (rec.say) return rec.say;
         if (channel === 'whatsapp') return viaWhatsApp(rec, text, ctx);
         const label = rec.me ? 'yourself' : rec.name;
