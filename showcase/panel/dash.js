@@ -10,6 +10,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
   const setOff = (l) => { try { localStorage.setItem('jarvis-off', JSON.stringify(l)); } catch { /* this window then shows them all */ } };
   // Hand-drawn for this app: one 24-unit grid, one stroke width, round ends (panel.css sets the stroke).
   const PATHS = {
+    hand: 'M8 12.500V6a1.500 1.500 0 013 0v5M11 11V4.500a1.500 1.500 0 013 0V11M14 11V6a1.500 1.500 0 013 0v7.500a7 7 0 01-7 7c-2.600 0-4-1.300-5.200-3.400L3.300 14a1.500 1.500 0 012.500-1.600L8 15',
     studio: 'M12 4l1.900 5.100L19 11l-5.100 1.900L12 18l-1.900-5.100L5 11l5.100-1.900ZM19 16v4M17 18h4', command: 'M5 5h5v5H5ZM14 5h5v5h-5ZM5 14h5v5H5ZM16.500 14v5M14 16.500h5', recall: 'M4 5h16v11H4ZM9 20h6M12 16v4M12 8v3l2 1.500', brain: 'M10.500 17a6.500 6.500 0 100-13 6.500 6.500 0 000 13M15.500 15.500L20 20', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500',
     business: 'M4 8h16v11H4ZM9 8V5.500h6V8M4 13h16', calls: 'M5 3.500h3.200l1.700 4.300-2 1.600a12 12 0 006.700 6.700l1.600-2 4.300 1.700V19a1.800 1.800 0 01-1.900 1.800A16.500 16.500 0 013.200 5.400 1.800 1.800 0 015 3.500Z', people: 'M9 11a3.500 3.500 0 100-7 3.500 3.500 0 000 7M2.500 20a6.500 6.500 0 0113 0M16 4.500a3.500 3.500 0 010 6.500M18 14.500a6.500 6.500 0 013.500 5.500', work: 'M5 6.500l1.500 1.500L9 5M5 12.500L6.500 14 9 11M5 18.500L6.500 20 9 17M12.500 7H20M12.500 13H20M12.500 19H20', connect: 'M9 3.500v4M15 3.500v4M6.500 7.500h11V11a5.500 5.500 0 01-11 0ZM12 16.500v4',
     web: 'M12 21a9 9 0 100-18 9 9 0 000 18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
@@ -307,6 +308,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
       plain ? el('span', { className: 'd-plain', title: w ? [w.high != null && `High ${w.high}°, low ${w.low}°`, w.rain ? `${w.rain}% chance of rain` : '', w.air ? `Air quality ${w.air.aqi}, ${w.air.word}` : ''].filter(Boolean).join('. ') : '', textContent: plain }) : null,
       el('div', { className: 'd-tools' },
         nav?.hidden ? button('', () => show('home'), { k: 'd-gear', name: 'gear', aria: 'Back to the dashboard', title: 'Back to the dashboard', pressed: true }) : null,
+        button('', () => window.HandMode?.enter(), { k: 'd-hands', name: 'hand', aria: 'Hand mode', title: 'Hand mode: control Jarvis with your hands' }),
         button('', () => dash({ do: 'size', full: !d.full }), { k: 'd-size', name: d.full ? 'shrink' : 'grow', aria: d.full ? 'Small panel' : 'Full window', title: d.full ? 'Small panel' : 'Full window' }))].filter(Boolean));
     if (focus) host.querySelector(`[data-k="${focus}"]`)?.focus({ preventScroll: true });
   }
@@ -376,6 +378,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     hit = { b, t, x: e.clientX, y: e.clientY, name, state };
   }, true);
   return {
+    ic, areas: () => { const gone = off(); return AREAS.filter(([id]) => !gone.includes(id)); }, // for hand mode's own bar (hand.js)
     /** The active screen's tiles. */
     screen: () => { const s = get(), d = s.dash; if (ui.dEdit) return pickScreens(); try { return SCREENS[d.area]?.(s, d) ?? []; } catch (e) { console.error('dashboard', e); return [grid(tile('Dashboard', el('p', { className: 'd-none', textContent: 'This screen could not be drawn. The rest of the panel still works.' })))]; } },
     /** Header, bar and the frame's classes, on every update and on every page. */

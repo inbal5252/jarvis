@@ -8,6 +8,8 @@ rm -rf dist && mkdir -p dist
 cp ../desktop.html dist/
 cp -R ../roamies ../onboarding ../panel dist/
 ../tauri/sidecar/bundle.sh
+# Hand mode's tracker (MediaPipe Hands, Apache-2.0): its files run from the app itself, never from the internet.
+mkdir -p dist/vendor/hands && cp sidecar/node_modules/@mediapipe/hands/hand* dist/vendor/hands/
 # Ship a Node.js runtime with the app, for the target being built (--target <triple>, else this machine).
 TARGET=""; prev=""; for a in "$@"; do [ "$prev" = "--target" ] && TARGET="$a"; prev="$a"; done
 MODE="${1:-}"; [ $# -gt 0 ] && shift

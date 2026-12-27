@@ -6,13 +6,15 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
+  // A card in hand mode (hand.js): this same page in a frame, showing one screen. It speaks to Jarvis through the window around it.
+  const CARD = window.parent && window.parent !== window ? new URLSearchParams(location.search).get('card') : null, STAGE = CARD ? window.parent.HandMode : null;
   const TAURI = window.__TAURI__?.core?.invoke;
-  const invoke = TAURI ?? preview();
+  const invoke = STAGE ? async (cmd, args) => (cmd === 'sidecar_send' ? STAGE.relay(args.msg, CARD) : null) : TAURI ?? preview();
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
   const hide = () => invoke('panel_hide').catch(() => {});
   // The scale the page really draws at (Windows' text size and zoom count too), so the window fits it (#215).
   let dprSent = 0;
-  const sendScale = () => { if (TAURI && devicePixelRatio !== dprSent) { dprSent = devicePixelRatio; invoke('panel_scale', { dpr: dprSent }).catch(() => { dprSent = 0; }); } };
+  const sendScale = () => { if (TAURI && !CARD && devicePixelRatio !== dprSent) { dprSent = devicePixelRatio; invoke('panel_scale', { dpr: dprSent }).catch(() => { dprSent = 0; }); } };
   sendScale();
   addEventListener('resize', sendScale);
   // An action from the menu's list. away: it happens on the desktop, so the panel steps aside first.
@@ -1717,6 +1719,7 @@
     render(null, true);
   };
   window.__panelShut = () => {
+    if (window.HandMode?.on) window.HandMode.leave(false); // the camera never runs behind a closed window
     disarm(); ui.key = null; unarmQuit();
     body.classList.remove('opening');
     if (REDUCED.matches) { body.classList.add('shut'); return; }
@@ -1736,6 +1739,7 @@
   }, true);
 
   window.__panel = (m) => {
+    window.HandMode?.receive(m);
     if (m.kind === 'state') {
       const first = !state; state = m.state;
       if (m.state.mtab === 'facts' || m.state.mtab === 'commits') ui.mtab = m.state.mtab;
@@ -1752,6 +1756,8 @@
       note(m.ok ? 'Copied. Paste it into a new custom shortcut.' : "Couldn't copy it. Select the command and copy it instead.", !m.ok);
     }
   };
+  if (CARD) { document.documentElement.classList.add('in-card'); if (CARD.startsWith('tab:')) show(CARD.slice(4)); }
+  else window.HandMode?.init({ send, act, icon: (n) => dashUi?.ic(n) ?? icon(n), areas: () => dashUi?.areas() ?? [], get: () => state });
   send({ type: 'panel_open' });
   // The first show: the window was made hidden, so the switch-on is played here (main.rs's call may land
   // before this script has run).

@@ -1678,6 +1678,7 @@ function dashState() {
     focus: safe(() => { const b = focusQuiet.block(); return b ? { startedAt: b.startedAt, until: b.until, task: b.task ?? '' } : null; }, null),
     deadlines: due.slice(0, 3), deadlineCount: due.length, health: MAC ? safe(() => ({ ...healthLink.view(), phone: mobile.view().state, phones: mobile.view().phones }), null) : null,
     ...safe(() => dashScreen(dashArea), {}),
+    ...(handsOn ? { screens: Object.fromEntries(handAreas.map((a) => [a, safe(() => dashScreen(a), {})])) } : {}),
   };
 }
 /** One screen's data plus his own goals, habits, savings and budget (every screen shows some of them). */
@@ -1692,6 +1693,15 @@ function openDashboard(area = null) {
   if (!glass()) { config.panelTheme = 'glass'; saveConfig(); sendGlass(); }
   openPanel('home'); menu();
 }
+// Hand mode (panel/hand.js): the panel fills the screen, and each card shows a screen of its own, so their data goes along.
+let handsOn = false, handAreas = [];
+function handMode(on, areas = null) {
+  const was = handsOn; handsOn = !!on; if (areas) handAreas = areas.filter((a) => AREAS.includes(a)).slice(0, 4);
+  if (handsOn && !glass()) { config.panelTheme = 'glass'; saveConfig(); sendGlass(); }
+  if (was !== handsOn) { logLine('hands', { on: handsOn }); send({ type: 'panel_hands', on: handsOn }); }
+  for (const a of handsOn ? handAreas : []) safe(() => { void dashboard.want(a); }, null);
+  if (handsOn && !panelOpen) openPanel('home'); panel();
+}
 function dashSize(full) { config.dashFull = !!full; saveConfig(); send({ type: 'panel_size', full: !!full }); panel(); }
 function dashboardRoute(text, opts = {}) {
   try {
@@ -1699,7 +1709,7 @@ function dashboardRoute(text, opts = {}) {
     const c = parseDashboard(t);
     if (c && opts.answer && c.kind !== 'ask') return false; // opening a window here is no answer for somebody on his iPhone
     if (c) {
-      if (c.kind === 'open') { openDashboard(c.area); deliverLocal(t, c.area && c.area !== 'home' ? `Here is your ${c.area} screen.` : 'Here is your dashboard.', opts); } else if (c.kind === 'close') { send({ type: 'panel', msg: { kind: 'close' } }); deliverLocal(t, 'Closed.', opts); } else if (c.kind === 'size') { dashSize(c.full); openDashboard(); deliverLocal(t, c.full ? 'Dashboard, full size.' : 'Dashboard, small.', opts); } else void (c.what === 'channel' ? dashboard.channelNow() : dashboard.imported().then((d) => answerFrom(d, c.what))).then((line) => deliverLocal(t, line, opts)).catch(() => sorry(opts, 'I could not read that just now.'));
+      if (c.kind === 'open') { openDashboard(c.area); deliverLocal(t, c.area && c.area !== 'home' ? `Here is your ${c.area} screen.` : 'Here is your dashboard.', opts); } else if (c.kind === 'close') { send({ type: 'panel', msg: { kind: 'close' } }); deliverLocal(t, 'Closed.', opts); } else if (c.kind === 'hands') { const was = handsOn; handMode(c.on); deliverLocal(t, c.on ? (was ? 'Hand mode is already on.' : 'Hold up a hand.') : 'Hand mode is off.', opts); } else if (c.kind === 'size') { dashSize(c.full); openDashboard(); deliverLocal(t, c.full ? 'Dashboard, full size.' : 'Dashboard, small.', opts); } else void (c.what === 'channel' ? dashboard.channelNow() : dashboard.imported().then((d) => answerFrom(d, c.what))).then((line) => deliverLocal(t, line, opts)).catch(() => sorry(opts, 'I could not read that just now.'));
       return true;
     }
     const v = goals.view(), like = (list, q) => { const w = String(q).toLowerCase().trim(); return list.some((x) => x.title.toLowerCase() === w || (w.length > 2 && (x.title.toLowerCase().includes(w) || (x.unit && w.includes(x.unit.replace(/s$/, '')))))); };
@@ -1727,6 +1737,7 @@ function onDash(m) {
   else if (m.do === 'quick' && m.id === 'away') presence.set(!presence.away(), 'button');
   else if (m.do === 'quick' && Object.hasOwn(QUICK_SAY, m.id)) { if (m.id === 'call') void callMe.run({ kind: 'now', brief: false, about: 'You asked me to call' }, { phones: mobile.view().notified || (mobile.here() ? 1 : 0) }).then((l) => l && panelNote(l)).catch(() => panelNote('I could not call. Try again.', true)); else void enqueue(QUICK_SAY[m.id]); }
   else if (m.do === 'size') dashSize(m.full === true);
+  else if (m.do === 'hands') handMode(m.on === true, Array.isArray(m.areas) ? m.areas.map(String) : null);
 }
 // A Connect button on the dashboard connects straight away (the same step as connect_app), never as a chat message: a message
 // would land in whatever conversation is open and the model could act on older requests in it. The answer shows in the panel.
@@ -2000,7 +2011,7 @@ const callMe = createCallMe({
   push: async (x) => { const n = await mobile.notify(x).catch(() => 0); mobile.wake(); return n || (mobile.here() ? 1 : 0); },
   speak: (text) => mobile.talk((ctx) => phoneTurn(text, ctx)), brief: () => gatherBrief({ timed: false }),
   onCall: () => phoneLine.busy || mobile.calling(), tellCall: (t) => mobile.tell(t), held: () => callQuiet.take(), taken: (id) => agents.markTold([String(id).replace(/^agent:/, '')]),
-  asks: () => asksNow(), choose: (id, value) => { const f = pending.get(id); if (!f) return false; ui({ kind: 'cancel_ask', id }); pending.delete(id); openAsks.delete(id); voiceAsks.drop(id); f(value); return true; },
+  asks: () => asksNow(), choose: (id, value) => chooseAsk(id, value),
   waiting: () => agents.list().filter((a) => a.state === 'waiting').map((a) => ({ id: `agent:${a.id}`, title: String(a.title) })),
   backup: async (why) => { if (instinctLink.view().set) await instinctSay({ kind: 'tell', text: `Please phone me now. Jarvis tried to call me and I did not answer. When I pick up, tell me: "Jarvis needs you: ${why}. Open the Jarvis app on your iPhone." Do nothing else.` }); },
 });
@@ -3993,6 +4004,7 @@ const pending = new Map();
 const voiceAsks = createVoiceAsks({ changed: () => { try { syncLiveMic(); } catch { /* the microphone is not there yet */ } } });
 let askQueued = null;
 const openAsks = new Map(); // yes/no questions on the Mac's screen right now: his paired iPhone shows them too, with the same buttons
+const chooseAsk = (id, value) => { const f = pending.get(id); if (!f) return false; ui({ kind: 'cancel_ask', id }); pending.delete(id); openAsks.delete(id); voiceAsks.drop(id); f(value); return true; }; // answered on the iPhone or in hand mode
 const asksNow = () => { for (const id of openAsks.keys()) if (!pending.has(id)) openAsks.delete(id); return [...openAsks.values()]; };
 // Inside a phone turn nothing is ever asked on the Mac and no yes is read from the phone: a yes/no question becomes a code texted to the paired phone (phone.mjs approve),
 // answered only by that exact question being granted once; a question that wants typed text (a key, a name) gets nothing (phonegate.mjs).
@@ -4012,7 +4024,7 @@ function showAsk(opts, signal) {
   if (byVoice && config.replies === 'voice' && !(missionInfo && !missionInfo.spokenAt)) speakLine('I need your okay before I do that. Say yes to allow it, or no to cancel.', 'concerned');
   return new Promise((resolve) => {
     pending.set(id, resolve);
-    if (typeof openAsks !== 'undefined' && !onboarding && Array.isArray(opts.choices)) { openAsks.set(id, { id, at: Date.now(), text: String(opts.placeholder ?? opts.prompt ?? 'Is that OK?').replace(/ You can also say .*$/, '').slice(0, 600), choices: opts.choices.map(String).slice(0, 4) }); mobile.wake(); }
+    if (typeof openAsks !== 'undefined' && !onboarding && Array.isArray(opts.choices)) { openAsks.set(id, { id, at: Date.now(), text: String(opts.placeholder ?? opts.prompt ?? 'Is that OK?').replace(/ You can also say .*$/, '').slice(0, 600), choices: opts.choices.map(String).slice(0, 4) }); mobile.wake(); if (handsOn) panel(); }
     sinceAsk = '';
     voiceAsks.add(id, (v) => { to({ kind: 'cancel_ask', id }); pending.delete(id); resolve(v); }, byVoice, missionInfo);
     // Another route finished first (e.g. the OAuth callback server): close the input bubble.
@@ -4790,6 +4802,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
+    hands: handsOn, asks: handsOn ? asksNow() : [],
     sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, approvalsOff: (Array.isArray(config.approvalsOff) ? config.approvalsOff : []).filter((c) => ACTION_CLASSES.includes(c)), missionScreen: config.missionScreen !== false, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, nvidia: nvidiaServer() ? (nvidiaBusy ? 'busy' : 'ready') : null, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, proactive: { level: levelOf(config.proactiveLevel) }, brief: { deadlines: { scan: !!config.deadlineScan, open: deadlineStore.open().length, proposed: deadlineStore.proposals().length }, wrap: { on: config.wrapUp !== false, time: wrapTimeText(config.wrapTime) }, on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : keeper.can() ? { on: keeper.on(), keep: true } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
@@ -5602,6 +5615,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
   else if (m.type === 'panel_ask') panelAsk(m);
+  else if (m.type === 'panel_choose') { const q = asksNow().find((x) => x.id === m.id); if (handsOn && q?.choices.includes(m.value)) { logLine('hands_choose', { yes: m.value === q.choices[0] }); chooseAsk(m.id, m.value); panel(); } } // hand mode: a held pinch on one of the question's own buttons
   else if (m.type === 'chat_watch') { chatWatch = m.on === true; panel(); }
   else if (m.type === 'camera_toggle') { speakCam.manual(); camera.set(typeof m.on === 'boolean' ? m.on : !camera.on); }
   else if (m.type === 'dash') onDash(m);
@@ -5626,7 +5640,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'coach_stop') coach.stop('button');
   else if (m.type === 'panel_open') { if (recall?.available() && !recall.view().screen.asked && !recall.askedHim) { recall.askedHim = true; setTimeout(() => panelNote('New: I can remember what was on your screen, so you can ask about it later. Open Recall to turn it on.'), 1200).unref?.(); } panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
-  else if (m.type === 'panel_closed') { panelOpen = false; chatWatch = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
+  else if (m.type === 'panel_closed') { panelOpen = false; chatWatch = false; if (handsOn) handMode(false); logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
     const id = typeof m.kind === 'string' ? m.kind : m.provider;
     const label = PROVIDER_LABELS[m.provider] ?? m.provider;

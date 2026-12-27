@@ -12,6 +12,7 @@ Roamies is licensed under [AGPL-3.0](LICENSE). It builds on the components below
 | Claude Code | downloaded at sign-in with Claude, not bundled | Anthropic's terms |
 | [Silero VAD](https://github.com/snakers4/silero-vad) 6.3, 16 kHz weights | tells a voice from noise on calls (`showcase/tauri/sidecar/silero.mjs`, weights in `sileroweights.mjs`) | MIT, © 2020-present Silero Team |
 | [Playwright MCP](https://github.com/microsoft/playwright-mcp) 0.0.88 with Playwright | works on websites in a Chrome window of its own (`webpages.mjs`) | Apache-2.0, © Microsoft Corporation |
+| [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands) 0.4.1675469240 | finds his hands in the camera picture, on the Mac (`showcase/panel/hand.js`) | Apache-2.0, © The MediaPipe Authors |
 | [obscura](https://github.com/h4ckf0r0day/obscura) 0.2.9, official macOS build without stealth, downloaded at build | a hidden fast browser for websites (`webengine.mjs`, `fetch-obscura.sh`) | Apache-2.0, © the obscura authors |
 | [opusscript](https://github.com/abalabahaha/opusscript) 0.1.1 with [libopus](https://opus-codec.org) | the sound of phone line calls | MIT; libopus BSD-3-Clause |
 | [Doto](https://github.com/oliverlalan/Doto), [Martian Mono](https://github.com/evilmartians/mono) and [Readex Pro](https://github.com/ThomasJockin/readexpro) (its Arabic letters, for replies in Arabic) fonts | text in the app | SIL Open Font License 1.1, texts in `showcase/onboarding/fonts/` |

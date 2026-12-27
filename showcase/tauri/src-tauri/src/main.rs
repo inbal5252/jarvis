@@ -868,6 +868,30 @@ static PANEL_FULL_AT: Mutex<Option<(f64, f64, f64, f64, f64)>> = Mutex::new(None
 /// The Mac's own glass behind the panel: 0 none (Classic, or "Solid"), 1 clear, 2 regular. The sidecar says which.
 static PANEL_GLASS: AtomicU8 = AtomicU8::new(0);
 
+/// Hand mode (panel/hand.js): the panel covers the screen between the menu bar and the Dock, and stays when it loses focus.
+static PANEL_HANDS: AtomicBool = AtomicBool::new(false);
+
+fn hands_panel(app: &AppHandle, on: bool) {
+    if PANEL_HANDS.swap(on, Ordering::SeqCst) == on {
+        return;
+    }
+    let Some(w) = app.get_webview_window(PANEL_LABEL) else { return };
+    dress_panel(&w, on || PANEL_FULL.load(Ordering::SeqCst));
+    if w.is_visible().unwrap_or(false) {
+        let rect = *PANEL_FROM.lock().unwrap();
+        PANEL_FROM_BOTTOM.store(place_panel(app, &w, rect), Ordering::SeqCst);
+        let _ = w.set_focus();
+    }
+}
+
+/// The whole usable part of the screen the panel is on.
+fn place_hands(app: &AppHandle, w: &WebviewWindow) {
+    let Some(m) = w.current_monitor().ok().flatten().or_else(|| app.primary_monitor().ok().flatten()) else { return };
+    let (s, wa) = (m.scale_factor(), m.work_area());
+    set_panel_size(w, wa.size.width as f64, wa.size.height as f64, s);
+    set_panel_position(w, wa.position.x as f64, wa.position.y as f64, s);
+}
+
 fn size_panel(app: &AppHandle, full: bool) {
     let changed = PANEL_FULL.swap(full, Ordering::SeqCst) != full;
     let Some(w) = app.get_webview_window(PANEL_LABEL) else { return };
@@ -947,7 +971,7 @@ fn place_full(app: &AppHandle, w: &WebviewWindow) {
 
 /// Remembers where the full window is, while it is one.
 fn keep_full(w: &WebviewWindow) {
-    if !PANEL_FULL.load(Ordering::SeqCst) || !w.is_visible().unwrap_or(false) {
+    if PANEL_HANDS.load(Ordering::SeqCst) || !PANEL_FULL.load(Ordering::SeqCst) || !w.is_visible().unwrap_or(false) {
         return;
     }
     if let (Ok(p), Ok(z), Ok(s)) = (w.outer_position(), w.outer_size(), w.scale_factor()) {
@@ -1040,14 +1064,14 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
                     let app2 = app.clone();
                     let w2 = w.clone();
                     w.on_window_event(move |e| match e {
-                        tauri::WindowEvent::Focused(false) if !PANEL_FULL.load(Ordering::SeqCst) => {
+                        tauri::WindowEvent::Focused(false) if !PANEL_FULL.load(Ordering::SeqCst) && !PANEL_HANDS.load(Ordering::SeqCst) => {
                             *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
                             hide_panel(&app2, "blur");
                         }
                         tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => keep_full(&w2),
                         _ => {}
                     });
-                    if PANEL_FULL.load(Ordering::SeqCst) {
+                    if PANEL_FULL.load(Ordering::SeqCst) || PANEL_HANDS.load(Ordering::SeqCst) {
                         dress_panel(&w, true);
                     }
                     w
@@ -1074,6 +1098,10 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
 /// Right under the icon in the menu bar (macOS, or a taskbar at the top), right above it in a taskbar at the
 /// bottom (Windows), kept inside the screen's usable area. True when it's above the icon.
 fn place_panel(app: &AppHandle, w: &WebviewWindow, rect: Option<tauri::Rect>) -> bool {
+    if PANEL_HANDS.load(Ordering::SeqCst) {
+        place_hands(app, w);
+        return false;
+    }
     if PANEL_FULL.load(Ordering::SeqCst) {
         place_full(app, w);
         return false;
@@ -2217,6 +2245,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("notify_native") => notify::show(app, &msg),
         Some("panel_show") => show_panel(app, None, false),
         Some("panel_size") => size_panel(app, msg.get("full").and_then(Value::as_bool) == Some(true)),
+        Some("panel_hands") => hands_panel(app, msg.get("on").and_then(Value::as_bool) == Some(true)),
         Some("panel_glass") => {
             let kind = msg.get("glass").and_then(Value::as_u64).unwrap_or(0).min(2) as u8;
             if PANEL_GLASS.swap(kind, Ordering::SeqCst) != kind {

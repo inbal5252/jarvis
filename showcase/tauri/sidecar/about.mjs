@@ -6,6 +6,7 @@ export const aboutRoamies = (o) => `Roamies: ${o.mac ? 'it lives in the menu bar
 // What this copy (Jarvis) has on top. Phrases in quotes are recognised without a model.
 const JARVIS = `
 This copy is called Jarvis and has more, all of it on this Mac:
+- Hand mode: "hand mode" or the hand button at the top of the dashboard. The camera fills the screen, his screens float as cards; pinch presses, pinch and move drags, two hands resize, a still open hand talks, a still fist stops. "Hand mode off" or Esc leaves.
 - Dashboard (the Glass theme): Home, Content, Life, Money and Goals. "Show my dashboard", "dashboard full screen", "show my life screen". The window's see-through look is under Appearance, Theme: Frosted, Clear or Solid.
 - Open conversation, only with a Gemini Live chat model: the microphone in the ask box, or "listen while I talk". He talks as long as he likes and you act meanwhile. It ends with "stop listening", the talk keys, five quiet minutes or half an hour. With headphones, turn on "I use headphones" under Listening.
 - Transcribe ("start transcribing") types what he says where his cursor is. Voice macros ("when I say X, do Y"). Workflows ("watch me and learn").

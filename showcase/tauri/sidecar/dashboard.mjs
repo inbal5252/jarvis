@@ -142,9 +142,12 @@ const ASK = [
   ['spent', new RegExp(`${L}how\\s+much\\s+(?:money\\s+)?did\\s+i\\s+spend(?:\\s+(?:on|with|in|through)\\s+paypal)?(?:\\s+this\\s+month)?(?:\\s+(?:on|with|in|through)\\s+paypal)?${E}`, 'i')],
 ];
 /** { kind: 'open', area } | { kind: 'close' } | { kind: 'size', full } | { kind: 'ask', what } | null, for a whole utterance. */
+// Hand mode (panel/hand.js). Only whole sentences: "give me a hand" and "hands free" are something else.
+const HANDS = new RegExp(`${L}(?:(turn off|switch off|stop|leave|exit|close|end|quit)|turn on|switch on|start|open|enter|use|show|activate|go to|go into|begin)\\s+(?:the\\s+|my\\s+)?(?:hand|gesture|hands)\\s*-?\\s*(?:mode|controls?|tracking)${E}|${L}(?:hand|gesture)\\s*-?\\s*(?:mode|controls?)(?:\\s+(on|off))?${E}|${L}(?:let me|i want to)\\s+(?:control|use)\\s+(?:you|this|jarvis)\\s+with\\s+my\\s+hands?${E}`, 'i');
 export function parseDashboard(said) {
   const s = String(said ?? '');
   let m;
+  if ((m = HANDS.exec(s))) return { kind: 'hands', on: !m[1] && !/^off$/i.test(m[2] ?? '') };
   if ((m = SIZE.exec(s))) return { kind: 'size', full: /^(?:full|big)/i.test(m[1]) };
   if (CLOSE.test(s)) return { kind: 'close' };
   if ((m = OPEN.exec(s))) return { kind: 'open', area: m[2] ? null : m[3] ? 'goals' : m[1].toLowerCase().replace(/^goal$/, 'goals').replace(/^connections?$/, 'connect') };

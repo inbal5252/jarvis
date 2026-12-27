@@ -117,3 +117,11 @@ Rules it keeps:
 - Sources are public feeds and APIs that allow it. No scraping, no paywalls. A source that fails shows its reason.
 - News parts of the radio need a source from the index or they are dropped; the fiction channel says it is invented.
 - An experiment names a winner only when the ranges don't overlap.
+
+## Hand mode (27 Dec 2026)
+The panel page itself, full screen: `panel/hand.js` (camera, cards, pressing), `panel/handmath.js` (points to pinch, palm, fist; no page, tested in Node), `panel/hand.css`. Each card is `panel/index.html?card=area:life` (or `tab:model`) in a frame, so a new screen, button or setting in the panel works by hand without extra code. The tracker is MediaPipe Hands from npm, copied to `dist/vendor/hands` by `build.sh`. The sidecar side is `handMode()` in `sidekick.mjs`; the window side is `hands_panel` in `main.rs`.
+Rules it keeps:
+- Pictures stay on the page. Jarvis sees through the camera only with the usual camera switch.
+- A question's yes, and any button that starts with Allow, Send, Pay, Delete and the like (`HEAVY` in `hand.js`), needs a pinch held for a second. A hand that leaves the picture never presses.
+- The camera stops when hand mode ends or the window closes.
+- At most four cards (each is a whole page; his Mac has 8 GB).
