@@ -8,7 +8,7 @@ The editor (`showcase/tauri/sidecar/videoeditor.mjs`, `videoplan.mjs`, `videoren
 - Fast, slow, fast inside a shot. Now and then four quick pictures in two beats.
 - Wide, middle and close take turns; the same clip never twice in a row; the last shot stays longer.
 
-## Doomsday edit (`styleTimeline`, `doom`)
+## Character edit (`styleTimeline`, `char`; `doom` is the same with green)
 Studied: a 23 s fan edit (15.8 s to the drop) and the songs and titles of the others found.
 - Before the drop about 2.4 s a shot, every shot comes closer (3% to 14%), slowed to 50 to 75%, pale colours.
 - A line from the clips right before the drop, with the music down, then about a quarter second of black.

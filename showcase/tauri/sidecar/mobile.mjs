@@ -14,8 +14,7 @@ import { PAD_OFF } from './macpad.mjs';
 import crypto from 'node:crypto';
 import { HEY_END, HEY_PATH, HEY_WAIT, HEY_OPEN } from './hey.mjs';
 import { execFile } from 'node:child_process';
-import { createReadStream, existsSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import { HEALTH_PATH, MAX_HEALTH } from './healthlink.mjs';
 import { PLACE_PATH, whereNow } from './presence.mjs';
@@ -24,7 +23,6 @@ import { WHERE_PATH } from './whereabouts.mjs';
 import { askText, cleanReply } from './phone.mjs';
 import { redactSensitive } from './sensitive.mjs';
 import { readSubscription } from './webpush.mjs';
-import { PIECE } from './clipsin.mjs';
 import { asksCamera, CAMERA_LINE, EYES_MAX_BYTES, LOOK_SAY, wantsLook } from './phoneeyes.mjs';
 import { LANGS, MAX_CHUNK, parseInterpret, remindWords } from './interpreter.mjs';
 
@@ -79,7 +77,7 @@ const HANG_UP = /^(?:(?:ok(?:ay)?|no|yes|thanks|thank you|alright)[, ]+)*(?:good
  *   stats() -> the Stats screen; mac() / macDo(m) -> the Mac screen and its buttons; screen() -> a JPEG of the Mac's screen, or null; push: webpush.mjs's object
  *   hear(wav: Buffer) -> the words; today() -> what the Today screen shows; act(m) -> a habit ticked or a goal moved; pages: { 'path': [type, body] }
  */
-export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, pad = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, clips = null, eyes = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
+export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, pad = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
   let server = null, status = { state: 'off' }, pairing = null, seq = 0, thinking = false, inbox = [], rows = 0, rev = 0, partial = '', doing = '', lastSeen = 0, open = 0, ahead = 0; // ahead: what he said while the answer before it was still being made
   const waiting = new Map(); // what he asked and has no answer yet: row -> { words, at }
   let heying = 0, turns = 0, cur = null, over = null, voice = [], voiceSeq = 0, callAt = 0, photos = 0, screenAt = 0;
@@ -385,11 +383,6 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
       pictures.set(++photos, jpg); while (pictures.size > MAX_PHOTOS) pictures.delete(pictures.keys().next().value);
       take(words || 'What is in this photo?', photos); return send(res, 200, { ok: true });
     }
-    if (p === '/api/clip' && req.method === 'POST' && clips) { // his clips and songs, piece by piece (clipsin.mjs)
-      let name = ''; try { name = decodeURIComponent(String(req.headers['x-name'] ?? '')); } catch { /* refused below */ }
-      const r = await clips.take({ id: String(req.headers['x-id'] ?? ''), name, size: Number(req.headers['x-size']), at: Number(req.headers['x-at']) }, await body(req, PIECE)); return send(res, r.ok ? 200 : r.status, r);
-    }
-    if (p === '/api/clip' && req.method === 'GET' && clips) { const f = clips.edit(Number(url.searchParams.get('i'))), s = f ? await stat(f).catch(() => null) : null; if (!s) return send(res, 404, { error: 'That edit is gone.' }); res.writeHead(200, { ...HEAD, 'content-type': 'video/mp4', 'content-length': s.size }); createReadStream(f).on('error', () => res.destroy()).pipe(res); return; }
     if (p === '/api/photo' && req.method === 'GET') { const b = pictures.get(Number(url.searchParams.get('id'))); return b ? send(res, 200, b, 'image/jpeg') : send(res, 404, { error: 'That photo is gone.' }); }
     if (p === '/api/stats' && req.method === 'GET') return send(res, 200, await stats());
     if (p === '/api/mac' && req.method === 'GET') return send(res, 200, await mac());
@@ -448,7 +441,7 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
   const listen = () => new Promise((res) => {
     if (server) return res(true);
     const s = http.createServer((req, r) => { handle(req, r).catch((e) => { try { log('mobile', { event: 'error', path: String(req.url ?? '').split('?')[0].slice(0, 60), error: String(e?.message ?? e).slice(0, 200) }); } catch { /* a log line never blocks */ } if (!r.headersSent) send(r, e?.code === 413 ? 413 : 500, { error: e?.code === 413 ? 'That is too long.' : 'That went wrong on the Mac.' }); }); });
-    s.requestTimeout = 180_000; /* a piece of a clip over a slow connection */ s.on('error', () => { server = null; res(false); });
+    s.requestTimeout = 60_000; s.on('error', () => { server = null; res(false); });
     s.listen(port, '127.0.0.1', () => { server = s; port = s.address().port; res(true); });
   });
   async function start() {

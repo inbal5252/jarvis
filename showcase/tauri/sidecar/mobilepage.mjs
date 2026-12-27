@@ -262,7 +262,6 @@ svg { stroke-width: 1.6; }
 .fold > summary { min-height: 48px; padding: 8px 16px; font-size: 16px; } .fold > summary small { font-size: 14px; } .fold > summary svg { width: 15px; height: 15px; }
 .card h2 { font-size: 16px; margin-bottom: 8px; letter-spacing: -.01em; } .card h3 { font-size: 13px; letter-spacing: .01em; }
 .card li { font-size: 15px; } .rows li { min-height: 48px; } .rows small, .small { font-size: 13.5px; } .rows .side, .card .side { font-size: 14px; color: var(--ink-3); }
-.card .row.row.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .card .row.row.two > .btn { width: 100%; margin: 0; } .card .row.row.two > .btn:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
 .starts svg, .rows svg { width: 15px; height: 15px; }
 .stack { gap: 8px; }
 .setup { background: oklch(80% var(--chroma) var(--hue) / .08) !important; box-shadow: inset 0 0 0 .5px oklch(85% var(--chroma) var(--hue) / .4) !important; }
@@ -388,7 +387,7 @@ header h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fold .fold.inner { margin: 8px 0 -8px; } .fold .fold.inner > summary { padding: 0; min-height: 48px; box-shadow: inset 0 .5px 0 rgba(255,255,255,.09); } .fold .fold.inner .in { padding: 0 0 12px; }
 .card .setup-none, .card.setup ul > li { align-items: flex-start; padding: 12px 0; } .setup li > i { margin-top: -2px; }
 .lab { margin: 4px 0 8px; }
-.card .row:not(.two):has(> .btn:nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); } .card .row:has(> .btn:nth-child(5)) .btn { padding: 8px 8px; }
+.card .row:has(> .btn:nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); } .card .row:has(> .btn:nth-child(5)) .btn { padding: 8px 8px; }
 .days:not(.thin) { gap: 2px; } .days:not(.thin) i { width: calc(100% - 4px); }
 .card li:has(> .badge):has(.under) { align-items: flex-start !important; padding: 8px 0; }
 
@@ -778,24 +777,6 @@ const JS = String.raw`'use strict';
   function write(t) { tab('chat'); var b = $('text'), gap = t.indexOf('  '); b.value = t; b.focus(); b.dispatchEvent(new Event('input')); gap = gap < 0 ? t.length : gap + 1; b.setSelectionRange(gap, gap); }
   function toggle(on, label, go) { var b = el('button', 'switch'); b.type = 'button'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', !!on); b.setAttribute('aria-label', label); b.addEventListener('click', function () { b.setAttribute('aria-checked', !on); go(); }); return b; }
   // "Set up Jarvis Companion": the link holds the key, so it is only ever followed, never shown.
-  // Clips and songs from Photos and Files, sent to the Mac in pieces (clipsin.mjs). A piece that got lost is sent again from where the Mac has it.
-  var sending = 0; function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-  function sendClip(f, id, show) {
-    var at = 0, bad = 0, size = f.size; return (function next() {
-      return fetch('/api/clip', { method: 'POST', credentials: 'same-origin', headers: { 'x-jarvis': '1', 'x-id': id, 'x-name': encodeURIComponent(f.name || 'clip.mov'), 'x-size': String(size), 'x-at': String(at) }, body: f.slice(at, Math.min(size, at + 4194304)) }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) {
-        if (r.ok) { bad = 0; at = j.at; show(size ? at / size : 1); return j.done ? j : next(); } if (r.status === 409 && ++bad < 40) { at = j.at || 0; return wait(400).then(next); } var e = new Error(j.error || 'My Mac did not answer.'); e.stop = r.status < 500 || r.status === 507; throw e; }); }).catch(function (e) { if (e.stop || ++bad > 6) throw e; return wait(1500 * bad).then(next); });
-    })();
-  }
-  function chooser(b, host, done) {
-    var i = el('input'), q = press(b.label, null, function () { q.disabled = false; if (sending) return; i.click(); }); i.type = 'file'; i.accept = b.pick; i.multiple = b.do === 'video:add'; i.hidden = true; q.append(i); i.addEventListener('click', function (e) { e.stopPropagation(); });
-    i.addEventListener('change', function () {
-      var l = [].slice.call(i.files), k = 0, p = el('p', 'small'), m, lost = []; if (!l.length) return; i.value = ''; sending++; q.disabled = true; p.setAttribute('role', 'status'); host.append(p);
-      var show = function (part) { p.textContent = 'Sending ' + (k + 1) + ' of ' + l.length + ', ' + Math.round(part * 100) + '%. Keep Jarvis open.'; var n = meter(part, 1, 'Sending'); if (m) m.replaceWith(n); else host.append(n); m = n; }, rnd = function () { return Math.random().toString(36).slice(2, 12) + Date.now().toString(36); };
-      (function next() { if (k >= l.length) return Promise.resolve(); show(0); return sendClip(l[k], rnd(), show).catch(function (e) { lost.push((l[k].name || 'One clip') + ': ' + (e.stop ? e.message : 'the connection was lost.')); }).then(function () { k++; return next(); }); })().then(function () { sending--; return api('/api/more?area=studio'); }).then(function (x) { if (lost.length) x.said = 'Not sent: ' + lost.slice(0, 3).join(' '); done(x); }, function () { q.disabled = false; p.textContent = lost.length ? 'Not sent: ' + lost[0] : 'I can’t reach your Mac.'; });
-    }); return q;
-  }
-  /** A finished edit onto the iPhone: first it is fetched, then the share sheet offers Save Video. Two presses, because Safari opens the sheet only right after one. */
-  function saver(n, name, host) { var b = press('Get', null, function () { b.textContent = 'Getting it…'; fetch('/api/clip?i=' + n, { headers: { 'x-jarvis': '1' }, credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('gone'); return r.blob(); }).then(function (v) { var f = new File([v], name + '.mp4', { type: 'video/mp4' }), s = press('Save', null, function () { s.disabled = false; if (navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f] }).catch(function () { /* he closed it */ }); else { var a = el('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); } }); b.replaceWith(s); }).catch(function () { b.disabled = false; b.textContent = 'Get'; note(host, new Error('x')); }); }); return b; }
   function healthApp(into) { api('/api/healthapp').then(function (x) { if (!x.link || !into.isConnected) return; var r = el('div', 'row'), b = press('Set up Jarvis Companion', null, function (q) { q.disabled = false; location.href = x.link; }); r.append(b); into.append(r); }, function () { /* no button */ }); }
   function drawCards(box, a, d) {
     box.replaceChildren(); if (d.said) { var p0 = el('p', 'said', d.said); p0.style.margin = '0'; p0.setAttribute('role', 'status'); box.append(p0); }
@@ -803,7 +784,7 @@ const JS = String.raw`'use strict';
     var line = function (l) {
       var li = el('li'), n = el('span', 'what'), t = el('span', '', l.text); t.dir = 'auto'; if (l.do) li.append(tick(false, 'Done: ' + l.text, function () { go(l.do); })), li.firstChild.style.margin = '-4px -4px -4px -8px'; else if (l.icon) { var g = el('span', 'badge ' + l.icon); g.setAttribute('role', 'img'); g.setAttribute('aria-label', BADGE[l.icon][1]); g.append(icon(I[BADGE[l.icon][0]])); li.append(g); } else if (l.face) li.append(el('span', 'face', l.face));
       n.append(t); if (l.sub) n.append(el('small', '', l.sub)); li.append(n); if (l.side) li.append(el('span', 'side' + (l.state === 'bad' ? ' late' : ''), l.side));
-      var put = (l.sub || '').length > 44 || l.text.length > 34 ? el('span', 'under') : li; if (l.href) { var go2 = el('a', 'go', 'Open'); go2.href = l.href; go2.target = '_blank'; go2.rel = 'noopener'; n.append(go2); } (l.href ? [] : l.acts || []).forEach(function (x) { if (x.get != null) { put.append(saver(x.get, l.text, box)); return; } if (/^video:show:/.test(x.do || '')) return; put.append(press(x.label, null, function (b) { if (x.fill) { b.disabled = false; write(x.fill); } else go(x.do); })); });
+      var put = (l.sub || '').length > 44 || l.text.length > 34 ? el('span', 'under') : li; if (l.href) { var go2 = el('a', 'go', 'Open'); go2.href = l.href; go2.target = '_blank'; go2.rel = 'noopener'; n.append(go2); } (l.href ? [] : l.acts || []).forEach(function (x) { put.append(press(x.label, null, function (b) { if (x.fill) { b.disabled = false; write(x.fill); } else go(x.do); })); });
       if (l.go) put.append(press(l.go.label, null, function () { go(l.go.do); })); if (put !== li && put.children.length) n.append(put); if (l.off) { var q = el('button', 'quiet'); q.type = 'button'; q.setAttribute('aria-label', 'Take off the list: ' + l.text); q.append(icon(I.close)); q.addEventListener('click', function () { go(l.off); }); li.append(q); } return li;
     };
     var list = function (ls) { var u = el('ul', 'rows'); ls.forEach(function (l) { var li = line(l); u.append(li); if (a === 'connect' && l.text === 'Apple Health') healthApp(li.querySelector('.what')); }); return u; };
@@ -818,7 +799,7 @@ const JS = String.raw`'use strict';
       if (c.talk && c.talk.length) { r = el('div', 'talk'); c.talk.forEach(function (m) { var p = el('p', m.me ? 'me' : '', m.text); p.dir = 'auto'; r.append(p); }); k.append(r); }
       if (c.note) { var p = el('p', 'small', c.note); p.dir = 'auto'; p.style.whiteSpace = 'pre-line'; k.append(p); }
       if (c.starts && c.starts.length) { r = el('div', 'starts'); c.starts.slice(0, 3).forEach(function (x) { var b = el('button', '', x.text); b.type = 'button'; b.append(icon(x.put ? I.more : I.go)); b.addEventListener('click', function () { if (x.put && f) { var q = f.querySelector('input'); q.value = x.text; q.focus(); } else write(x.fill || x.text); }); r.append(b); }); k.append(r); }
-      var bs = (c.buttons || []).filter(function (b) { return !(a === 'calls' && /by location/.test(b.label)); }); if (bs.length) { r = el('div', 'row' + (bs.length > 3 ? ' two' : '')); bs.forEach(function (b) { var q = b.pick ? chooser(b, k, function (x) { drawCards(box, a, x); }) : press(b.label, null, function () { go(b.do); }); if (c.tone === 'lit' && !b.plain) q.classList.add('main'); if (b.stop) q.classList.add('stop'); r.append(q); }); k.append(r); }
+      var bs = (c.buttons || []).filter(function (b) { return !(a === 'calls' && /by location/.test(b.label)); }); if (bs.length) { r = el('div', 'row'); bs.forEach(function (b) { var q = press(b.label, null, function () { go(b.do); }); if (c.tone === 'lit' && !b.plain) q.classList.add('main'); if (b.stop) q.classList.add('stop'); r.append(q); }); k.append(r); }
       if (c.href) { var al = el('a', 'btn main', c.hrefLabel); al.href = c.href; k.append(al); }
       if (f && !c.add.first) k.append(f);
       if (tuck) { if (!rows) { rows = el('section', 'card folds'); } var row1 = fold(a + ':' + c.title, c.title, c.hint || '', function (x) { x.append(k); }); row1.className = 'fold'; rows.append(row1); } else box.append(k);

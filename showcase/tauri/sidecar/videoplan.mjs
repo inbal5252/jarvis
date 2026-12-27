@@ -13,7 +13,9 @@ export const GRADES = {
   // The two halves of a doomsday edit: pale and heavy before the drop, green in the shadows and black at the edges after it. And the bright, even light of an advert.
   pale: "curves=master='0/0.03 0.4/0.44 0.8/0.88 1/1',eq=saturation=.62:contrast=1.04,vignette=PI/6,noise=alls=5:allf=t", doom: "curves=master='0/0 0.12/0.03 0.5/0.47 0.85/0.9 1/1',colorbalance=rs=-.16:gs=.10:bs=.02:rm=-.11:gm=.09:bm=-.01:rh=-.04:gh=.04,eq=contrast=1.1:saturation=1.08,vignette=PI/4.2,noise=alls=7:allf=t", bright: "curves=master='0/0.02 0.45/0.5 0.85/0.91 1/1',eq=contrast=1.0:saturation=1.03",
 };
-GRADES.ad = GRADES.bright;
+// A character edit: heavy blacks, the light on the face, dark edges. The colour is his choice ("make it red"), a doomsday edit is this with green.
+GRADES.hero = "curves=master='0/0 0.12/0.03 0.5/0.47 0.85/0.9 1/1',eq=contrast=1.12:saturation=1.02,vignette=PI/4.2,noise=alls=7:allf=t"; GRADES.char = GRADES.hero; GRADES.ad = GRADES.bright;
+export const TINT = { red: 'colorbalance=rs=.16:gs=-.06:bs=-.05:rm=.10:gm=-.04:bm=-.04', blue: 'colorbalance=rs=-.12:gs=-.02:bs=.17:rm=-.08:bm=.11', green: 'colorbalance=rs=-.16:gs=.10:bs=.02:rm=-.11:gm=.09:bm=-.01', purple: 'colorbalance=rs=.08:gs=-.12:bs=.16:rm=.05:gm=-.07:bm=.10', orange: 'colorbalance=rs=.14:gs=.02:bs=-.14:rm=.10:gm=.02:bm=-.09' };
 const f = (s) => Math.round(s * FPS), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- somebody talks ----
@@ -109,13 +111,13 @@ export function beatTimeline(clips, song, { taste = TASTE, shape = 'tall', secon
   const frames = shots.at(-1).at + shots.at(-1).n; return { kind: 'beat', shape, frames, shots, voice: [], words: [], cues: taste.sfx > 0 ? cues : [], title: title ? { text: clip(title, 48), from: 0, to: Math.min(frames / FPS, 2.4) } : null, song: { from: t0, bpm: song.bpm, drop: drop == null ? null : beats[drop] - t0, beats: beats.slice(first, last + 1).map((b) => b - t0) } };
 }
 /** The looks he can ask for by name. */
-export const STYLES = { doom: 'doomsday edit', ad: 'commercial' };
+export const STYLES = { char: 'character edit', doom: 'doomsday edit', ad: 'commercial' };
 /**
  * Two styles with an order of their own. doom: slow, pale pictures that come closer, a line from the film, black, then the drop: green, hard, a cut about every second, white at the end.
  * ad: starts on a detail, hard cuts, everything slowed by the same amount, a slow push, few words, and the name at the end. quote: { src, from, to, text } a line someone says in his clips.
  */
 export function styleTimeline(clips, song, { style, taste = TASTE, shape = 'tall', seconds = null, songLength = 1e9, title = null, quote = null } = {}) {
-  const usable = clips.filter((c) => c.image || c.s >= 0.6); if (!usable.length) throw new Error('None of these clips is long enough to use.'); const doom = style === 'doom', beat = 60 / song.bpm, real = song.beats.length > 8, beats = real ? song.beats : Array.from({ length: Math.ceil(90 / beat) }, (_, i) => i * beat), pace = taste.pace;
+  const usable = clips.filter((c) => c.image || c.s >= 0.6); if (!usable.length) throw new Error('None of these clips is long enough to use.'); const doom = style !== 'ad', beat = 60 / song.bpm, real = song.beats.length > 8, beats = real ? song.beats : Array.from({ length: Math.ceil(90 / beat) }, (_, i) => i * beat), pace = taste.pace;
   const room = usable.reduce((s, c) => s + (c.image ? 2 : Math.min(7, c.s * 0.9)), 0), want = clamp(seconds ?? clamp(room, 10, doom ? 24 : 16), 6, 60), idx = (t) => beats.reduce((b, x, i) => (Math.abs(x - t) < Math.abs(beats[b] - t) ? i : b), 0), slots = [];
   // Where in the song. The drop of a doomsday edit comes when more than half is over in the ones he likes; here a little under half, so a short one still has its second part.
   let drop = null, first = 0; if (doom) { const lead = want * 0.45; drop = song.drop != null ? idx(song.drop) : idx(lead + beats[0]); first = Math.max(0, idx(beats[drop] - Math.max(3, lead))); if (first >= drop) { first = 0; drop = Math.min(beats.length - 6, Math.max(4, idx(beats[0] + lead))); } } else first = real ? idx(song.bars[0] ?? 0) : 0;
@@ -131,7 +133,7 @@ export function styleTimeline(clips, song, { style, taste = TASTE, shape = 'tall
       const size = s.end ? 'wide' : doom ? (s.pre ? (n % 2 ? 'close' : 'wide') : null) : order[n % 6], v = m.score - (c === prev ? 1.2 : 0) - 0.22 * uses.get(c).length + (size && c.size === size ? 0.45 : 0) + (isDrop ? (c.good ?? 0.5) + 0.4 * Math.min(1, m.move / 20) : 0); if (!best || v > best.v) best = { v, c, m, d, ramped, sp }; }
     if (!best) { const c = usable.reduce((a, b) => (b.s > a.s ? b : a)), d = Math.min(len, c.s - 0.05); best = { c, m: { in: 0, x: null }, d, sp: d / len }; } const c = best.c; uses.get(c).push([best.m.in, best.m.in + best.d]); prev = c; const Z = Math.max(0.3, taste.zoom), base = { src: c.src, in: best.m.in, at, n: z - at, x: c.x ?? best.m.x ?? 0.5, image: !!c.image, enter: 'cut', hit: 0, speed: best.ramped ? { from: 1.5, mid: c.fps >= 48 ? 0.55 : 0.8, to: 0.9, take: best.d } : best.sp && best.sp !== 1 ? { flat: best.sp, take: best.d } : null };
     if (!doom) shots.push({ ...base, zoom: n % 2 ? { from: 1 + 0.05 * Z, to: 1 } : { from: 1, to: 1 + 0.05 * Z }, soft: s.end ? !!title : false, end: !!s.end });
-    else shots.push({ ...base, grade: s.pre ? 'pale' : 'doom', glow: s.pre ? 0.25 : 0.55, zoom: s.pre ? { from: 1.03, to: 1.03 + 0.11 * Z } : { from: 1.08 * (isDrop ? 1.05 : 1), to: 1 + 0.02 }, enter: isDrop ? 'flash' : 'cut', hit: isDrop ? 1.15 : s.pre || s.end ? 0 : 0.42, split: !s.pre && !s.end, white: s.end ? 12 : 0, end: !!s.end });
+    else shots.push({ ...base, grade: s.pre ? 'pale' : style === 'doom' ? 'doom' : 'hero', glow: s.pre ? 0.25 : 0.55, zoom: s.pre ? { from: 1.03, to: 1.03 + 0.11 * Z } : { from: 1.08 * (isDrop ? 1.05 : 1), to: 1 + 0.02 }, enter: isDrop ? 'flash' : 'cut', hit: isDrop ? 1.15 : s.pre || s.end ? 0 : 0.42, split: !s.pre && !s.end, white: s.end ? 12 : 0, end: !!s.end });
     if (quiet && BLACK) shots.push({ src: c.src, in: base.in, at: z, n: BLACK, x: 0.5, image: base.image, enter: 'cut', hit: 0, zoom: { from: 1, to: 1 }, black: true, grade: 'pale' });
   });
   let words = []; if (q) { const n = f(q.to - q.from), cut = lay(shots, [{ src: q.src, in: q.from, at: q.at, n, x: q.x ?? 0.5, enter: 'cut', hit: 0, zoom: { from: 1.02, to: 1.09 }, grade: 'pale', glow: 0.25, talk: true, said: true }]); shots.length = 0; shots.push(...cut.filter((s) => s.n > 0)); voice.push({ src: q.src, from: q.from, at: q.at, n }); if (q.text) words = wordTimes(q.text, q.at / FPS + 0.05, (q.at + n) / FPS - 0.05); }

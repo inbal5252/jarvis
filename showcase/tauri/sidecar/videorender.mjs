@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ff, loudness, looks, pcm, probe, run } from './videotools.mjs';
-import { FPS, GRADES, SHAPES } from './videoplan.mjs';
+import { FPS, GRADES, SHAPES, TINT } from './videoplan.mjs';
 
 const HERE = fileURLToPath(new URL('./video/', import.meta.url)), SFX = (() => { try { return JSON.parse(readFileSync(path.join(HERE, 'sfx/index.json'), 'utf8')); } catch { return {}; } })(), RATE = 48000;
 export const SOUNDS = Object.keys(SFX);
@@ -32,7 +32,7 @@ export function shotFilter(s, m, W, H, { grade = '', taste = { effects: 1 } } = 
   if (moves || s.enter === 'zoom' || hit || whip) { const Z = `(${parts.join('+')})`, sx = `${hit ? `+W*${n4(0.022 * hit)}*exp(-on/3.2)*sin(on*2.3)` : ''}${whip ? '+W*0.55*exp(-on/1.5)' : ''}`, sy = hit ? `+H*${n4(0.012 * hit)}*exp(-on/3.2)*cos(on*2.9)` : '', L = `(W-W/${Z})/2${sx}`, R = `(W+W/${Z})/2${sx}`, T = `(H-H/${Z})/2${sy}`, B = `(H+H/${Z})/2${sy}`; out.push(`perspective=x0='${L}':y0='${T}':x1='${R}':y1='${T}':x2='${L}':y2='${B}':x3='${R}':y3='${B}':interpolation=cubic:sense=source:eval=frame`); }
   if (s.soft) out.push(`boxblur=${Math.round(W * 0.012)}:2`, 'eq=brightness=-.10:saturation=.8');
   if (s.glow && e > 0.2) out.push(`format=gbrp,split[g0][g1];[g1]scale=${even(W / 4)}:${even(H / 4)},curves=master='0/0 0.55/0 1/1',gblur=sigma=9,scale=${W}:${H}[g1];[g0][g1]blend=all_mode=screen:all_opacity=${n4(Math.min(0.9, s.glow * e))}`);
-  if (grade) out.push(grade); if (s.white) out.push(`fade=t=out:s=${Math.max(0, s.n - s.white)}:n=${s.white}:color=white`); if (whip) out.push("avgblur=sizeX=60:sizeY=2:enable='lt(n,4)'"); if (s.enter === 'flash') out.push('fade=t=in:s=0:n=5:color=white'); if (s.enter === 'glitch' || hit >= 0.9 || (s.split && e > 0.3)) out.push(`rgbashift=rh=-${Math.round(W * 0.012)}:bh=${Math.round(W * 0.012)}:enable='lt(n,${s.enter === 'glitch' ? 5 : 4})'`); if (s.enter === 'invert') out.push("negate=enable='lt(n,2)'");
+  if (grade) out.push(grade); if (TINT[taste.tint]) out.push(TINT[taste.tint]); if (s.white) out.push(`fade=t=out:s=${Math.max(0, s.n - s.white)}:n=${s.white}:color=white`); if (whip) out.push("avgblur=sizeX=60:sizeY=2:enable='lt(n,4)'"); if (s.enter === 'flash') out.push('fade=t=in:s=0:n=5:color=white'); if (s.enter === 'glitch' || hit >= 0.9 || (s.split && e > 0.3)) out.push(`rgbashift=rh=-${Math.round(W * 0.012)}:bh=${Math.round(W * 0.012)}:enable='lt(n,${s.enter === 'glitch' ? 5 : 4})'`); if (s.enter === 'invert') out.push("negate=enable='lt(n,2)'");
   out.push('format=yuv420p'); return { vf: out.join(','), take: r.take + (still ? 0.1 : 0.1) };
 }
 

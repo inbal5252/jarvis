@@ -36,3 +36,6 @@ cd showcase/tauri/src-tauri/voice-win && cargo tree
 
 ## FFmpeg (macOS builds, for the video editor)
 The static Apple Silicon build from github.com/eugeneware/ffmpeg-static b6.1.1, run as a separate program. It includes libx264 and libass and is built with GPL and nonfree options: for personal use, do not redistribute it.
+
+## CapCut project files
+`showcase/tauri/sidecar/capcut.mjs` is our own code. How the files are laid out was learned from the open projects pyCapCut and capcut-cli; nothing of them is included. CapCut is a trademark of its owner; Jarvis is not connected with it.
