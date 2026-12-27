@@ -69,12 +69,15 @@ export class InterpreterLive extends GeminiLive {
 export const interpreterSession = ({ pair, getKey, model, voice, log, ...more }) => new InterpreterLive({ getKey, model, voice, log, system: interpreterSystem(pair), langs: pair.map((c) => CODE[c]), tools: [], ...more });
 
 // ── The live translation sessions ──
-export const TRANSLATE_MODELS = ['gemini-4-live-translate', 'gemini-3.5-live-translate-preview']; // newest first
+// The older one first: the newest drops or mishears the first words after a pause, about one time in four, and nothing in its settings helps (Google
+// confirmed it on 23 Dec 2026, discuss.ai.google.dev/t/215384); the older one lost none. It answers about a second later. ORDER: raise it when this list
+// changes, so that the model remembered from before is forgotten.
+export const TRANSLATE_MODELS = ['gemini-3.5-live-translate-preview', 'gemini-4-live-translate'], ORDER = 2;
 const TARGET = { zh: 'zh-Hans', pt: 'pt-BR' };
 /** One direction: everything heard comes back spoken in `target`; what is already in that language gives silence. No tools, instruction or turn taking. */
 export class TranslateLive extends GeminiLive {
   setupMessage() {
-    const writing = { inputAudioTranscription: {}, outputAudioTranscription: {} };
+    const writing = { inputAudioTranscription: this.hints?.length ? { languageCodes: this.hints } : {}, outputAudioTranscription: {} }; // hints: only these two languages are spoken here
     const old = this.model.startsWith('gemini-3.5'); // each model's documented shape: the preview has the two transcriptions inside generationConfig
     return { setup: { model: `${this.modelPrefix}${this.model}`, ...(old ? {} : writing), generationConfig: { responseModalities: ['AUDIO'], ...(old ? writing : {}), translationConfig: { targetLanguageCode: TARGET[this.target] ?? this.target, echoTargetLanguage: false } } } };
   }
@@ -114,28 +117,30 @@ const DAY = 24 * 60 * 60_000;
 export class InterpreterLink {
   constructor({ pair, getKey, model, voice, log = () => {}, recall = () => null, remember = () => {}, bad = refused, models = TRANSLATE_MODELS, idleRow = 1500, lapse = 6000, floorGap = 700, tick = 150, early = 5000, stopWait = 2500, ...more }) {
     Object.assign(this, { pair, getKey, model, voice, log, recall, remember, bad, models, idleRow, lapse, floorGap, tickMs: tick, early, stopWait, more });
-    this.queue = new Queue(); this.one = null; this.sides = []; this.rows = []; this.seq = 0; this.floor = null; this.floorAt = 0; this.shown = ''; this.closed = false; this.timer = null;
+    this.queue = new Queue(); this.one = null; this.sides = []; this.rows = []; this.seq = 0; this.floor = null; this.floorAt = 0; this.shown = ''; this.spoken = []; this.playEnd = 0; this.echoes = 0; this.closed = false; this.timer = null;
   }
   get inbox() { return this.one ? this.one.inbox : this.queue; }
   get goAway() { return !!this.one?.goAway; }
   get tail() { return this.one ? undefined : this.stopWait; } // how long the last words may still take after he presses stop
   order() {
-    const list = this.models.filter((m) => !(this.bad.get(m) > Date.now())), was = this.recall();
+    const list = this.models.filter((m) => !(this.bad.get(m) > Date.now())), was = this.kept();
     // the one that worked last time goes first; after a day the newest is tried again
     return was && list.includes(was.model) && Date.now() - was.at < DAY ? [was.model, ...list.filter((m) => m !== was.model)] : list;
   }
+  kept() { const w = this.recall(); return w?.order === ORDER ? w : null; }
   make(target, model) {
-    const s = new TranslateLive({ getKey: this.getKey, model, log: this.log, connectMs: 5000, ...this.more }); s.target = target; s.turning = true; // turning: nothing reconnects behind it
+    const s = new TranslateLive({ getKey: this.getKey, model, log: this.log, connectMs: 5000, ...this.more }); s.target = target; s.hints = this.plain ? [] : this.pair.map((c) => CODE[c]); s.turning = true; // turning: nothing reconnects behind it
     return s;
   }
   async connect() {
-    for (const model of this.order()) {
-      const two = this.pair.map((target) => this.make(target, model)), res = await Promise.allSettled(two.map((s) => s.connect()));
+    // With the two languages named first; a model that refuses that is asked again without.
+    for (const [model, plain] of this.order().flatMap((m) => [[m, false], [m, true]])) {
+      this.plain = plain; const two = this.pair.map((target) => this.make(target, model)), res = await Promise.allSettled(two.map((s) => s.connect()));
       const failed = res.find((r) => r.status === 'rejected');
       if (!failed) {
         this.engine = model; this.opened = Date.now();
         this.sides = two.map((s, i) => ({ s, i, target: this.pair[i], wait: [], waitBytes: 0, again: 0, row: null, heardAny: false }));
-        this.log('interpreter', { event: 'engine', model }); const was = this.recall(); if (was?.model !== model || Date.now() - was.at >= DAY) this.remember({ model, at: Date.now() });
+        this.log('interpreter', { event: 'engine', model, hints: !plain }); const was = this.kept(); if (was?.model !== model || Date.now() - was.at >= DAY) this.remember({ model, at: Date.now(), order: ORDER });
         this.timer = setInterval(() => this.tick(), this.tickMs); this.timer.unref?.();
         for (const side of this.sides) void this.read(side);
         return;
@@ -174,9 +179,20 @@ export class InterpreterLink {
       } else if (it.t !== 'silence') this.take(side, it);
     }
   }
+  /** His own voice coming back through the microphone (no earphones): what is heard now was just said out loud by the other direction. */
+  echo(side, text, now) {
+    if (now > this.playEnd + 2500) return false; const b = bare(`${side.back ?? ''} ${text}`), one = bare(text); if (!one) return !!side.muteTill && now < side.muteTill;
+    return this.spoken.some((x) => x.side !== side && now - x.at < 12_000 && [b, one].some((v) => v && ` ${bare(x.text)} `.includes(` ${v} `)));
+  }
   take(side, it) {
     const now = Date.now();
+    if (it.t === 'heard' && this.echo(side, it.text, now)) {
+      side.back = `${side.back ?? ''} ${it.text}`.slice(-300); side.muteTill = now + 2500; if (side.row && !side.row.o) side.row = null;
+      if (now - (this.echoAt ?? 0) > 1500) { this.echoes++; this.log('interpreter', { event: 'echo', n: this.echoes }); if (this.echoes === 2) this.queue.push({ t: 'echo' }); } this.echoAt = now; return;
+    }
+    if (side.muteTill && now < side.muteTill && it.t !== 'heard' && !side.row?.o) return; // the translation of that echo
     if (it.t === 'heard') {
+      side.muteTill = 0; side.back = '';
       side.heardAny = true; side.again = 0;
       const said = spokenIn(it.text, it.lang, this.pair), r = side.row;
       // Speech already in this side's language is the other side's to write down (a single foreign word inside a sentence stays with it).
@@ -192,31 +208,32 @@ export class InterpreterLink {
       }
       // Two languages in the same alphabet and no tag: what the silent side wrote down is this same sentence.
       if (other.row && !other.row.t && other.row.unsure) { if (!row.o) row.o = other.row.o; other.row = null; }
-      row.t += it.text; row.at = row.textAt = now;
+      row.t += it.text; row.at = row.textAt = now; row.said ??= this.said(side, now); row.said.text += it.text; row.said.at = now;
       if (row.t.length > 220 && /[.!?。？！]\s*$/.test(row.t)) this.finish(side); // a long talk is cut into lines at the end of a sentence
     } else if (it.t === 'audio') {
       const sound = loud(it.pcm);
       if (!sound && !(side.row?.textAt && now - side.row.textAt < this.idleRow)) return; // a session with nothing to say
       if (side.row) side.row.at = now;
       // One voice at a time, so two translations never come out shuffled into each other.
-      if (this.floor === null || this.floor === side || now - this.floorAt > this.floorGap) { if (this.floor !== side) this.release(); this.floor = side; if (sound) this.floorAt = now; this.queue.push(it); }
+      if (this.floor === null || this.floor === side || now - this.floorAt > this.floorGap) { if (this.floor !== side) this.release(); this.floor = side; if (sound) { this.floorAt = now; this.playEnd = Math.max(now, this.playEnd) + it.pcm.length / 2 / (it.rate || 24000) * 1000; } this.queue.push(it); }
       else (side.held ??= []).push(it);
       return;
     } else return;
     this.show();
   }
+  said(side, at) { const x = { side, text: '', at }; this.spoken.push(x); if (this.spoken.length > 6) this.spoken.shift(); return x; }
   release() { for (const side of this.sides) for (const a of side.held?.splice(0) ?? []) this.queue.push(a); }
   rowOf(side) { return (side.row ??= { o: '', t: '', seq: ++this.seq, at: Date.now(), textAt: 0, ownAt: 0, borrowed: false, unsure: false }); }
   /** The row as it is closed: nothing is written twice, though both sessions heard it. */
   closeRow(side) {
     const r = side.row; side.row = null; if (!r) return null;
-    const row = { o: clip(r.o, 2000), t: clip(r.t, 2000) };
+    const row = { o: clip(r.o, 2000), t: clip(r.t, 2000), from: this.pair[1 - side.i] };
     if (!row.o && !row.t) return null;
     if (!row.t && repeats(row.o, [...this.rows, ...this.sides.map((x) => x.row).filter((x) => x?.t)])) return null;
     this.rows.push(row); if (this.rows.length > 4) this.rows.shift();
     return row;
   }
-  finish(side) { const row = this.closeRow(side); if (row) this.queue.push({ t: 'row', o: row.o, tr: row.t }); this.show(); }
+  finish(side) { const row = this.closeRow(side); if (row) this.queue.push({ t: 'row', o: row.o, tr: row.t, from: row.from }); this.show(); }
   show() {
     const open = this.sides.map((x) => x.row).filter(Boolean), r = open.filter((x) => x.t).sort((a, b) => a.seq - b.seq)[0] ?? open.sort((a, b) => b.o.length - a.o.length)[0];
     const o = clip(r?.o, 2000), t = clip(r?.t, 2000), key = `${o}\n${t}`;
@@ -232,10 +249,10 @@ export class InterpreterLink {
   flush() {
     if (this.one) return null;
     this.release();
-    const out = this.queue.items.filter((i) => i.t === 'row').map((i) => ({ o: i.o, t: i.tr }));
+    const out = this.queue.items.filter((i) => i.t === 'row').map((i) => ({ o: i.o, t: i.tr, from: i.from }));
     for (const side of [...this.sides].sort((a, b) => !a.row?.t - !b.row?.t || (a.row?.seq ?? 0) - (b.row?.seq ?? 0))) { const row = this.closeRow(side); if (row) out.push(row); }
     this.queue.items = this.queue.items.filter((i) => i.t === 'audio'); this.shown = '\n';
-    return out.map(({ o, t }) => ({ o, t }));
+    return out.map(({ o, t, from }) => ({ o, t, ...(o || !from ? {} : { from }) }));
   }
   close() { this.closed = true; clearInterval(this.timer); this.one?.close(); for (const side of this.sides) side.s.close(); }
 }
@@ -288,7 +305,7 @@ export function createInterpreter({ makeSession, summarize, store, done = () => 
     if ((o || t) && x.rows.length < MAX_ROWS) x.rows.push({ o, t });
     x.now = x.next; x.next = { o: '', t: '' };
   };
-  const addRow = (x, { o, t }) => { if (x.rows.length < MAX_ROWS) x.rows.push({ o, t }); };
+  const addRow = (x, { o, t, from }) => { if (x.rows.length < MAX_ROWS) x.rows.push({ o, t, ...(o || !from ? {} : { from }) }); };
   /** Closes whatever is being written: the translating link knows its own open rows; otherwise it is the current one. */
   const settle = (x) => {
     const rows = x.session?.flush?.();
@@ -301,7 +318,8 @@ export function createInterpreter({ makeSession, summarize, store, done = () => 
     else if (it.t === 'text') x.now.t += it.text;
     else if (it.t === 'audio') { x.audio.push({ n: ++x.an, rate: it.rate, pcm: it.pcm }); let size = x.audio.reduce((n, a) => n + a.pcm.length, 0); while (x.audio.length > 1 && size > KEEP_AUDIO) size -= x.audio.shift().pcm.length; }
     else if (it.t === 'end') push(x);
-    else if (it.t === 'row') addRow(x, { o: it.o, t: it.tr });
+    else if (it.t === 'row') addRow(x, { o: it.o, t: it.tr, from: it.from });
+    else if (it.t === 'echo') x.echo = true;
     else if (it.t === 'live') x.now = { o: it.o, t: it.tr };
     else return;
     x.rev++; wake(x);
@@ -378,7 +396,7 @@ export function createInterpreter({ makeSession, summarize, store, done = () => 
     x.seen = now();
     const next = x.audio.filter((a) => a.n > an), part = []; let size = 0, last = an;
     for (const a of next) { if (size > 400_000 || (part.length && a.rate !== next[0].rate)) break; part.push(a.pcm); size += a.pcm.length; last = a.n; }
-    return { state: x.state, rev: last < x.an ? -1 : x.rev, an: last, rate: next[0]?.rate ?? 24000, audio: part.length ? Buffer.concat(part).toString('base64') : '', rows: x.rows, live: x.now, pair: x.pair, summary: x.summary, followups: x.followups };
+    return { state: x.state, rev: last < x.an ? -1 : x.rev, an: last, rate: next[0]?.rate ?? 24000, audio: part.length ? Buffer.concat(part).toString('base64') : '', rows: x.rows, live: x.now, echo: !!x.echo, pair: x.pair, summary: x.summary, followups: x.followups };
   }
   return {
     start, stop, audio, pull,

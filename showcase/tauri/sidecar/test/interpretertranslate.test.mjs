@@ -44,14 +44,14 @@ test('two sessions, one per language, with none of the conversation settings', a
   const r = rig(), { id } = await r.it.start('he', 'en');
   assert.deepEqual(r.ws.made.map((s) => s.target), ['he', 'en']);
   for (const s of r.ws.made) {
-    assert.equal(s.setup.model, 'models/gemini-4-live-translate');
+    assert.equal(s.setup.model, 'models/gemini-3.5-live-translate-preview'); assert.deepEqual(s.setup.generationConfig.inputAudioTranscription, { languageCodes: ['he-IL', 'en-US'] });
     assert.equal(s.setup.generationConfig.translationConfig.echoTargetLanguage, false);
     for (const k of ['systemInstruction', 'tools', 'realtimeInputConfig', 'sessionResumption']) assert.equal(s.setup[k], undefined, k);
     assert.ok(!s.url.includes('SECRET')); assert.equal(s.opts.headers['x-goog-api-key'], 'SECRET');
   }
   r.it.audio(id, loud(1, 1600));
   assert.deepEqual(r.ws.made.map((s) => s.sound), [1, 1], 'every piece goes to both');
-  assert.equal(r.saved.model, 'gemini-4-live-translate');
+  assert.equal(r.saved.model, 'gemini-3.5-live-translate-preview');
   await r.it.stop(id);
   assert.equal(r.ws.live().length, 0);
 });
@@ -107,11 +107,11 @@ test('same alphabet and no language tag: still one row per sentence; stop keeps 
 });
 
 for (const how of ['close', 'error']) {
-  test(`newest model refuses setup (${how}): the preview; both refuse: the conversational session`, async () => {
-    const a = rig({ refuse: (m) => (m === 'gemini-4-live-translate' ? how : null) });
+  test(`newest model refuses setup (${how}): the other; both refuse: the conversational session`, async () => {
+    const a = rig({ refuse: (m) => (m.startsWith('gemini-3.5') ? how : null) });
     let { id } = await a.it.start();
-    assert.equal(a.saved.model, 'gemini-3.5-live-translate-preview');
-    assert.deepEqual(a.ws.live().map((s) => s.model), Array(2).fill('gemini-3.5-live-translate-preview'));
+    assert.equal(a.saved.model, 'gemini-4-live-translate');
+    assert.deepEqual(a.ws.live().map((s) => s.model), Array(2).fill('gemini-4-live-translate'));
     await a.it.stop(id);
     const b = rig({ refuse: (m) => (m.includes('translate') ? how : null) });
     ({ id } = await b.it.start());
@@ -129,16 +129,14 @@ for (const how of ['close', 'error']) {
 }
 
 test('the one that worked last time is tried first, for a day', async () => {
-  const a = rig({ engine: { model: 'gemini-3.5-live-translate-preview', at: Date.now() } });
-  let { id } = await a.it.start(); assert.equal(a.ws.made[0].model, 'gemini-3.5-live-translate-preview'); await a.it.stop(id);
-  const b = rig({ engine: { model: 'gemini-3.5-live-translate-preview', at: Date.now() - 2 * 86_400_000 } });
-  ({ id } = await b.it.start()); assert.equal(b.ws.made[0].model, 'gemini-4-live-translate'); await b.it.stop(id);
+  const four = 'gemini-4-live-translate', old = 'gemini-3.5-live-translate-preview';
+  for (const [engine, first] of [[{ model: four, at: Date.now(), order: 2 }, four], [{ model: four, at: Date.now() - 2 * 86_400_000, order: 2 }, old], [{ model: four, at: Date.now() }, old]]) { const a = rig({ engine }), { id } = await a.it.start(); assert.equal(a.ws.made[0].model, first); await a.it.stop(id); } // the last: kept from before the order changed
 });
 
 test('a model that drops the line right after setup is left for the next one', async () => {
   const r = rig(), { id } = await r.it.start();
   r.ws.made[0].drop(); await wait(700);
-  assert.deepEqual(r.ws.live().map((s) => s.model), Array(2).fill('gemini-3.5-live-translate-preview'));
+  assert.deepEqual(r.ws.live().map((s) => s.model), Array(2).fill('gemini-4-live-translate'));
   await r.it.stop(id);
 });
 
@@ -155,4 +153,18 @@ test('one side dropping reconnects alone, keeps the sound meanwhile; stop closes
   assert.equal(r.ws.live().length, 2);
   await r.it.stop(id);
   assert.equal(r.ws.live().length, 0);
+});
+
+test('without earphones his own voice is not translated back', async () => {
+  const r = rig(), { id } = await r.it.start('he', 'en'), [toHe, toEn] = r.ws.made;
+  toEn.server(heard('מה קורה')); toEn.server(said('What is up?')); toEn.server(out(loud(1000, 24000))); await wait();
+  for (const word of ['What', ' is up']) { toHe.server(heard(word)); toHe.server(said('מה קורה?')); toHe.server(out(loud(1000))); await wait(); }
+  toHe.server(heard('Nothing much, how are you')); toHe.server(said('לא הרבה, מה שלומך')); await wait(400);
+  const p = await r.it.pull(id, { rev: -1, an: 0 });
+  assert.deepEqual(p.rows.map((x) => x.t), ['What is up?', 'לא הרבה, מה שלומך'], 'the echo is not written or spoken, a real answer is');
+  await r.it.stop(id);
+});
+test('a translation whose original was not written down says which language it was', async () => {
+  const r = rig(), { id } = await r.it.start('he', 'en'); r.ws.made[1].server(said('I am happy with it')); await wait(400);
+  assert.deepEqual((await r.it.pull(id, { rev: -1, an: 0 })).rows, [{ o: '', t: 'I am happy with it', from: 'he' }]); await r.it.stop(id);
 });

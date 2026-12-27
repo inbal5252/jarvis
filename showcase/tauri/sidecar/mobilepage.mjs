@@ -463,7 +463,7 @@ const JS = String.raw`'use strict';
       after = Math.max(after, m.id);
       if (m.photo) (function (li) { log.append(li); picture('/api/photo?id=' + m.photo).then(function (u) { var i = el('img'); i.alt = 'Your photo'; i.src = u; i.onload = function () { URL.revokeObjectURL(u); if (atEnd() || end) log.scrollTop = log.scrollHeight; }; li.append(i); }, function () { li.remove(); }); })(el('li', 'me pic'));
       log.append(el('li', m.who, m.text)); log.lastChild.dir = 'auto';
-      if (m.link && !/^(?:javascript|data|vbscript|file):/i.test(m.link.href)) { var a = el('a', 'go', m.link.label); a.href = m.link.href; a.dir = 'auto'; if (/^https:/.test(m.link.href)) { a.target = '_blank'; a.rel = 'noopener'; } log.lastChild.append(a); if (call) call.link(m.link); }
+      if (m.link && !/^(?:javascript|data|vbscript|file):/i.test(m.link.href)) { var a = el('a', 'go', m.link.label); a.href = m.link.href; a.dir = 'auto'; if (m.link.href === '/?camera') a.addEventListener('click', function (e) { e.preventDefault(); openCamera(); }); if (/^https:/.test(m.link.href)) { a.target = '_blank'; a.rel = 'noopener'; } log.lastChild.append(a); if (call) call.link(m.link); }
       // One action, shown in full above, allowed once. The code is what the Mac checks.
       var c = m.who === 'jarvis' && /^Reply (\d{4}) within/.exec(m.text);
       if (c) { log.lastChild.textContent = 'Allow this once? It runs out in 10 minutes.'; var li = el('li', 'ok'), b = el('button', 'main', 'Allow once'); b.type = 'button'; b.addEventListener('click', function () { b.disabled = true; send(c[1]); }); li.append(b); log.append(li); }
@@ -1016,7 +1016,7 @@ const JS = String.raw`'use strict';
     // A question that waits on the Mac, or a button he made for this phone.
     c.choose = function (n) { if (c.shown === n.id) return; c.shown = n.id; $('call-ask').hidden = false; $('ask-text').textContent = n.text; $('ask-yes').textContent = n.choices[0]; $('ask-no').textContent = n.choices[1] || 'Not now'; var end = function (v) { return function () { $('call-ask').hidden = true; if (v) pick(n.id, v).catch(function (e) { $('call-words').textContent = e.message; }); }; }; $('ask-yes').onclick = end(n.choices[0]); $('ask-no').onclick = end(n.choices[1]); clearTimeout(waitT); if (n.mine) { queue.push('I need your OK. ' + n.text + ' Press ' + n.choices[0] + ' if that is right.'); if (!live && mode !== 'speak') speak(); } };
     c.settled = function () { if (c.shown && !needs.some(function (x) { return x.id === c.shown; })) { c.shown = null; $('call-ask').hidden = true; } };
-    c.link = function (l) { $('call-ask').hidden = false; $('ask-text').textContent = 'Press the button to do it on this phone. The call ends then.'; $('ask-yes').textContent = l.label; $('ask-no').textContent = 'Not now'; $('ask-yes').onclick = function () { $('call-ask').hidden = true; hang(); location.href = l.href; }; $('ask-no').onclick = function () { $('call-ask').hidden = true; }; };
+    c.link = function (l) { $('call-ask').hidden = false; $('ask-text').textContent = 'Press the button to do it on this phone. The call ends then.'; $('ask-yes').textContent = l.label; $('ask-no').textContent = 'Not now'; $('ask-yes').onclick = function () { $('call-ask').hidden = true; if (l.href === '/?camera') return openCamera(); hang(); location.href = l.href; }; $('ask-no').onclick = function () { $('call-ask').hidden = true; }; };
     var kick = function () { if (live || mode === 'speak' || mode === 'dead' || mode === 'start') return; if (queue.length) speak(); else if (mode === 'think') hear(); };
     c.reply = function (t, m) {
       m = m || {}; if (m.quiet) return kick();
@@ -1065,6 +1065,12 @@ const JS = String.raw`'use strict';
     if (call || L.on) return; ring(); var mine = call, tries = 0;
     var t = setInterval(function () { if (!mine || call !== mine || ++tries > 60) return clearInterval(t); if (mine.end && $('calling').dataset.mode !== 'start' && $('calling').dataset.mode !== 'dead') { clearInterval(t); if ($('call-cam').getAttribute('aria-pressed') !== 'true') $('call-cam').click(); } }, 250);
   }
+  /** The camera from anywhere: a Linphone call is ended first, because only the call page has a camera. */
+  function openCamera() {
+    if (call) { if ($('call-cam').getAttribute('aria-pressed') !== 'true') $('call-cam').click(); return; }
+    if (!L.on) return lookCall(); api('/api/line', { json: { hang: true } }).catch(function () { /* he can hang up himself */ });
+    var n = 0, t = setInterval(function () { if (!L.on) { clearInterval(t); lookCall(); } else if (++n > 40) clearInterval(t); }, 200);
+  }
   // With the phone line set up this is a real phone call: Linphone rings him. Without it, or when nothing opens, the call page as before.
   var dialT = null, dialHide = function () { clearTimeout(dialT); $('dial').hidden = true; };
   $('call').addEventListener('click', function () { if (L.on) { api('/api/line', { json: { hang: true } }).catch(function () { /* he can hang up on the phone */ }); return; } if (!dial) return ring(); $('dial').hidden = false; clearTimeout(dialT); dialT = setTimeout(dialHide, 15000); location.href = dial; });
@@ -1076,8 +1082,8 @@ const JS = String.raw`'use strict';
   var lifeHot = /[?&]health\b/.test(location.search); if (lifeHot) { try { history.replaceState(null, '', '/'); } catch (e) { /* it stays in the address */ } } // the Mac's Refresh from iPhone notification
   function goHealth() { lifeHot = true; area = 'life'; tab('stats'); }
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.health && !$('app').hidden) goHealth(); });
-  var want = /[?&](talk|answer)\b/.exec(location.search); want = want && want[1]; if (want) { try { history.replaceState(null, '', '/'); } catch (e) { /* it stays in the address */ } }
-  function begin(w) { want = null; if (w && !call) { ringShow(null); ring(w === 'talk' ? { hey: true } : { pick: true }); } }
+  var want = /[?&](talk|answer|camera)\b/.exec(location.search); want = want && want[1]; if (want) { try { history.replaceState(null, '', '/'); } catch (e) { /* it stays in the address */ } }
+  function begin(w) { want = null; if (w === 'camera') return openCamera(); if (w && !call) { ringShow(null); ring(w === 'talk' ? { hey: true } : { pick: true }); } }
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.answer && !$('app').hidden) begin('answer'); });
   function open() { $('boot').hidden = true; stop = false; after = 0; $('pair').hidden = true; $('app').hidden = false; log.replaceChildren(); draw([], true); listen(); tab('today'); if (want) begin(want); else { wanted(); if (lifeHot) goHealth(); } }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {}); // so that the app also opens when the Mac does not answer

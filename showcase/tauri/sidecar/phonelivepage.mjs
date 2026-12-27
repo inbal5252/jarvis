@@ -89,6 +89,7 @@ header #interp-open { width: 44px; height: 44px; min-height: 48px; }
 @media (max-height: 700px) { #interp-help svg { display: none; } #interp #interp-help { gap: 8px; } .calling .orb.huge { width: 88px; height: 88px; } }
 #interp-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; align-content: start; }
 #interp-rows li { background: rgba(255,255,255,.055); border-radius: 16px; padding: 8px 16px; overflow-wrap: anywhere; }
+#interp-rows small, #interp-rows b { text-align: start; unicode-bidi: plaintext; } #interp-rows small.none { font-style: italic; } html.home .interp-top { padding-top: 16px; }
 #interp-rows small { display: block; color: var(--ink-2); font-size: 14px; }
 #interp-rows b { display: block; font-size: 19px; font-weight: 600; }
 #interp-sum, #interp-past { display: grid; gap: 8px; }
@@ -172,9 +173,10 @@ export const JS = String.raw`(function () {
   var run = null, shown = null, speak = true, half = false, past = 0;
   function say(t) { $('interp-state').textContent = t; }
   function button(on) { $('interp').classList.toggle('on', on); $('interp-go').textContent = on ? 'Stop' : 'Start'; $('interp-a').disabled = $('interp-b').disabled = on; }
+  var LN = function (c) { var o = c && $('interp-a').querySelector('option[value="' + c + '"]'); return o ? o.textContent : ''; };
   function rows(list, live) {
     var all = list.concat(live && (live.o || live.t) ? [live] : []);
-    $('interp-rows').replaceChildren.apply($('interp-rows'), all.map(function (r) { var li = el('li'), o = el('small', '', r.o), t = el('b', '', r.t || '…'); o.dir = t.dir = 'auto'; li.append(o, t); return li; }));
+    $('interp-rows').replaceChildren.apply($('interp-rows'), all.map(function (r) { var li = el('li'), o = el('small', r.o ? '' : 'none', r.o || (r.from ? 'Said in ' + LN(r.from) : '')), t = el('b', '', r.t || '…'); o.dir = t.dir = 'auto'; li.append(o, t); return li; }));
     $('interp-big').replaceChildren.apply($('interp-big'), all.filter(function (r) { return r.t; }).slice(-3).map(function (r) { var p = el('p', '', r.t); p.dir = 'auto'; return p; }));
     $('interp-scroll').scrollTop = $('interp-scroll').scrollHeight;
   }
@@ -235,6 +237,7 @@ export const JS = String.raw`(function () {
       if (run !== r) return; r.bad = 0;
       if (p.state === 'gone') return finish(r, 'The interpreter stopped. Press Start to go on.');
       r.rev = p.rev; r.an = p.an; rows(p.rows, p.live);
+      if (p.echo && !r.echo) { r.echo = true; if (!half) { half = true; $('interp-half').setAttribute('aria-pressed', 'true'); } say('I heard myself, so I now wait for a pause. With earphones I don’t have to.'); }
       if (p.audio && speak) play(r, p.audio, p.rate);
       if (p.state === 'summing') { quiet(r); button(true); say('Writing the summary…'); }
       if (p.state === 'done') { summary(r.id, p.summary, p.followups); return finish(r, 'Stopped.'); }

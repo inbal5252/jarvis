@@ -67,7 +67,7 @@ test('the phone’s way in: camera frames, the words for it, and the interpreter
   // said on a call with the camera off: told where the button is, and nothing goes to the model
   await r.post('/api/say', { text: 'look at this' });
   let j = (await r.call('/api/messages?after=0&thinking=9', { cookie: r.cookie })).json;
-  assert.match(j.messages.at(-1).text, /Press the Camera button/); assert.equal(r.turns.length, 0);
+  assert.match(j.messages.at(-1).text, /Open the camera/); assert.equal(r.turns.length, 0);
   const { id } = (await r.post('/api/eyes/start')).json;
   const send = (body) => r.call('/api/eyes', { method: 'POST', cookie: r.cookie, body, headers: { 'x-eyes': id } });
   assert.equal((await send(jpg())).status, 200); assert.equal(eyes.on(), true);
@@ -88,4 +88,10 @@ test('the page’s scripts parse and hold the buttons', () => {
   for (const k of ['/app.js', '/sw.js', '/extra.js']) assert.doesNotThrow(() => new Function(PAGES[k][1]), k);
   for (const id of ['call-cam', 'cam-video', 'cam-flip', 'interp-open', 'interp-go', 'interp-hand']) assert.ok(PAGES['/'][1].includes(`id="${id}"`), id);
   assert.match(PAGES['/sw.js'][1], /\/extra\.js/);
+});
+
+test('asking about the camera gives a button, on any screen', async () => {
+  const { asksCamera } = await import('../phoneeyes.mjs');
+  for (const t of ['How do I turn on the camera?', "Turn it on for you. I don't see any camera button.", 'Open the camera', 'Where is the camera button?', 'Can you turn the camera on']) assert.ok(asksCamera(t), t);
+  for (const t of ['Find a good camera under $300', 'Take a photo', 'What camera does Dana have?', 'Open the camera settings page of Canon']) assert.ok(!asksCamera(t), t);
 });

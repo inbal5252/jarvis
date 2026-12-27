@@ -22,7 +22,7 @@ import { WHERE_PATH } from './whereabouts.mjs';
 import { askText, cleanReply } from './phone.mjs';
 import { redactSensitive } from './sensitive.mjs';
 import { readSubscription } from './webpush.mjs';
-import { EYES_MAX_BYTES, LOOK_SAY, wantsLook } from './phoneeyes.mjs';
+import { asksCamera, CAMERA_LINE, EYES_MAX_BYTES, LOOK_SAY, wantsLook } from './phoneeyes.mjs';
 import { LANGS, MAX_CHUNK, parseInterpret, remindWords } from './interpreter.mjs';
 
 export const PORT = 41998, APP_HANDLE = 'app@jarvis.local';
@@ -190,17 +190,17 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
   /** A line in the chat only: he is being called about it. */
   function note(text) { const t = cleanReply(text); if (t) say('jarvis', t, { silent: true }); }
   /** One button for him to press on the phone: { text, link: { label, href } }. */
-  async function give({ text, link }) { say('jarvis', text, { ...(cur?.row ? { row: cur.row } : {}), link: { label: String(link.label).slice(0, 60), href: String(link.href).slice(0, 2000) } }); return here() ? true : (push ? await notify({ title: link.label, body: 'Press here, then the button.' }).catch(() => 0) : 0) > 0; }
+  async function give({ text, link }) { say('jarvis', text, { ...(cur?.row ? { row: cur.row } : {}), ...(link ? { link: { label: String(link.label).slice(0, 60), href: String(link.href).slice(0, 2000) } } : {}) }); return here() ? true : (push ? await notify(link ? { title: link.label, body: 'Press here, then the button.' } : { title: 'Jarvis', body: String(text).slice(0, 160) }).catch(() => 0) : 0) > 0; }
   function halt() { if (!cur || cur.stopped) return false; cur.stopped = true; voice = []; try { cur.stop?.(); } catch { /* it ends by itself */ } log('mobile', { event: 'stop' }); return true; }
   let pumping = false;
   async function pump() { if (pumping) return; pumping = true; try { do { const r = await ch.poll(); if (r?.idle || r?.skipped) break; } while (inbox.some((m) => m.rowid > mem.phoneCursor)); } catch { /* the next message tries again */ } finally { pumping = false; ahead = 0; if (thinking && !cur) { thinking = false; wake(); } } }
   // Two things only the app can do, said in words: seeing through the camera (only his press turns it on) and the interpreter (the app opens it).
   let toInterp = null, interpTold = false;
   function appAsk(text) {
-    const want = interp ? parseInterpret(text) : null, look = !want && eyes && calling() && !eyes.on() && wantsLook(text);
+    const want = interp ? parseInterpret(text) : null, look = !want && eyes && !eyes.on() && (asksCamera(text) || calling() && wantsLook(text));
     if (!want && !look) return 0;
     const row = ++rows; say('me', text);
-    if (look) { say('jarvis', line ? 'For that, call me with the Call button in the Jarvis app and press Camera.' : LOOK_SAY, { row }); return row; }
+    if (look) { say('jarvis', line ? CAMERA_LINE : LOOK_SAY, { row, link: { label: 'Open the camera', href: '/?camera' } }); return row; }
     if (line) { say('jarvis', 'The interpreter lives in the Jarvis app: hang up, open it and press the globe button.', { row }); return row; }
     toInterp = { id: crypto.randomBytes(6).toString('hex'), at: now(), langs: want.langs };
     say('jarvis', `Opening the interpreter for ${want.langs.map((c) => LANGS[c]).join(' and ')}.${interpTold ? '' : ' Tell the others they are being translated.'}`, { row }); interpTold = true; return row;

@@ -8,7 +8,11 @@ export const EYES_NOTE = '(His iPhone camera is on: the video frames you get now
 const LOOK = /^(?:(?:hey|ok|okay|so|and)\s+)?(?:jarvis[,:]?\s+)?(?:(?:can|could) you\s+|please\s+)?(?:(?:take a )?look at (?:this|that|it|these)|see this|what(?:'s| is) this|what am i (?:looking at|holding|pointing at)|can you see (?:this|that|it|me)|turn (?:on )?(?:the |your )?camera(?: on)?)(?:\s+(?:for me|please|jarvis))*$|^(?:ג'רוויס[,:]?\s+)?(?:תסתכל על זה|מה זה|תדליק את המצלמה)$/i;
 /** Said on a call with the camera off: he wants Jarvis to see something. */
 export const wantsLook = (text) => LOOK.test(String(text ?? '').replace(/[‘’]/g, "'").replace(/[.!?]+\s*$/, '').trim());
-export const LOOK_SAY = 'Press the Camera button in the Jarvis app on your iPhone, in the Ask box on Home or on the call screen, and point it. I can’t turn the camera on by myself.';
+/** About the camera itself, on a call or in the chat: how to turn it on, or that he can't find the button. */
+const CAMERA = /^(?:(?:hey|ok|okay|so|and|but|jarvis)[, ]+)*(?:(?:how (?:do|can) i|can you|could you|please|i want to|let me)\s+)?(?:(?:turn on|open|start|use|switch on|show you) (?:the |my |your )?(?:iphone |phone )?camera|turn (?:the |my |your )?camera on|where(?:'s| is) (?:the |a )?camera(?: button| icon)?|i (?:don't|do not|can't|cannot) (?:see|find) (?:any |the |a )?camera(?: button| icon)?|how does the camera work)(?: (?:on|in) (?:the|my) (?:app|phone|iphone))?$/i;
+export const asksCamera = (text) => String(text ?? '').replace(/[‘’]/g, "'").split(/[.!?]+/).map((x) => x.trim()).filter(Boolean).slice(0, 4).some((x) => CAMERA.test(x));
+export const LOOK_SAY = 'Press “Open the camera” here in the app, then point your iPhone at it.';
+export const CAMERA_LINE = 'A Linphone call has no camera. Open the Jarvis app: I just put a button there, “Open the camera”. It ends this call and starts one where I can see.';
 
 export function createPhoneEyes({ calling = () => true, changed = () => {}, log = () => {}, now = Date.now, every = 2000 } = {}) {
   let s = null, timer = null;
