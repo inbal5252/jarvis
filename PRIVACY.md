@@ -37,6 +37,10 @@ request a browser would send.
 runs the search. On other providers, or when that search fails, the search words go to DuckDuckGo and, if it
 doesn't answer, to Brave, Bing or Google.
 
+**The sources on the Studio screen**: on a Mac, Jarvis reads 16 public feeds (news sites, GitHub's search, arXiv) every few
+hours, and any feed you add. They see a normal request and nothing about you. Each one can be switched off there. The
+titles found and your search words go to your AI provider when you ask about them, and to Google for the radio's voices.
+
 **Connected apps and services (MCP servers)**: only the ones you ask Roamies to connect, and only after you say yes.
 When the agent uses one, it receives what that call needs (for example the text of an issue to create, or the
 words to search for), plus any key you gave it. A remote server is run by that service; one that runs on your

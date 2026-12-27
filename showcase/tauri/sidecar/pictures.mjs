@@ -32,7 +32,7 @@ const slug = (s) => s.replace(/^(?:An?|The) (?:image|realistic photo|\w+) of /i,
 
 /** createPictures({ dir, keys() -> [gemini keys], nvidia() -> key | null, open(file), fetchImpl, now, log }) */
 export function createPictures({ dir, keys, nvidia = async () => null, open = async () => {}, fetchImpl = fetch, now = Date.now, log = () => {}, timeout = 90_000 }) {
-  let last = null, busy = false; const made = [];
+  let last = null, busy = false, freeAt = 0; const made = [];
   // No answer (offline, or slower than the time limit) is null, never a throw: the caller says "could not reach", not "could not save".
   const post = (url, headers, body) => fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) }).catch(() => null);
   async function google(prompt, shape, image) {
@@ -79,7 +79,14 @@ export function createPictures({ dir, keys, nvidia = async () => null, open = as
     billing: 'Google does not give free pictures: your Gemini keys were refused for that. Turn on billing for one of them in Google AI Studio, or add NVIDIA on the Model page and I will use that.',
     refused: 'The picture service would not make that one. Try describing it another way.', busy: 'The free picture service allows one picture every 45 seconds. Ask me again in a minute.', offline: 'I could not reach the picture service. Check the connection and try again.', error: 'The picture service did not work just now. Try again in a minute.',
   };
+  const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
   return {
+    /** One picture for something else Jarvis makes (assetshop.mjs): nothing is saved or opened. The same day's limit, the same order. → { data, type, by } or { why } */
+    async raw(prompt, shape = null, { wait = pause } = {}) {
+      const t = now(); while (made.length && t - made[0] > 864e5) made.shift(); if (made.length >= PER_DAY) return { why: 'day' };
+      let r = await flux(prompt); if (!r.data) { const left = freeAt + 46_000 - now(); if (left > 0) await wait(left); freeAt = now(); const p = await pollinations(prompt, shape); if (p.data) r = p; else { const g = await google(prompt, shape, null); r = g.data ? g : { why: p.why === 'busy' ? 'busy' : g.why }; } }
+      if (r.data) made.push(now()); log('picture', { ok: !!r.data, raw: true, ...(r.data ? { by: r.by } : { why: r.why }) }); return r;
+    },
     /** → { ok, say, file } */
     async run({ kind, prompt, shape }) {
       if (busy) return { ok: false, say: 'I am still making the last picture.' };

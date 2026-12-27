@@ -112,6 +112,11 @@ import { createSpeakEyes, takeTurns } from './speakeyes.mjs';
 import { createRecall } from './recallwire.mjs';
 import { createAssistant } from './chiefwire.mjs';
 import { createWorkshop } from './workshop.mjs';
+import { BRIDGE } from './applibrary.mjs';
+import { sealPage } from './playbooks.mjs';
+import { createRead } from './searchindex.mjs';
+import { createStudio } from './studio.mjs';
+import { wav } from './radio.mjs';
 import { createRightClick } from './rightclick.mjs';
 import { readVideo } from './videoread.mjs';
 import { mailsOf } from './inbox.mjs';
@@ -460,7 +465,7 @@ const liveOpts = {
   onInterrupt: () => speech.stop(),
   probe: dnsProbe(), // Wi-Fi off: say so within a second or two instead of after a long connect
   langs: ['en-US', 'he-IL'], // what he speaks: hints for hearing him right
-  takeNote: () => [liveTurnNote(), 'He speaks English or Hebrew, never another language: if it sounds like one, you misheard, so ask him to say it again.'].filter(Boolean).join('\n'), // his state goes in as a take starts (before activityStart), never after it ends
+  takeNote: () => [studio?.hush(), liveTurnNote(), 'He speaks English or Hebrew, never another language: if it sounds like one, you misheard, so ask him to say it again.'].filter(Boolean).join('\n'), // his state goes in as a take starts (before activityStart), never after it ends
 };
 const liveChat = createLiveChat(liveOpts);
 const onLiveModel = () => config.provider === 'gemini' && isLiveModel(config.model);
@@ -542,7 +547,7 @@ const liveStateNote = () => {
   const sig = sigOf(lp.memory), changed = sig !== liveMemSig; liveMemSig = sig;
   return `${LIVE_OPEN}\n${lp.turn}${changed ? `\nMemory #${sig} (the newest memory section is current):\n${lp.memory}` : ''}\n${LIVE_CLOSE}`;
 };
-const liveTurnNote = () => [liveStateNote(), mobile.calling() && !phoneEyes.on() ? '(On this call he can press Camera so that you see through his iPhone; you can’t turn it on. For live translation there is the globe button in the app, or “be my interpreter”.)' : '', phoneEyes.on() ? EYES_NOTE : camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)'].filter(Boolean).join('\n');
+const liveTurnNote = () => [liveStateNote(), studio?.note(), mobile.calling() && !phoneEyes.on() ? '(On this call he can press Camera so that you see through his iPhone; you can’t turn it on. For live translation there is the globe button in the app, or “be my interpreter”.)' : '', phoneEyes.on() ? EYES_NOTE : camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)'].filter(Boolean).join('\n');
 const liveTextOn = () => config.liveAudio === false || config.liveTranscript !== false;
 const speech = createSpeaker({
   beatStore: { read: (name) => readJson(path.join(BEAT_DIR, `${name}.json`)), write: (name, data) => writeJson(path.join(BEAT_DIR, `${name}.json`), data) },
@@ -1328,8 +1333,8 @@ function macroRoute(text, opts = {}) {
     if (c.kind === 'run') {
       try { logLine('macro_run', { name: c.name, steps: c.steps.length }); } catch { /* best effort */ }
       // Steps the workshop knows (a protocol, a ready-made job, the queue) are done by it, and the chat gets the others.
-      const known = MAC ? c.steps.filter((x) => workshop?.knows(x)) : [];
-      if (known.length) { void (async () => { for (const x of known) { const line = await Promise.resolve(workshop.said(x)).catch(() => `“${x}” did not work.`); if (line) deliverLocal(x, line, opts); } })(); c.steps = c.steps.filter((x) => !known.includes(x)); if (!c.steps.length) return true; }
+      const known = MAC ? c.steps.filter((x) => workshop?.knows(x) || studio?.knows(x)) : [];
+      if (known.length) { void (async () => { for (const x of known) { const line = await Promise.resolve(workshop.said(x) ?? studio?.said(x)).catch(() => `“${x}” did not work.`); if (line) deliverLocal(x, line, opts); } })(); c.steps = c.steps.filter((x) => !known.includes(x)); if (!c.steps.length) return true; }
       void enqueue(macroText(c), { byVoice: !opts.textOnly, textOnly: !!opts.textOnly, note: c.watched ? `(The workflow “${c.name}”, recorded by watching him.)` : `(His voice macro “${c.name}”: these are his own saved words.)` });
       return true;
     }
@@ -1544,7 +1549,7 @@ function workDo(text, { onPhone = false } = {}) {
   const t = String(text ?? '').trim(); if (!t || t.startsWith('(') || pending.size > 0 || missions.awaitingApproval()) return null;
   if (MAC && SKIP_WORDS.test(t)) return skipAdLine(t);
   const ahead = assistant?.said(t); if (ahead) return ahead;
-  const made = MAC && config.allowActions ? workshop?.said(t, { phone: onPhone }) : null; if (made) return made.catch((x) => { logLine('workshop', { error: String(x?.message ?? x).slice(0, 160) }); return /no model|answered/.test(String(x?.message)) ? 'No model answered just now. Try again in a minute.' : `That did not work: ${clipWords(String(x?.message ?? x), 140)}`; });
+  const made = MAC && config.allowActions ? studio?.said(t, { phone: onPhone }) ?? workshop?.said(t, { phone: onPhone }) : null; if (made) return made.catch((x) => { logLine('workshop', { error: String(x?.message ?? x).slice(0, 160) }); return /no model|answered/.test(String(x?.message)) ? 'No model answered just now. Try again in a minute.' : `That did not work: ${clipWords(String(x?.message ?? x), 140)}`; });
   const up = parseUpgrade(t, { recent: upgrade.recent }); if (up) return upgradeHeard(up, onPhone);
   const out = removedLine(t); if (out) return Promise.resolve(out);
   const e = parseJarvisMail(t); if (e) return jarvisMail.run(e).catch((x) => { logLine('jarvis_mail', { error: String(x?.message ?? x).slice(0, 120) }); return 'I could not do that with my email just now.'; });
@@ -1920,8 +1925,8 @@ const interpreter = createInterpreter({
   log: (k, d) => logLine(k, d),
 });
 const mobile = createMobile({
-  eyes: phoneEyes, interp: interpreter,
-  products: { serve: (req, res, p, ok) => serveReport(req, res, p, ok, overnight.view().report?.jobs) },
+  eyes: phoneEyes, interp: interpreter, marks: () => studio?.marks() ?? { n: 0, list: [] },
+  products: { serve: async (req, res, p, ok) => await studio?.serve(req, res, p, ok) || serveReport(req, res, p, ok, overnight.view().report?.jobs) },
   health: healthLink, hey, place: (away) => presence.set(away, 'location'), home: { wanted: () => presence.away(), seen: () => presence.seen('network') }, more: { view: (a) => moreView(a), run: (a, what, text) => moreRun(a, what, text, 'phone') }, calls: { view: () => callMe.settings(), set: (m) => callMe.set(m) }, phoneLine: { view: () => phoneLine.view(), set: (m) => phoneLine.set(m), off: () => phoneLine.off(), hangUp: () => phoneLine.hangUp() },
   getConfig: () => config, setConfig: (p) => { Object.assign(config, p); saveConfig(); }, pages: { ...MOBILE_PAGES, ...CALLOUT_PAGES }, callout: { http: (...a) => callout.http(...a) },
   channel: (o) => createPhone({ ...o, runTurn: (t, ctx) => mobile.turn(ctx, () => phoneTurn(t, ctx)), minPollMs: 0, chunk: [1500, 6], wrap: (t) => wrapAppText(t, userName), echoes: false, rateIn: 240, rateOut: 480, tell: (t) => say(t, 'happy'), log: (k, d) => logLine(k, { ...d, app: true }) }),
@@ -2076,19 +2081,19 @@ function awayRoute(text, opts = {}) {
 const { load: loadCheckup, save: saveCheckup } = dataFile('checkup');
 let recentTasks = [];
 const readTasks = async () => { recentTasks = (await listTasks({ limit: 60, events: true }).catch(() => [])).map((x) => ({ ...(x.status === 'running' ? {} : { did: didLine(x) ?? failLine(x) }), text: bareText(x.instruction).replace(/\s+/g, ' ').slice(0, 120), status: x.status, source: x.source, steps: x.eventCount ?? 0, at: when(x.startedAt) })).filter((x) => x.text && !x.text.startsWith('(') && x.did !== null && isWork(x)).slice(0, 8); };
-const moreData = () => ({
+const moreData = (from = 'mac') => ({
   memory: life.memory.view(),
   calls: { ...callMe.settings(), direct: config.ringDirect === true }, line: phoneLine.view(), presence: presence.view(), ring: ringer.view(), phoneOn: mobile.view().state === 'on' && mobile.view().phones > 0, people: { via: config.sendVia ?? {}, def: config.sendDefault ?? 'imessage' }, mail: jarvisMail.view(),
-  extraCalls: [...callout.cards(), ...announce.cards()], extraConnect: [announce.guide()], recall: recall?.view(), prepared: assistant?.chief.cards(), brain: assistant?.brain.cards(), command: workshop?.cards(), instinct: MAC ? instinctLink.view() : null, job: bigJobs.view(), agents: agents.list().filter((a) => a.state === 'working' || a.state === 'waiting').slice(0, 6).map((a) => ({ title: String(a.title).slice(0, 80), waiting: a.state === 'waiting' })), overnight: overnight.view(), tasks: recentTasks, checkup: checkup.view(),
+  extraCalls: [...callout.cards(), ...announce.cards()], extraConnect: [announce.guide()], recall: recall?.view(), prepared: assistant?.chief.cards(), brain: assistant?.brain.cards(), command: workshop?.cards(), studio: studio?.cards(from), instinct: MAC ? instinctLink.view() : null, job: bigJobs.view(), agents: agents.list().filter((a) => a.state === 'working' || a.state === 'waiting').slice(0, 6).map((a) => ({ title: String(a.title).slice(0, 80), waiting: a.state === 'waiting' })), overnight: overnight.view(), tasks: recentTasks, checkup: checkup.view(),
 });
 function moreNow(area) { return moreCards(area, moreData()); }
-async function moreView(area) { return { cards: MORE.includes(area) ? moreCards(area, moreData()) : [] }; }
+async function moreView(area) { return { cards: MORE.includes(area) ? moreCards(area, moreData('phone')) : [] }; }
 /** One button of those screens. → a line for him, or null */
 async function moreRun(area, what, text = '', from = 'mac') {
-  if (!MORE.includes(area) || !offered(moreCards(area, moreData())).has(what)) return null;
+  if (!MORE.includes(area) || !offered(moreCards(area, moreData(from))).has(what)) return null;
   if (area === 'recall') return from === 'mac' ? recall?.button(what, text) ?? null : null;
   if (area === 'prepared' || area === 'brain') return assistant.button(area, what, text, from);
-  if (area === 'command') { const go = async () => workshop?.button(what, text, from) ?? null; if (from !== 'phone') return go(); void phoneAsks(go).then((line) => { if (line) mobile.note(line); }).catch(() => mobile.note('That did not work. Try again.')); return 'Working on it.'; }
+  if (area === 'command' || area === 'studio') { const go = async () => (area === 'studio' ? studio : workshop)?.button(what, text, from) ?? null; if (from !== 'phone') return go(); void phoneAsks(go).then((line) => { if (line) mobile.note(line); }).catch(() => mobile.note('That did not work. Try again.')); return 'Working on it.'; }
   const [k, id] = what.split(/:(.*)/s), c = callMe.settings().daily;
   if (k === 'an') return announce.act(id, text);
   if (k === 'co') { const [op, x] = String(id).split(/:(.*)/s); if (op === 'hang') { callout.hang(); return null; } if (op === 'off') return (await callout.off()).say; if (op === 'del') { callout.remove(x); return null; } if (op === 'words') return callout.words(x); if (op === 'setup') { if (from !== 'mac') return 'Set this up on your Mac: Dashboard, Calls, Calling out.'; void calloutSetup().catch(() => panelNote('That did not work. Try again.', true)); } return null; }
@@ -5799,9 +5804,9 @@ tools.push(...assistant.tools);
 // The desk behind the Command screen, for when he says it in words the fixed phrases do not know: the model puts them into one it does.
 if (MAC) tools.push({
   name: 'command_desk',
-  description: 'His projects, ideas, job queue, workspaces, protocols, Mac health and ready-made jobs. Pass one plain command, like: my projects · what should I work on · idea: X · my ideas · add to the queue: X · check my mac · install X · find everything about X · plan my day · translate this · turn my screen into a task · where was I · save this workspace as X · run sentinel protocol · hunt bugs in X · validate: X · find gaps in X · competitor report on X · plan a trip to X · plan my weekend · what should I watch · make a small app that X · make a small game about X. Say the answer it gives.',
+  description: 'His projects, ideas, job queue, workspaces, protocols, Mac health and ready-made jobs. Pass one plain command, like: my projects · what should I work on · idea: X · my ideas · add to the queue: X · check my mac · install X · find everything about X · plan my day · translate this · turn my screen into a task · where was I · save this workspace as X · run sentinel protocol · hunt bugs in X · validate: X · find gaps in X · competitor report on X · plan a trip to X · plan my weekend · what should I watch · make a small app that X · make a small game about X. Also: search my sources for X · alert me about X · build me an app that X · my apps · open my X app · change my X app: Y · play Jarvis Tech (or Sports, Gaming, Startups, Discovery, Science, Travel, Personal, Fiction) · next part · stop the radio · make a set of assets for X · my assets · compare my AI models · which is faster: X · my devices · turn on the X on my device · what does X say (a sensor). With his iPhone camera on: identify these components · show me the X · read this · translate this into X · remember where I put my X. Any time: where is my X. Say the answer it gives.',
   parameters: z.object({ command: z.string().max(600) }),
-  execute: async ({ command }) => (config.allowActions ? (await workshop.said(command, { phone: !!phoneGate.origin(), tool: true })) ?? 'No such command. Use your other tools.' : 'Actions are switched off.'),
+  execute: async ({ command }) => (config.allowActions ? (await (studio.said(command, { phone: !!phoneGate.origin(), tool: true }) ?? workshop.said(command, { phone: !!phoneGate.origin(), tool: true }))) ?? 'No such command. Use your other tools.' : 'Actions are switched off.'),
 });
 // The workshop (workshop.mjs): projects, ideas, the queue, triggers, workspaces, protocols and the ready-made jobs, on the Command screen.
 const runTool = (cmd, args, { timeout = 20_000, cwd } = {}) => new Promise((res) => execFile(cmd, args, { timeout, cwd, maxBuffer: 16 << 20, env: { ...process.env, PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin`, GIT_TERMINAL_PROMPT: '0', HOMEBREW_NO_AUTO_UPDATE: '1' } }, (e, out, err) => res({ ok: !e, out: String(out ?? ''), err: String(err || e?.message || '') })));
@@ -5821,6 +5826,7 @@ var workshop = createWorkshop({
   facts: () => listFacts(), addFact: (t) => addFact(t), dropFact: (id) => forgetFact(id), decisions: async () => (await life.memory.all()).filter((x) => x.kind === 'decision'), keepDecision: (t) => life.memory.save(t),
   search: async (q) => (await knowledge.search(q, { limit: 5 })).slice(0, 5), notes: async () => knowledge.list({ limit: 300 }), findFiles: async (q) => (await runTool('mdfind', ['-onlyin', HOME, '-name', q], { timeout: 6000 })).out.split('\n').filter((f) => f && !/\/(?:Library|node_modules|\.[^/]+)\//.test(f)).slice(0, 8),
   events: async (from, to) => (await calendarRead(from, to)).events ?? [], goals: () => goals.view().goals.map((g) => g.title), tasks: (n) => listTasks({ limit: n }), task: (id) => getTask(id), homePlace: () => (typeof config.homeLocation === 'string' ? config.homeLocation : config.homeLocation?.name ?? ''),
+  bridge: BRIDGE, toApp: (html, o) => studio.toApp(html, o),
   video: async (o) => readVideo({ ...o, key: (await voiceKey('gemini').catch(() => [null]))[0] }), parseSkill: (text, fallback) => ({ ...parseSkillFile(text, fallback), text, files: [] }), screenSkill, saveSkill: ({ name, description, steps }) => saveSkill({ name, description, steps }),
   points: () => restorePoints(path.join(HOME, 'Developer', 'jarvis-upgrades')), changes: () => fs.readFile(path.join(HOME, 'Developer', 'JARVIS-CHANGES.md'), 'utf8'), addJob: async (j) => { const r = await addJob(j); scheduleJobs(); return r; },
   mail: async () => (gmailThere() ? mailNames(await composioRead(mcp, 'GMAIL_FETCH_EMAILS', { query: 'in:inbox is:unread is:important newer_than:1d', max_results: 5, include_payload: false, verbose: true })) : []),
@@ -5828,7 +5834,31 @@ var workshop = createWorkshop({
   remember: async (t) => { await addCommitment(t, null, 'commitment'); menu(); }, rightClick, ghost: async () => { clipKeep(false); const line = recall?.view?.().screen?.status === 'on' ? await recall.button('smpause') : ''; return `What you copy is no longer kept.${line ? ` ${line}` : ''} Talking to me still uses the internet, so say nothing secret.`; },
   ready: () => !!config.onboarded && !onboarding && config.allowActions && [...signedIn.values()].some(Boolean), log: (k, v) => logLine(k, v), changed: () => panel(),
 });
-if (MAC) { agents.onEnd((a) => { void workshop.ended(a).catch((e) => logLine('workshop_end', { error: String(e?.message ?? e).slice(0, 160) })); }); void rightClick.there(); setInterval(() => { if (config.onboarded && !onboarding) void workshop.tick().catch(() => {}); }, 15_000).unref?.(); setInterval(() => void rightClick.look().catch(() => {}), 2000).unref?.(); setTimeout(() => void workshop.projects.all().then(() => panel(), () => {}), 20_000).unref?.(); }
+if (MAC) { agents.onEnd((a) => { void workshop.ended(a).catch((e) => logLine('workshop_end', { error: String(e?.message ?? e).slice(0, 160) })); }); void rightClick.there(); setInterval(() => { if (config.onboarded && !onboarding) { void workshop.tick().catch(() => {}); } }, 15_000).unref?.(); setInterval(() => void rightClick.look().catch(() => {}), 2000).unref?.(); setTimeout(() => void workshop.projects.all().then(() => panel(), () => {}), 20_000).unref?.(); }
+// The Studio (studio.mjs): search, radio, his apps, assets, devices, experiments and the lens.
+const playSound = (f) => { let end; const done = new Promise((r) => { end = r; }), p = execFile('/usr/bin/afplay', [f], () => { process.off('exit', stop); end(); }), stop = () => { try { p.kill(); } catch { /* it ended */ } end(); }; process.once('exit', stop); return { stop, done }; };
+/** The programme with the Mac's own voices, when Google's are used up: each turn read into a file, then joined. */
+async function macVoices(turns, f) {
+  const parts = []; for (const [i, t] of turns.entries()) { const g = `${f}.${i}.wav`; try { await new Promise((ok, no) => { const p = execFile('/usr/bin/say', [...(t.who === turns[0].who ? [] : ['-v', 'Daniel']), '-o', g, '--file-format=WAVE', '--data-format=LEI16@24000', '-f', '-'], { timeout: 60_000 }, (e) => (e ? no(e) : ok())); p.stdin.end(t.text); }); const b = await fs.readFile(g), at = b.indexOf('data', 12, 'latin1'); if (at > 0) parts.push(b.subarray(at + 8), Buffer.alloc(24000 * 2 * 0.25 | 0)); } finally { await fs.rm(g, { force: true }); } }
+  if (!parts.length) throw new Error('The Mac could not read it out.'); await fs.writeFile(f, wav(Buffer.concat(parts)));
+}
+/** The models an experiment may compare: his chat model and the helpers' own, each only once. */
+const testModels = async () => { const out = new Map(); for (const p of [parseSpec(`${config.provider}:${config.model}`), ...(config.fallbacks ?? []).map(parseSpec), ...crewNow().map((s) => s.spec)].filter(Boolean)) if (!isLiveModel(p.model) && runnableSpec(p.provider, p.model)) out.set(`${p.provider}:${p.model}`, { id: `${p.provider}:${p.model}`, name: getModel(p.model)?.name ?? p.model.split('/').at(-1) }); return [...out.values()]; };
+var studio = createStudio({
+  dir: jarvisDir, home: HOME, files: shopFile, workshop, read: createRead({ check: checkFetch }), embed: createGeminiEmbed({ getKey: brainGeminiKey }), ask: askSide, write: askSide,
+  interests: () => [...listFacts().map((f) => f.text ?? f), ...goals.view().goals.map((g) => g.title)].join('. ').slice(0, 1500), me: () => clipWords([...listFacts().map((f) => f.text ?? f), ...goals.view().goals.map((g) => `Goal: ${g.title}`)].join('. ') || 'He builds things with AI and has no coding experience.', 900),
+  tell: (x) => tellBoth({ ...x, body: x.body ?? '' }), key: async () => (await voiceKey('gemini').catch(() => [null]))[0] ?? await geminiBackupKey(), play: playSound, localVoice: macVoices,
+  personal: async () => { const ev = ((await calendarRead(Date.now(), Date.now() + 864e5).catch(() => ({}))).events ?? []).slice(0, 8).map((e) => `${e.title} ${e.start}`), g = goals.view().goals.slice(0, 5).map((x) => x.title), t = await Promise.resolve(listTasks({ limit: 6 })).then((l) => l.filter((x) => x.status === 'done').map((x) => clipWords(x.instruction, 80)), () => []); return [ev.length && `Today: ${ev.join('; ')}`, g.length && `Goals: ${g.join('; ')}`, t.length && `Done lately: ${t.join('; ')}`].filter(Boolean).join('\n'); },
+  yes: async (q) => { const v = await ask({ placeholder: q, choices: ['Yes', 'No'], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
+  picture: (prompt, shape) => pictures.raw(prompt, shape), undo: everyday.undo, project: async (name) => (await workshop.projects.find(name))?.path ?? null,
+  open: (f) => runTool('open', /^https?:/.test(f) || /\.html$/.test(f) ? ['-a', 'Google Chrome', f] : [f]).then((r) => (r.ok ? r : runTool('open', [f]))), openUrl: async (u) => { const v = await checkFetch(u); if (v.level === 'block') throw new Error(v.reason); return runTool('open', ['-a', 'Google Chrome', u]).then((r) => (r.ok ? r : runTool('open', [u]))); },
+  trash: async (f, name) => { const to = path.join(HOME, '.Trash', `${name ?? path.basename(f)} ${Date.now()}${path.extname(f)}`); await fs.rename(f, to); return to; },
+  models: testModels, askModel: async (id, text) => { const p = parseSpec(id); return (await oneShot({ ...await routeOf(p, true), system: 'Answer exactly as asked, with nothing around it.', text, impatient: true, signal: AbortSignal.timeout(60_000) })).text; },
+  box: { home: HOME, sandbox: MAC && existsSync('/usr/bin/sandbox-exec') ? '/usr/bin/sandbox-exec' : null }, page: sealPage, eyes: phoneEyes,
+  act: (words) => { logLine('device_words', { chars: words.length }); enqueue(words); }, advertise: (port) => { const p = MAC ? execFile('/usr/bin/dns-sd', ['-R', 'Jarvis', '_jarvis._tcp', 'local', String(port)], () => {}) : null, end = () => { process.off('exit', end); try { p?.kill(); } catch { /* gone */ } }; process.on('exit', end); return end; },
+  log: (k, v) => logLine(k, v), changed: () => panel(),
+});
+if (MAC) { void studio.start().catch((e) => logLine('studio', { error: String(e?.message ?? e).slice(0, 160) })); setInterval(() => { if (config.onboarded && !onboarding) void studio.tick(); }, 10 * 60_000).unref?.(); setTimeout(() => { if (config.onboarded) void studio.tick(); }, 90_000).unref?.(); }
 assistant.start({ ready: () => !!config.onboarded && !onboarding && [...signedIn.values()].some(Boolean) });
 // The timed morning briefing (brief.mjs): at briefTime, once a day, spoken unprompted as a system turn of its own (the
 // same path as a reminder's nudge, so it's spoken and shown like any reply). Weather from Open-Meteo, the calendar from

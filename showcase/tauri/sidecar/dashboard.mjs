@@ -10,7 +10,7 @@ import { moneyView } from './importdata.mjs';
 import { channelSay, quotaSay } from './sources.mjs';
 import { dayKey } from './usage.mjs';
 
-export const AREAS = ['home', 'life', 'money', 'goals', 'calls', 'people', 'connect', 'recall', 'brain', 'prepared', 'command'];
+export const AREAS = ['home', 'life', 'money', 'goals', 'calls', 'people', 'connect', 'recall', 'brain', 'prepared', 'command', 'studio'];
 const MIN = 60_000;
 const NEEDS = { home: ['calendar', 'music', 'imports'], content: ['mail', 'files', 'notes', 'channel'], life: ['imports'], money: ['imports', 'receipts'], goals: [] };
 const FRESH = { calendar: 5 * MIN, mail: 10 * MIN, music: 20_000, files: 2 * MIN, notes: 30_000, imports: MIN, channel: 30 * MIN, receipts: 60 * MIN };
@@ -128,7 +128,7 @@ export function createDashboard({ events, mail, music = spotifyNow, notes = asyn
 
 // ---- by voice
 const L = '^\\s*(?:(?:hey\\s+)?jarvis[,.]?\\s+)?(?:please\\s+)?(?:can you\\s+)?', E = '\\s*(?:please)?\\s*[.?!]?\\s*$';
-const OPEN = new RegExp(`${L}(?:show|open|bring up|go to|pull up)(?:\\s+me)?\\s+(?:my\\s+|the\\s+)?(?:(home|life|money|goals?|calls|people|brain|command|connect(?:ions?)?)\\s+(?:screen|page|dashboard|tab)|(dashboard)|(goals|habits))${E}`, 'i');
+const OPEN = new RegExp(`${L}(?:show|open|bring up|go to|pull up)(?:\\s+me)?\\s+(?:my\\s+|the\\s+)?(?:(home|life|money|goals?|calls|people|brain|command|studio|connect(?:ions?)?)\\s+(?:screen|page|dashboard|tab)|(dashboard)|(goals|habits))${E}`, 'i');
 const CLOSE = new RegExp(`${L}(?:close|hide|dismiss)\\s+(?:my\\s+|the\\s+)?dashboard${E}`, 'i');
 const SIZE = new RegExp(`${L}(?:(?:make|show|open)\\s+(?:me\\s+)?(?:my\\s+|the\\s+)?)?dashboard\\s+(?:in\\s+|as\\s+(?:a\\s+)?)?(full(?:\\s*-?\\s*(?:screen|size|window))?|big|panel|small)(?:\\s+mode)?${E}`, 'i');
 const ASK = [

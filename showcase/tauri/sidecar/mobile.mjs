@@ -76,7 +76,7 @@ const HANG_UP = /^(?:(?:ok(?:ay)?|no|yes|thanks|thank you|alright)[, ]+)*(?:good
  *   stats() -> the Stats screen; mac() / macDo(m) -> the Mac screen and its buttons; screen() -> a JPEG of the Mac's screen, or null; push: webpush.mjs's object
  *   hear(wav: Buffer) -> the words; today() -> what the Today screen shows; act(m) -> a habit ticked or a goal moved; pages: { 'path': [type, body] }
  */
-export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, push = null, rings = null, ringer = null, greet = null, products = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
+export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
   let server = null, status = { state: 'off' }, pairing = null, seq = 0, thinking = false, inbox = [], rows = 0, rev = 0, partial = '', doing = '', lastSeen = 0, open = 0, ahead = 0; // ahead: what he said while the answer before it was still being made
   const waiting = new Map(); // what he asked and has no answer yet: row -> { words, at }
   let heying = 0, turns = 0, cur = null, over = null, voice = [], voiceSeq = 0, callAt = 0, photos = 0, screenAt = 0;
@@ -285,7 +285,7 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
     if (!allowed(req)) return send(res, 403, { error: 'Not from here.' });
     const url = new URL(req.url, 'http://x'), p = url.pathname;
     // His product pages and night reports (productbuilder.mjs, nightreport.mjs). A paired phone or this Mac opens them.
-    if (products && /^\/(?:p|products|report)\//.test(p) && await products.serve(req, res, p, !!known(req) || local(String(req.headers.host).toLowerCase()) && !req.headers['x-forwarded-for'])) return;
+    if (products && /^\/(?:(?:p|products|report|app)\/|(?:radio|apps)(?:\/|$))/.test(p) && await products.serve(req, res, p, !!known(req) || local(String(req.headers.host).toLowerCase()) && !req.headers['x-forwarded-for'])) return;
     if (req.method === 'GET' && Object.hasOwn(pages, p)) return send(res, 200, pages[p][1], pages[p][0], p.startsWith('/icon') ? { 'cache-control': 'max-age=86400' } : {});
     if (!p.startsWith('/api/')) return send(res, 404, { error: 'Nothing here.' });
     // The iPhone's "Jarvis Health" shortcut (healthlink.mjs): its own key, which only ever adds health days.
@@ -361,7 +361,7 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
     // His iPhone's camera during a call (phoneeyes.mjs). Frames are held in memory only.
     if (eyes && req.method === 'POST' && p === '/api/eyes/start') { const id = eyes.start(); return id ? send(res, 200, { id }) : send(res, 409, { error: 'The camera works during a call.' }); }
     if (eyes && req.method === 'POST' && p === '/api/eyes/off') { eyes.off('button'); return send(res, 200, { ok: true }); }
-    if (eyes && req.method === 'POST' && p === '/api/eyes') { const r = eyes.frame(String(req.headers['x-eyes'] ?? ''), await body(req, EYES_MAX_BYTES)); return send(res, r.ok ? 200 : r.status, r); }
+    if (eyes && req.method === 'POST' && p === '/api/eyes') { const r = eyes.frame(String(req.headers['x-eyes'] ?? ''), await body(req, EYES_MAX_BYTES)); return send(res, r.ok ? 200 : r.status, r.ok && marks ? { ...r, marks: marks() } : r); }
     // The interpreter (interpreter.mjs).
     if (interp && p.startsWith('/api/interp/')) {
       const q = (k) => url.searchParams.get(k);

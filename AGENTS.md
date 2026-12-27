@@ -106,3 +106,14 @@ stopping the release; `latest.json` lists Linux only when its AppImage is there.
 ## The workshop (27 Dec 2026)
 `workshop.mjs` is the Command screen and its phrases: projects (`projects.mjs`), ideas, the job queue, triggers (`triggers.mjs`), saved workspaces (`snapshots.mjs`), protocols (`protocols.mjs`), Mac checks (`macdoctor.mjs`) and 38 ready-made jobs (`playbooks.mjs`). To add a ready-made job, add one `P(...)` line in `playbooks.mjs` and its words in `FILL` in `workshop.mjs`; `test/workshop.test.mjs` then checks that the button's words reach it and that everyday talk does not.
 Rules it keeps: helpers get a packed copy of a project without secrets, never the project; changes go in only after his yes; a page a helper made opens with the internet blocked (`sealPage`); a trigger made from the phone or by a model can only remind.
+
+## The Studio (27 Dec 2026)
+`studio.mjs` joins seven parts and is the Studio screen on the Mac and the iPhone. Each part is one file without knowledge of the app: `searchindex.mjs` (feeds and GitHub, his own index), `radio.mjs` (two-voice programmes from that index), `applibrary.mjs` (his small apps), `assetshop.mjs` (game and web assets), `experiments.mjs` (measured comparisons), `devicehub.mjs` (ESP32 and Raspberry Pi), `lens.mjs` (frames, reading and remembered things through the iPhone camera). `test/studio.test.mjs` runs all of it with real files, a real server and the real generated Python program.
+Rules it keeps:
+- `studio.said()` gives null at once for anything that is not its own, never a promise of null: everyday words like "turn off the lights" must reach the rest of Jarvis. Add new phrases to the list at the top of the test.
+- An app runs in a sandboxed frame without internet, files or keys. It reaches only `window.jarvis` (load, save, search, ai), checked on the Mac in `applibrary.mjs`; search and ai need his yes per app. Never add a way to run commands, open files or use his accounts.
+- Code from a model runs only in `boxed()` (Node's permission model, on the Mac also sandbox-exec: no internet, none of his files).
+- The device hub is off until he turns it on, takes the home network only, and every message is signed. A part that moves, heats, locks or switches power (and any unknown kind) asks for his yes each time. A model can't pair a device, bind a button or turn the hub on.
+- Sources are public feeds and APIs that allow it. No scraping, no paywalls. A source that fails shows its reason.
+- News parts of the radio need a source from the index or they are dropped; the fiction channel says it is invented.
+- An experiment names a winner only when the ranges don't overlap.

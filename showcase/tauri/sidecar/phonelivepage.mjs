@@ -4,7 +4,7 @@ import { LANGS } from './interpreter.mjs';
 
 const options = (sel) => Object.entries(LANGS).map(([c, n]) => `<option value="${c}"${c === sel ? ' selected' : ''}>${n}</option>`).join('');
 export const EYE_BUTTON = String.raw`<button type="button" id="call-cam" class="glass" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.500-2.500h7L17 8h3v11H4ZM12 16.500a3.200 3.200 0 100-6.400 3.200 3.200 0 000 6.400Z"/></svg><span>Camera</span></button>`;
-export const CAM_VIEW = String.raw`<div id="cam" hidden><video id="cam-video" playsinline muted autoplay></video><p id="cam-state">Camera on · Jarvis can see this</p><button type="button" id="cam-flip" class="glass">Flip camera</button></div>`;
+export const CAM_VIEW = String.raw`<div id="cam" hidden><video id="cam-video" playsinline muted autoplay></video><div id="cam-marks" aria-hidden="true"></div><p id="cam-state">Camera on · Jarvis can see this</p><button type="button" id="cam-flip" class="glass">Flip camera</button></div>`;
 export const INTERP_BUTTON = String.raw`<button id="interp-open" class="round glass" type="button" aria-label="Interpreter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500a8.500 8.500 0 100 17 8.500 8.500 0 000-17ZM3.500 12h17M12 3.500c3 3 3 14 0 17M12 3.500c-3 3-3 14 0 17"/></svg></button>`;
 export const INTERP_SCREEN = `<div id="interp" class="screen" role="dialog" aria-modal="true" aria-label="Interpreter" hidden>
   <div class="interp-top"><h2>Interpreter</h2><button type="button" id="interp-close" class="glass">Close</button></div>
@@ -49,6 +49,7 @@ header #interp-open { width: 44px; height: 44px; min-height: 48px; }
 /* ---- the camera: the picture fills the phone, everything else floats on it */
 #cam { position: absolute; inset: 0; z-index: 0; background: #000; }
 #cam video { display: block; width: 100%; height: 100%; object-fit: cover; }
+#cam-marks { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; } #cam-marks i { position: absolute; border: 2px solid #7fe0d3; border-radius: 8px; box-shadow: 0 0 0 1px rgba(5,7,10,.6); } #cam-marks i.low { border-style: dashed; border-color: #f0c36a; } #cam-marks b { position: absolute; left: -2px; top: 100%; margin-top: 4px; padding: 0 8px; border-radius: 8px; background: rgba(10,13,17,.85); color: #f3f6f8; font: 600 14px/24px -apple-system, sans-serif; white-space: nowrap; }
 #cam::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, rgba(5,7,10,.7), transparent 22%, transparent 52%, rgba(5,7,10,.82)); }
 .calling p#cam-state { position: absolute; z-index: 1; left: 16px; top: calc(62px + env(safe-area-inset-top)); right: 16px; width: max-content; max-width: calc(100% - 32px); margin: 0 auto; padding: 7px 14px; border-radius: 18px; background: rgba(10,13,17,.72); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.16); color: var(--ink); font-size: 15px; font-weight: 500; }
 #cam-state::before { content: '●'; color: #7ee2a0; margin-right: 8px; }
@@ -135,7 +136,7 @@ export const JS = String.raw`(function () {
   function openCam(want) { return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: want }, width: { ideal: 1280 }, height: { ideal: 720 } } }); }
   function show(on) { $('cam').hidden = !on; $('call-cam').setAttribute('aria-pressed', on); $('call-cam').lastElementChild.textContent = on ? 'Camera off' : 'Camera'; }
   function camOff(tell) {
-    var c = cam; if (!c) return; cam = null; clearInterval(c.timer); stopTracks(c.stream); $('cam-video').srcObject = null; show(false);
+    var c = cam; if (!c) return; cam = null; clearInterval(c.timer); stopTracks(c.stream); $('cam-video').srcObject = null; show(false); marks(null);
     if (tell !== false) api('/api/eyes/off', { method: 'POST', keepalive: true }).catch(function () { /* the Mac turns it off by itself when no frames come */ });
   }
   function camOn() {
@@ -148,6 +149,13 @@ export const JS = String.raw`(function () {
       return api('/api/eyes/start', { method: 'POST' }).then(function (r) { if (cam !== c) return; c.id = r.id; c.timer = setInterval(function () { frame(c); }, 300); });
     }).catch(function (e) { if (cam !== c) return; camOff(false); $('call-words').textContent = e && e.name === 'NotAllowedError' ? 'Allow the camera for Jarvis, then press Camera again.' : e.status ? e.message : 'The camera did not start.'; });
   }
+  // Frames around the things he asked about (lens.mjs): the Mac answers a picture with them. The video is cut to fill the screen, so the frames are cut the same way.
+  var markN = 0;
+  function marks(m) {
+    var box = $('cam-marks'), v = $('cam-video'), n = m ? m.n : 0; if (n === markN) return; markN = n; box.replaceChildren(); if (!m || !m.list.length || !v.videoWidth) return;
+    var W = box.clientWidth, H = box.clientHeight, k = Math.max(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k, dx = (W - w) / 2, dy = (H - h) / 2;
+    m.list.forEach(function (x) { var i = document.createElement('i'), b = document.createElement('b'); if (x.sure === 'low') i.className = 'low'; i.style.left = dx + x.x * w + 'px'; i.style.top = dy + x.y * h + 'px'; i.style.width = x.w * w + 'px'; i.style.height = x.h * h + 'px'; b.textContent = x.label + (x.sure === 'low' ? '?' : ''); i.append(b); box.append(i); });
+  }
   var shot = document.createElement('canvas'), small = document.createElement('canvas'); small.width = small.height = 16;
   function frame(c) {
     var v = $('cam-video'); if (cam !== c || c.busy || document.hidden || !v.videoWidth) return;
@@ -159,7 +167,7 @@ export const JS = String.raw`(function () {
     var k = Math.min(1, 768 / Math.max(v.videoWidth, v.videoHeight)); shot.width = Math.round(v.videoWidth * k); shot.height = Math.round(v.videoHeight * k); shot.getContext('2d').drawImage(v, 0, 0, shot.width, shot.height);
     shot.toBlob(function (b) {
       if (!b || cam !== c) { c.busy = false; return; }
-      api('/api/eyes', { method: 'POST', body: b, headers: { 'content-type': 'image/jpeg', 'x-eyes': c.id } }).catch(function (e) { if (cam === c && e.status === 410) camOff(false); }).then(function () { c.busy = false; });
+      api('/api/eyes', { method: 'POST', body: b, headers: { 'content-type': 'image/jpeg', 'x-eyes': c.id } }).then(function (r) { if (cam === c) marks(r.marks); }).catch(function (e) { if (cam === c && e.status === 410) camOff(false); }).then(function () { c.busy = false; });
     }, 'image/jpeg', .6);
   }
   $('call-cam').addEventListener('click', function () { if (cam) camOff(); else camOn(); });
