@@ -17,12 +17,16 @@ plain words, no jargon, and say what he has to do himself in numbered steps. Mor
 - Testing list for him: https://claude.ai/artifact/DNqRAg4VtCtwSf966caiyZ (Claude keeps it up to date).
 
 **Before you change anything**
-1. Many changes are not committed yet (that is on purpose). NEVER run `git checkout`, `git reset`, `git stash`,
-   `git clean`, `git restore` or anything else that throws away uncommitted work, and don't commit or push unless
-   Inbal asks.
-2. Make a backup of the files you will touch first:
-   `tar czf ~/Developer/jarvis-before-25-dec/codex-$(date +%d%b-%H%M).tgz <files>`.
-3. Don't work at the same time as Claude on the same files. If a file changed while you worked, stop and say so.
+1. There are two copies of this code, so Claude and Codex never edit the same files:
+   - Claude: `~/Developer/roamies-src`, branch `jarvis/integration`. The app is built from this one.
+   - Codex: `~/Developer/jarvis-codex`, branch `codex`. Codex works ONLY there. First time: `npm ci` in
+     `showcase/tauri/sidecar`. Start each job with `git pull origin jarvis/integration`.
+2. Everything is saved in git. Commit your own work in your own copy when its tests pass, with a plain message.
+   NEVER throw away work you didn't make (`git reset --hard`, `git clean`, `git checkout -- .`, `git stash`).
+3. The private repository is https://github.com/inbal5252/jarvis (in Claude's copy the remote is called `private`, in
+   Codex's copy `origin`). NEVER push to `inbal5252/Roamies`: that one is public. Codex pushes only the `codex`
+   branch; Claude reads it, merges it into `jarvis/integration` and runs all tests before Inbal rebuilds.
+4. Only one session of the same AI at a time in one copy. If a file changed while you worked, stop and say so.
 
 **After you change something**
 - Run the sidecar tests from `showcase/tauri/sidecar`: `npm test`, or a single file with
