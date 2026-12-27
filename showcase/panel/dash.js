@@ -282,6 +282,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
       c.bar ? bar(c.bar.done, c.bar.of, c.title) : null, c.bar?.text ? el('p', { className: 'd-sub', textContent: c.bar.text }) : null,
       c.choice?.show ? el('p', { className: 'd-none', textContent: c.choice.label }) : null, c.choice ? el('div', { className: 'd-seg', role: 'group', 'aria-label': c.choice.label ?? c.title }, c.choice.options.map((o) => button(o.label, () => go(o.do), { k: `m:${o.do}`, pressed: !!o.on }))) : null,
       c.switches ? el('ul', { className: 'd-list' }, c.switches.map((x) => el('li', { className: 'd-item' }, el('span', { className: 'd-main' }, el('span', { textContent: x.label }), el('small', { textContent: x.sub })), sw(x.on, x.label, () => go(x.do), `m:${x.do}`)))) : null,
+      c.map && window.BrainMap ? window.BrainMap.view(c.map, (t) => fill(t)) : null,
       c.add?.first ? box(c.add) : null, c.lines?.length ? list(c.lines, c.title) : null,
       c.groups ? el('div', { className: `d-groups${c.columns ? ' columns' : ''}` }, c.groups.map((g) => el('section', {}, el('h3', {}, g.face ? el('span', { className: 'd-face', 'aria-hidden': 'true', textContent: g.face }) : null, g.name), list(g.lines, g.name)))) : null,
       c.talk?.length ? el('ul', { className: 'd-talk' }, c.talk.map((m) => el('li', { className: m.me ? 'me' : '', dir: 'auto', textContent: m.text }))) : null,
@@ -289,9 +290,9 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
       c.buttons?.length ? el('div', { className: 'd-row' }, c.buttons.map((b) => button(b.label, () => go(b.do), { k: `m:${b.do}`, cls: b.stop ? 'd-stop' : c.tone === 'lit' && !b.plain ? 'main' : '' }))) : null,
       c.add && !c.add.first ? box(c.add) : null,
     ].filter(Boolean), { cls: `${c.tone ?? ''}${c === lead ? ' d-first' : ''}${c.columns ? ' wide' : ''}`, head: c.aside ? el('span', { className: 'd-aside', textContent: c.aside }) : null });
-    const cards = d.more?.cards ?? [], main = cards.filter((c) => c.zone !== 'side' && !c.columns), side = cards.filter((c) => c.zone === 'side' && !c.columns);
+    const every = d.more?.cards ?? [], cards = every.filter((c) => !c.map), main = cards.filter((c) => c.zone !== 'side' && !c.columns), side = cards.filter((c) => c.zone === 'side' && !c.columns);
     const turns = [...Array(Math.max(main.length, side.length))].flatMap((_, i) => [main[i], side[i]]).filter(Boolean);
-    const out = desk([...turns, ...cards.filter((c) => c.columns)].map(draw)); if (d.area === 'connect' || d.area === 'brain') out.classList.add('pairs');
+    const out = desk([...every.filter((c) => c.map), ...turns, ...cards.filter((c) => c.columns)].map(draw)); if (d.area === 'connect' || d.area === 'brain') out.classList.add('pairs');
     return [out];
   }
   const SCREENS = { home, life, money: moneyPage, goals: goalsPage, calls: more, people: more, recall: more, brain: more, command: more, studio: more, connect: more };

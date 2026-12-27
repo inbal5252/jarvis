@@ -135,3 +135,8 @@ Rules it keeps:
 - Obscura (`sidecar/obscura.mjs`): a second engine for the same `web_page` code in `chromedirect.mjs`, so every safety check and question is shared. Never start it with `--allow-private-network` or `--stealth`. After a press or typing, a failed job is never repeated in the other browser by itself. `fetch-obscura.sh` pins the version and its checksum.
 - Jarvis does not change his own code (Inbal's decision). `selfchange.mjs` only answers; `safety.mjs` blocks writing to `~/Developer/roamies-src` and `jarvis-codex`. Don't bring the upgrade feature back. "Update Jarvis" (installing what Claude pushed) stays.
 - An open conversation always shows in the light at the top with a Stop (`withLine` in `sidekick.mjs`), and one started in hand mode ends with it.
+
+## Mac from the phone, mail finds, clap scene, map (27 Dec 2026, night)
+- `sidecar/macpad.mjs` (rules) + `mobilepad.mjs` (page, `/pad.js`) + `/api/pad`: only a paired phone, only with `config.mobileControl` (its own switch), never with a private window in front or a locked Mac. Orders come from a fixed list; what he types is never logged. No model tool may reach it.
+- `mailfinds.mjs`: who waits, packages, subscriptions. Fixed code, no model, read only. `wakescene.mjs`: only music and a saved workspace may run by themselves after a clap. `brainmap.mjs` + `panel/brainmap.js`: the map keeps one canvas between redraws.
+- `draw.mjs`: `tidyFlow` reads `rules`/`edges` as links; `resolveTargets` leaves out a mark whose words are not on the screen instead of refusing the whole explanation.

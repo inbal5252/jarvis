@@ -930,6 +930,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
         try {
           if (!look || sg.after) look = lookups(spec, sg.after);
           seg = await resolveTargets(beats.slice(sg.from, sg.to), look);
+          if (seg.missed) notes.push(`Not marked, because these words are not on the screen: ${seg.missed.map((x) => `"${x}"`).join(', ')}.`);
           // Typing needs the original place (its words or id) to act on; resolveTargets keeps it.
           seg.forEach((b, j) => b.marks.forEach((m, n) => { if (m.at) m.at.src = beats[sg.from + j].marks[m.from ?? n]?.at; }));
           await prepare(seg, t, notes);

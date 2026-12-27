@@ -519,3 +519,7 @@
 .in-card .d-hands { display: none; }
 /* Scrolled: what goes up under the header fades out instead of being cut through the middle of a word. */
 .frame.glass .body .pane.up, .frame.glass.native.railed:not(.in-settings) .body .pane.up { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px); mask-image: linear-gradient(to bottom, transparent 0, #000 32px); }
+
+/* The map on the Brain screen (brainmap.js). */
+.d-map { display: grid; gap: 8px; min-width: 0; } .d-map canvas { display: block; width: 100%; height: clamp(320px, 52vh, 560px); touch-action: none; cursor: grab; } .d-map canvas:active { cursor: grabbing; }
+.d-map .d-row { justify-content: center; } .d-map .d-btn[aria-pressed=true] { color: var(--accent-hi); box-shadow: inset 0 0 0 1px var(--accent); } .d-map p { margin: 0; min-height: 24px; text-align: center; overflow-wrap: anywhere; }

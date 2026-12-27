@@ -930,6 +930,8 @@
       el('div', { className: 'actions' }, go(m.phones ? 'Pair another phone' : 'New code', 'code'), m.phones ? go('Forget phones', 'forget') : null, go('Turn off', 'off')),
       p(m.screen ? 'Your phone can show this screen, live while I work for you. It never shows while a password manager is in front.' : 'Your phone can’t see this screen. Allow it to watch what I do here, live.'),
       el('div', { className: 'actions' }, go(m.screen ? 'Stop showing my screen' : 'Let my phone see this screen', 'screen')),
+      p(m.control ? 'Your phone can move the mouse and type here: in the app, Mac, Control my Mac.' : 'Your phone can also be the trackpad and keyboard for this Mac. Only a paired phone can, and never while a password manager is in front.'),
+      el('div', { className: 'actions' }, go(m.control ? 'Stop controlling this Mac' : 'Let my phone control this Mac', 'control')),
       p(m.hey?.made ? `“Hey Jarvis” is made.${m.hey.at ? ' Last used ' + new Date(m.hey.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : ' It has not been used yet.'} First press it once in Shortcuts on your iPhone: type the code from here (press Pair another phone) and allow the microphone. Then: Settings, Accessibility, Vocal Shortcuts, Add Action, choose the shortcut Hey Jarvis, and say “Hey Jarvis” three times. After that the two words open me, and I answer in my own voice. The iPhone has to be unlocked.` : 'Say “Hey Jarvis” to your iPhone, without Siri, and I answer in my own voice.'),
       el('div', { className: 'actions' }, go(m.hey?.made ? 'Make it again' : 'Make “Hey Jarvis”', 'hey'), m.hey?.made ? go('Turn off Hey Jarvis', 'heyoff') : null),
     ] : m.state === 'no_tailscale' ? [
@@ -1315,6 +1317,7 @@
         state.proactive ? proactiveRow() : null,
         state.brief ? toggle('Morning briefing', 'Start each day with what’s due.', state.brief.on, () => act('morningbrief'), 'morningbrief') : null,
         state.brief?.on ? briefTimeRow() : null,
+        state.brief?.unlock != null ? toggle('Welcome me at the first unlock', `Once a day, when you first unlock this Mac: every screen opens and you get your briefing.${state.brief.scene ? ` After it, and after two claps, I ${state.brief.scene}.` : ' Say “when I clap, play music” to add to it.'}`, state.brief.unlock, () => act('unlockhello'), 'unlockhello') : null,
         state.brief?.wrap ? toggle('Evening wrap-up', 'What got done, tomorrow, and what is due, once in the evening.', state.brief.wrap.on, () => act('wrapup'), 'wrapup') : null,
         state.brief?.wrap?.on ? wrapTimeRow() : null,
         state.everyday ? toggle('Weekly review', 'Sundays at 10:00: a notification, then ask “how was my week”.', state.everyday.week, () => act('weekauto'), 'weekauto') : null,

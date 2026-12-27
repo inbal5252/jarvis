@@ -509,3 +509,15 @@ console.log('shape radius tests: passed');
     }
   }
 }
+
+// ---- 27 December: two diagrams refused in a row (links under another name), then "explain each step" refused for pointing at words of its own
+{
+  const flow = (x) => DrawArgs.parse({ beats: [{ say: 'x', marks: [{ kind: 'flow', nodes: [{ id: 'n1', text: 'A' }, { id: 'n2', text: 'B' }, { id: 'n3', text: 'C' }], ...x }] }] });
+  for (const x of [{ rules: [{ from: 'n1', to: 'n2', label: 'process' }] }, { edges: [['n1', 'n2']] }, { connections: [{ source: 'n1', target: 'n2' }] }, {}]) assert.deepEqual(checkDraw(flow(x)), [], JSON.stringify(x));
+  assert.equal(flow({}).beats[0].marks[0].links.length, 2, 'no links: in the order of the nodes'); assert.equal(flow({ rules: [{ from: 'n1', to: 'n3', label: 'x' }] }).beats[0].marks[0].links[0].label, 'x');
+  assert.match(checkDraw(flow({ links: [{ from: 'n1', to: 'zz' }] }))[0], /no node has the id/);
+  const look = { text: async (t) => { if (t === 'Save') return { bounds: [1, 2, 30, 20], text: 'Save' }; throw new Error(`No button, label or heading reads "${t}". Use the exact words`); } }, at = (t, x = {}) => ({ say: 'step', marks: [{ kind: 'point', at: { text: t } }], ...x });
+  const o = await resolveTargets([at('Source Code Text'), at('Save')], look); assert.deepEqual([o.length, o[0].marks.length, o[1].marks.length, o.missed], [2, 0, 1, ['Source Code Text']]);
+  assert.equal((await resolveTargets([at('x1'), at('x2')], look)).length, 2, 'the explanation is still said'); await assert.rejects(resolveTargets([at('x1')], look), /No button/); await assert.rejects(resolveTargets([at('Save'), at('x1', { wait: 'click' })], look), /No button/);
+  console.log('draw repair tests: passed');
+}

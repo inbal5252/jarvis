@@ -148,6 +148,16 @@ function fixShapes(m) {
   }
   return out;
 }
+// A flow whose links came under another name (Gemini Live wrote "rules", 27 December: two diagrams refused in a row), as [from, to] pairs, or not at all:
+// the first is read as links, the last as the order its nodes are in. A refused diagram is a spoken "let me try again" for him.
+function tidyFlow(m) {
+  const ends = (l) => (Array.isArray(l) ? { from: l[0], to: l[1], ...(l[2] ? { label: String(l[2]) } : {}) } : isObj(l) ? { ...l, from: l.from ?? l.source ?? l.a, to: l.to ?? l.target ?? l.b } : null);
+  const named = ['links', 'rules', 'edges', 'connections', 'arrows', 'relations'].map((k) => unjson(m[k])).find((v) => Array.isArray(v) && v.length);
+  let links = (named ?? []).map(ends).filter((l) => l && l.from != null && l.to != null).map((l) => ({ ...l, from: String(l.from), to: String(l.to), ...(typeof l.label === 'string' ? { label: l.label.slice(0, 30) } : {}) }));
+  const nodes = Array.isArray(m.nodes) ? m.nodes.filter(isObj) : [];
+  if (!links.length && nodes.length > 1 && nodes.every((n) => n.id)) links = nodes.slice(1).map((n, i) => ({ from: String(nodes[i].id), to: String(n.id) }));
+  return links.length ? { ...m, links } : m;
+}
 function tidyMark(m) {
   // A bare string is a kind on its own ("check"): some models send that.
   if (typeof m === 'string' && m.trim()) return { kind: m.trim() };
@@ -157,6 +167,7 @@ function tidyMark(m) {
   // An empty field (text: "") is one left out, not a mistake to send back.
   if (Object.values(m).includes('')) m = Object.fromEntries(Object.entries(m).filter(([, v]) => v !== ''));
   m = fixShapes(m);
+  if (m.kind === 'flow' || (!m.kind && Array.isArray(m.nodes))) m = tidyFlow(m);
   if (m.kind === 'button' && !m.text && typeof m.label === 'string') return { ...m, text: m.label };
   if (m.kind === 'card' && !m.text && !m.heading && typeof m.title === 'string') return { ...m, heading: m.title };
   return m;
@@ -424,8 +435,9 @@ export async function resolveTarget(t, look, r) {
 
 /** The beats with every place resolved to the screen. Paths (trace, line…) map each screenshot pixel. Cards and actions
  *  keep their content; ties and fields are resolved too. Throws the first problem, naming the mark. */
+const POINTS = new Set(['point', 'target', 'hover', 'ring', 'frame', 'underline', 'highlight', 'spotlight', 'circle', 'num', 'label']);
 export async function resolveTargets(beats, look) {
-  const out = [];
+  const out = [], missed = [];
   for (const [i, b] of beats.entries()) {
     // A beat's marks are found together, so the helper fits their boxes in one go; their order stays.
     const found = await Promise.all(b.marks.map(async (m, j) => {
@@ -456,10 +468,17 @@ export async function resolveTargets(beats, look) {
         if (m.kind === 'math') o.steps = m.steps.map((s) => ({ ...s, tree: parseTex(s.tex) }));
         if (m.kind === 'quiz') o.questions = m.questions.map((q) => ({ ...q, right: q.options.map(sameText).indexOf(sameText(q.answer)) }));
         return [o];
-      } catch (e) { throw new Error(`${where}: ${e?.message ?? e}`); }
+      } catch (e) {
+        // Words that are not on the screen: what he says still helps, so it goes on without that one mark (27 December: "explain each step" was refused twice
+        // because he pointed at words of his own). A step that waits for a click needs its mark.
+        if (m.at?.text != null && b.say && !b.wait && POINTS.has(m.kind) && /^(?:No button, label|"[^]*" isn't on screen)/.test(String(e?.message))) { missed.push({ where, text: m.at.text, error: `${where}: ${e.message}` }); return []; }
+        throw new Error(`${where}: ${e?.message ?? e}`);
+      }
     }));
     out.push({ say: b.say, wait: b.wait ?? null, marks: found.flat().slice(0, LIMITS.marks) });
   }
+  if (missed.length && out.length < 2 && out.every((b) => !b.marks.length)) throw new Error(missed[0].error); // one place, and it is not there: say so. An explanation of several steps is still said, with its captions
+  if (missed.length) out.missed = missed.map((x) => x.text);
   return out;
 }
 

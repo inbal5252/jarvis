@@ -10,6 +10,7 @@
 //  - A call: his words are written down (createHearing), and the answer comes back in Jarvis's own voice while it is being made (turn(), /api/voice).
 //  - The Mac page's buttons are a fixed list (macDo). His screen can be seen only after he allowed it on the Mac itself.
 // Not possible this way: ringing the phone, or a real phone number (that needs a paid number).
+import { PAD_OFF } from './macpad.mjs';
 import crypto from 'node:crypto';
 import { HEY_END, HEY_PATH, HEY_WAIT, HEY_OPEN } from './hey.mjs';
 import { execFile } from 'node:child_process';
@@ -76,7 +77,7 @@ const HANG_UP = /^(?:(?:ok(?:ay)?|no|yes|thanks|thank you|alright)[, ]+)*(?:good
  *   stats() -> the Stats screen; mac() / macDo(m) -> the Mac screen and its buttons; screen() -> a JPEG of the Mac's screen, or null; push: webpush.mjs's object
  *   hear(wav: Buffer) -> the words; today() -> what the Today screen shows; act(m) -> a habit ticked or a goal moved; pages: { 'path': [type, body] }
  */
-export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
+export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, pad = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
   let server = null, status = { state: 'off' }, pairing = null, seq = 0, thinking = false, inbox = [], rows = 0, rev = 0, partial = '', doing = '', lastSeen = 0, open = 0, ahead = 0; // ahead: what he said while the answer before it was still being made
   const waiting = new Map(); // what he asked and has no answer yet: row -> { words, at }
   let heying = 0, turns = 0, cur = null, over = null, voice = [], voiceSeq = 0, callAt = 0, photos = 0, screenAt = 0;
@@ -391,6 +392,8 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
       if (now() - screenAt < 400) return send(res, 429, { error: 'One moment.' });
       screenAt = now(); const r = await screen({ live: url.searchParams.get('live') === '1' }); return r?.jpg ? send(res, 200, r.jpg, 'image/jpeg') : send(res, 409, { error: r?.say ?? 'I could not take a picture of the screen.' });
     }
+    // His finger and his iPhone's keyboard on this Mac (macpad.mjs). A switch of its own: seeing the screen does not allow this.
+    if (p === '/api/pad' && req.method === 'POST') { const o = await json(req); if (o?.off === true) { pad?.stop(); return send(res, 200, { ok: true }); } if (cfg().mobileControl !== true || !pad) { pad?.stop(); return send(res, 403, { error: PAD_OFF }); } return send(res, 200, await pad.take(o?.list)); }
     // The same screen as live video, for as long as this request stays open.
     if (p === '/api/live' && req.method === 'GET') {
       if (cfg().mobileScreen !== true) return send(res, 403, { error: 'Allow it once on your Mac: Jarvis, Settings, General, Your iPhone, Let my phone see this screen.' });
@@ -465,7 +468,7 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
     start, stop, code, listen, attach, onLine, hangUpLine, turn, talk, give, tell, note, wake, here, calling, decide: decideAlone, notify: (x) => (push ? notify(x) : Promise.resolve(0)),
     forget() { eyes?.off('forgotten'); void interp?.off('forgotten'); setConfig({ mobilePhones: [] }); messages.length = 0; voice = []; pictures.clear(); pairing = null; log('mobile', { event: 'forgotten' }); changed(); wake(); },
     url: () => (cfg().mobileHost ? `https://${cfg().mobileHost}${(cfg().mobileHttps ?? 443) === 443 ? '' : `:${cfg().mobileHttps}`}/` : null),
-    view() { const p = pairing && now() < pairing.until ? pairing : null; return { ...status, url: status.state === 'on' ? this.url() : null, phones: phones().length, screen: cfg().mobileScreen === true, notified: phones().filter((x) => x.push).length, code: p?.code ?? null, codeUntil: p?.until ?? null }; },
+    view() { const p = pairing && now() < pairing.until ? pairing : null; return { ...status, url: status.state === 'on' ? this.url() : null, phones: phones().length, screen: cfg().mobileScreen === true, control: cfg().mobileControl === true, notified: phones().filter((x) => x.push).length, code: p?.code ?? null, codeUntil: p?.until ?? null }; },
     get port() { return port; },
   };
 }

@@ -1,8 +1,8 @@
 // roamies-pointer: the real mouse for hand mode (panel/hand.js, sidecar/handmac.mjs). One JSON order per line on stdin, until stdin closes.
 //   {"m":"move","x":10,"y":20}   {"m":"down",...} {"m":"up",...}   {"m":"click",...,"n":2}   {"m":"right",...}   points from the main screen's top left
-//   {"m":"scroll","dy":12}   {"m":"key","k":"c","mods":["cmd"]}   {"m":"media","k":"play"}   {"m":"volume","v":40}   {"m":"front"}
+//   {"m":"scroll","dy":12}   {"m":"key","k":"c","mods":["cmd"]}   {"m":"media","k":"play"}   {"m":"volume","v":40}   {"m":"front"}   {"m":"type","t":"hello"}
 // Says {"ready":true,"trusted":bool,"volume":n} once, and {"his":true} when he takes the trackpad himself: the hand then waits a moment.
-// Only his own hand in hand mode sends orders here; no model tool does.
+// Only his own hand in hand mode, or his finger on his paired iPhone (sidecar/macpad.mjs), sends orders here; no model tool does.
 import AppKit
 import ApplicationServices
 import Foundation
@@ -34,7 +34,7 @@ func hisTurn() -> Bool {
         posted = now
         target = nil
         waitUntil = Date().addingTimeInterval(1.2)
-        say(["his": true])
+        say(["his": true, "x": Double(now.x), "y": Double(now.y)])
     }
     return Date() < waitUntil
 }
@@ -48,7 +48,7 @@ func glide() {
 
 let KEYS: [String: CGKeyCode] = [
     "a": 0, "c": 8, "v": 9, "z": 6, "t": 17, "3": 20, "+": 24, "-": 27, "return": 36, "tab": 48, "escape": 53,
-    "left": 123, "right": 124, "down": 125, "up": 126,
+    "delete": 51, "space": 49, "left": 123, "right": 124, "down": 125, "up": 126,
 ]
 func key(_ name: String, _ mods: [String]) {
     guard let code = KEYS[name] else { return }
@@ -62,6 +62,20 @@ func key(_ name: String, _ mods: [String]) {
         e?.flags = flags
         e?.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.02)
+    }
+}
+/// What he types on his iPhone, letter by letter, in any language, into whatever has the keyboard here.
+func typeText(_ text: String) {
+    for ch in text {
+        if ch == "\n" { key("return", []); continue }
+        let units = Array(String(ch).utf16)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+            e?.flags = []
+            e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            e?.post(tap: .cghidEventTap)
+        }
+        Thread.sleep(forTimeInterval: 0.004)
     }
 }
 /// The keys on the top row: play, next song, brightness. The numbers are Apple's (IOKit, ev_keymap.h).
@@ -119,6 +133,8 @@ func handle(_ o: [String: Any]) {
         CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
     case "key":
         key(o["k"] as? String ?? "", o["mods"] as? [String] ?? [])
+    case "type":
+        typeText(String((o["t"] as? String ?? "").prefix(1000)))
     case "media":
         media(o["k"] as? String ?? "")
     case "volume":
@@ -146,5 +162,6 @@ DispatchQueue.global(qos: .userInteractive).async {
         exit(0)
     }
 }
-say(["ready": true, "trusted": AXIsProcessTrusted(), "volume": Int(script("output volume of (get volume settings)")?.int32Value ?? 50)])
+let screen = CGDisplayBounds(CGMainDisplayID())
+say(["ready": true, "trusted": AXIsProcessTrusted(), "x": Double(at.x), "y": Double(at.y), "w": Double(screen.width), "h": Double(screen.height), "volume": Int(script("output volume of (get volume settings)")?.int32Value ?? 50)])
 RunLoop.main.run()

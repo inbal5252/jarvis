@@ -16,9 +16,9 @@ const NOTES = `function run() {
 }`;
 
 /** One to one iMessage chats of the last three days (never group chats), oldest first inside each. Read only. */
-export async function recentChats({ skip = [], exec = runInput, platform = process.platform, home = process.env.HOME, now = Date.now } = {}) {
+export async function recentChats({ skip = [], days = 3, exec = runInput, platform = process.platform, home = process.env.HOME, now = Date.now } = {}) {
   if (platform !== 'darwin') return [];
-  const since = (Math.floor(now() / 1000) - 3 * 86400 - 978307200) * 1e9;
+  const since = (Math.floor(now() / 1000) - days * 86400 - 978307200) * 1e9;
   const sql = `SELECT c.chat_identifier AS a, m.text AS text, hex(m.attributedBody) AS ab, m.is_from_me AS me, m.date AS d FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id WHERE c.style = 45 AND m.date > ${since} AND (m.text IS NOT NULL OR m.attributedBody IS NOT NULL) ORDER BY m.date DESC LIMIT 300;`;
   const r = await exec('sqlite3', ['-readonly', '-json', `${home}/Library/Messages/chat.db`], sql, 15_000);
   if (r.code !== 0) throw new Error('Messages could not be read');

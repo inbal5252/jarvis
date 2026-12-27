@@ -26,6 +26,7 @@ export const SCRIPT = `function run(argv) {
       S = $.CNContactStore.alloc.init; var got = null;
       if (what === 'me') { var m = S.unifiedMeContactWithKeysToFetchError($(FULL), $()); got = m.isNil() ? [] : [card(m)]; }
       if (what === 'find') got = each(matching($.CNContact.predicateForContactsMatchingName($(q)), FULL), ${MAX_MATCHES + 1}, card);
+      if (what === 'who') got = each(matching(q.indexOf('@') > 0 ? $.CNContact.predicateForContactsMatchingEmailAddress($(q)) : $.CNContact.predicateForContactsMatchingPhoneNumber($.CNPhoneNumber.phoneNumberWithStringValue($(q))), NAME), 1, function (c) { return { name: nameOf(c) }; });
       if (what === 'names') got = everybody().map(function (n) { return { name: n }; });
       if (got) return JSON.stringify(got);
     }
@@ -78,7 +79,7 @@ export function closest(said, names, { max = 3, least = 0.75 } = {}) {
 /** The same book, remembering each name for ten minutes: asking Contacts takes one to four seconds, and one message asks two or three times. */
 export function rememberContacts(book, { ms = 10 * 60_000, now = Date.now } = {}) {
   const got = new Map();
-  return { me: () => book.me(), status: () => book.status?.() ?? Promise.resolve(null), async find(q) { const k = String(q ?? '').trim().toLowerCase(), had = got.get(k); if (had && now() - had.at < ms) return had.r; const r = await book.find(q); if (r?.ok && r.matches?.length) { got.set(k, { at: now(), r }); if (got.size > 60) got.delete(got.keys().next().value); } return r; } };
+  return { me: () => book.me(), whose: async (a) => { const k = `whose ${a}`, had = got.get(k); if (had && now() - had.at < ms * 6) return had.r; const r = await book.whose?.(a) ?? null; got.set(k, { at: now(), r }); return r; }, status: () => book.status?.() ?? Promise.resolve(null), async find(q) { const k = String(q ?? '').trim().toLowerCase(), had = got.get(k); if (had && now() - had.at < ms) return had.r; const r = await book.find(q); if (r?.ok && r.matches?.length) { got.set(k, { at: now(), r }); if (got.size > 60) got.delete(got.keys().next().value); } return r; } };
 }
 /** createContacts({ exec, platform }) -> { find(query), me() }. Both resolve to { ok, ... } and never throw. */
 export function createContacts({ exec = runInput, platform = process.platform, now = Date.now } = {}) {
@@ -114,6 +115,8 @@ export function createContacts({ exec = runInput, platform = process.platform, n
     },
     /** May the address book be read without the Contacts app? 3 yes, 2 he said no, 0 never asked, null unknown. Opens nothing. */
     async status() { if (platform !== 'darwin') return null; const p = parse(await run('status')); return p.ok && p.people[0] ? Number(p.people[0].name) : null; },
+    /** Whose number or address is this? → the saved name or null. Only from the address book itself; the Contacts app is never opened for it. */
+    async whose(address) { if (platform !== 'darwin' || !/^\+?[\d ()-]{6,20}$|^[^\s@]+@[^\s@]+$/.test(String(address ?? ''))) return null; const p = parse(await run('who', String(address), 'store')); return p.ok ? p.people[0]?.name ?? null : null; },
     async me() {
       if (platform !== 'darwin') return { ok: false, reason: 'Contacts needs a Mac; this computer is not one.' };
       const p = parse(await runRetry('me', ''));

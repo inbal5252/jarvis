@@ -134,3 +134,9 @@ test('the phone app fills the screen and stays in place', async () => {
   const { PAGES } = await import('../mobilepage.mjs'), read = (p) => { const x = PAGES[p]; return String(typeof x === 'string' ? x : x.body ?? x[1]); }, css = read('/app.css'), js = read('/app.js');
   assert.match(css, /min-height: calc\(100% \+ env\(safe-area-inset-top\)\)/); assert.match(css, /html\.short \{ --sb: 0px; \}/); assert.equal(css.match(/env\(safe-area-inset-bottom\)/g).length, 1); assert.match(js, /touchmove[\s\S]{0,400}passive: false/);
 });
+
+test('controlling the Mac: a paired phone, its own switch, and the page is there', async (t) => {
+  const r = await rig(); t.after(() => r.m.stop()); await r.m.start(); const send = (cookie, headers) => r.call('/api/pad', { method: 'POST', cookie, headers, body: JSON.stringify({ list: [{ m: 'click' }] }) });
+  assert.equal((await send()).status, 401); const cookie = await r.pair(); r.config.mobileScreen = true; const no = await send(cookie); assert.equal(no.status, 403); assert.match(no.json.error, /Let my phone control this Mac/); assert.equal(r.m.view().control, false);
+  assert.notEqual((await send(cookie, { 'x-jarvis': '' })).status, 200); assert.match(PAGES['/'][1], /id="pad"/); new Function(PAGES['/pad.js'][1]);
+});
