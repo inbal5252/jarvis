@@ -368,6 +368,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const md = await config.model(sub ? { spec: sub.spec, slot: sub.slot, ...(mission ? { noTurn: true } : {}) } : modelName ? String(modelName) : mission ? { noTurn: true } : undefined); // a model they named for it, else the usual
     // What they said this turn, verbatim (sidekick.mjs); a scheduled run belongs to no turn.
     // A mission agent belongs to no turn either: it must never see what the user said.
+    if (scheduled && !mission) { const no = config.ownStart?.(); if (no) throw new Error(no); } // how many he may start on his own in a day (helperlimit.mjs)
     const words = scheduled || mission ? '' : String(config.userWords?.() ?? '').trim();
     const own = md.provider === 'local' && !isHosted(md.baseUrl), cap = own ? LIMITS.local : LIMITS.running, busy = running().length;
     if (busy >= cap) throw new Error(`${busy} agent${busy === 1 ? ' is' : 's are'} already working, and ${cap} at once is the most${own ? ' on a local model' : ''}. Tell ${userName}: they can stop one (or wait for one to finish) and ask again.`);

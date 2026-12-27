@@ -23,6 +23,7 @@ import { WHERE_PATH } from './whereabouts.mjs';
 import { askText, cleanReply } from './phone.mjs';
 import { redactSensitive } from './sensitive.mjs';
 import { readSubscription } from './webpush.mjs';
+import { LENS_MAX, parseAsk } from './arlens.mjs';
 import { asksCamera, CAMERA_LINE, EYES_MAX_BYTES, LOOK_SAY, wantsLook } from './phoneeyes.mjs';
 import { LANGS, MAX_CHUNK, parseInterpret, remindWords } from './interpreter.mjs';
 
@@ -77,7 +78,7 @@ const HANG_UP = /^(?:(?:ok(?:ay)?|no|yes|thanks|thank you|alright)[, ]+)*(?:good
  *   stats() -> the Stats screen; mac() / macDo(m) -> the Mac screen and its buttons; screen() -> a JPEG of the Mac's screen, or null; push: webpush.mjs's object
  *   hear(wav: Buffer) -> the words; today() -> what the Today screen shows; act(m) -> a habit ticked or a goal moved; pages: { 'path': [type, body] }
  */
-export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, pad = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
+export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, pad = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, arlens = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
   let server = null, status = { state: 'off' }, pairing = null, seq = 0, thinking = false, inbox = [], rows = 0, rev = 0, partial = '', doing = '', lastSeen = 0, open = 0, ahead = 0; // ahead: what he said while the answer before it was still being made
   const waiting = new Map(); // what he asked and has no answer yet: row -> { words, at }
   let heying = 0, turns = 0, cur = null, over = null, voice = [], voiceSeq = 0, callAt = 0, photos = 0, screenAt = 0;
@@ -363,6 +364,16 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
     if (eyes && req.method === 'POST' && p === '/api/eyes/start') { const id = eyes.start(); return id ? send(res, 200, { id }) : send(res, 409, { error: 'The camera works during a call.' }); }
     if (eyes && req.method === 'POST' && p === '/api/eyes/off') { eyes.off('button'); return send(res, 200, { ok: true }); }
     if (eyes && req.method === 'POST' && p === '/api/eyes') { const r = eyes.frame(String(req.headers['x-eyes'] ?? ''), await body(req, EYES_MAX_BYTES)); return send(res, r.ok ? 200 : r.status, r.ok && marks ? { ...r, marks: marks() } : r); }
+    // The AR camera (arlens.mjs): one picture with his question. His spoken question is only written down here: it is not a turn of the chat.
+    if (arlens && req.method === 'POST' && p === '/api/lens/hear') { while (heard.length && now() - heard[0] > 36e5) heard.shift(); if (heard.length >= HEAR_PER_HOUR) return send(res, 429, { error: 'That is a lot of talking for one hour. Type instead for a while.' }); const wav = await body(req, MAX_AUDIO); if (wav.length < 3000 || wav.toString('latin1', 0, 4) !== 'RIFF') return send(res, 400, { error: 'I heard nothing.' }); heard.push(now()); const t = await Promise.resolve(hear(wav)).then((x) => String(x ?? '').trim(), () => null); return t === null ? send(res, 502, { error: 'I could not make out the words. Try again, or type it.' }) : send(res, 200, { text: t }); }
+    if (arlens && req.method === 'POST' && p === '/api/lens/forget') { arlens.forget(); return send(res, 200, { ok: true }); }
+    if (arlens && req.method === 'POST' && p === '/api/lens') {
+      const jpg = await body(req, LENS_MAX); if (jpg.length < 500 || jpg[0] !== 0xff || jpg[1] !== 0xd8) return send(res, 400, { error: 'That is not a picture I can read.' });
+      let o = null; try { o = JSON.parse(decodeURIComponent(String(req.headers['x-text'] ?? ''))); } catch { /* not ours */ } if (!o || typeof o !== 'object') return send(res, 400, { error: 'I did not get your question. Ask again.' });
+      const c = o.do === 'said' ? parseAsk(o.q, { guiding: !!o.step }) : ['ask', 'all', 'find', 'guide', 'check', 'keep'].includes(o.do) ? { do: o.do, q: o.q } : null; if (!c) return send(res, 400, { error: 'I did not get your question. Ask again.' });
+      if (['clear', 'next', 'back', 'repeat', 'end'].includes(c.do)) return send(res, 200, { do: c.do, say: '', marks: [] });
+      try { return send(res, 200, { do: c.do, ...(await arlens.run({ x: o.x, y: o.y, title: o.title, step: o.step, done: o.done, ...c }, jpg)) }); } catch (e) { return send(res, e?.status === 429 ? 429 : e?.status === 409 ? 409 : 502, { error: /[/\\]/.test(e?.message ?? '/') ? 'I could not look at that just now.' : String(e.message).slice(0, 200) }); }
+    }
     // The interpreter (interpreter.mjs).
     if (interp && p.startsWith('/api/interp/')) {
       const q = (k) => url.searchParams.get(k);

@@ -35,7 +35,7 @@ export function readScript(raw, list, { fiction = false } = {}) {
 }
 /** d: { dir, search, ask, key() , play(file) → { stop(), done }, localVoice(turns, file), personal() → text, front(text), me(), tell, now, log, changed } */
 export function createRadio(d) {
-  const now = d.now ?? Date.now, file = path.join(d.dir, 'programmes.json'); let list = null, cur = null;
+  const now = d.now ?? Date.now, file = path.join(d.dir, 'programmes.json'); let list = null, cur = null, making = false;
   const all = async () => (list ??= JSON.parse(await fs.readFile(file, 'utf8').catch(() => '[]'))), save = async () => { await fs.mkdir(d.dir, { recursive: true }); for (const old of list.splice(0, Math.max(0, list.length - KEEP))) await fs.rm(path.join(d.dir, old.id), { recursive: true, force: true }); await fs.writeFile(file, JSON.stringify(list)); };
   const heard = async () => new Set((await all()).slice(-12).flatMap((p) => p.used ?? []));
   async function write(ch, { topic = '' } = {}) {
@@ -80,6 +80,8 @@ export function createRadio(d) {
     async replay(id) { const p = (await all()).find((x) => x.id === id); if (!p) return 'That one is gone.'; if (cur) stop(); const x = cur = { p, i: 0, state: 'on', again: false, playing: null }; void run(x); return `Again: ${p.title}.`; },
     /** For the iPhone: one part of a programme, made when it is asked for. */
     async sound(id, i) { const p = (await all()).find((x) => x.id === id); return p?.parts[i] ? record(p, i) : null; },
+    /** A new programme for the iPhone, without playing it here: written now, its first part recorded, the rest when he listens. */
+    async make(ch, o = {}) { if (making) return 'I am still making the last one.'; making = true; show(); try { const p = await write(ch, o); if (!p) return 'There is nothing new for that channel yet. I read your sources every few hours.'; await record(p, 0).catch(() => {}); (await all()).push(p); await save(); d.tell({ title: `Jarvis ${p.title} is ready`, body: 'Open Studio, Radio in the app and press Listen here.' }); return `Jarvis ${p.title} is ready, ${p.parts.length} parts. Open Studio, Radio, Listen here.`; } finally { making = false; show(); } }, making: () => making,
     find: async (q) => { const w = q.toLowerCase(); return (await all()).filter((p) => JSON.stringify(p.parts).toLowerCase().includes(w)).slice(-5).reverse(); } };
 }
 export function parseRadio(said) {

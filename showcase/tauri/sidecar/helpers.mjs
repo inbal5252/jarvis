@@ -10,6 +10,7 @@ import { createMorningFinds } from './morningfinds.mjs';
 import { createQuietCheck } from './quietcheck.mjs';
 import { createShelf } from './dropshelf.mjs';
 import { createTimeUse } from './timeuse.mjs';
+import { createRoutines } from './routines.mjs';
 import { createVideoEditor } from './videoeditor.mjs';
 import { createCleaner, createRewriter, createSnippets, parseRewrite } from './voicewrite.mjs';
 
@@ -44,25 +45,26 @@ export function createHelpers(d) {
     { id: 'goals', name: 'Decisions a goal waits for', sub: 'Goals I work on every day', look: async () => goals.asking().map((g) => ({ id: g.id, text: `I still wait for your decision. ${g.text}` })) },
     { id: 'disk', name: 'A disk that is almost full', sub: 'Under 8 GB free', look: async () => { const gb = await d.diskFree(); return gb != null && gb < 8 ? [{ id: 'low', text: `Your disk has only ${gb.toFixed(0)} GB left.` }] : []; } },
   ] });
+  const routine = createRoutines({ ...base, ...store('routines'), tasks: d.tasks ?? (async () => []), act: d.act ?? (() => {}), here: d.here ?? (() => false), busy: d.busy, tell: d.tell });
   const ALL = { video, notes, cards, picks: finds, check };
   return {
-    video, notes, flash: cards, goals, time, finds, snippets, check, shelf, today,
+    video, notes, routine, flash: cards, goals, time, finds, snippets, check, shelf, today,
     /** His words → a promise of a line, or null. */
     said(text, { phone = false } = {}) {
       const t = String(text ?? '').trim(), o = { phone }; if (!t || t.startsWith('(')) return null; const how = phone ? null : parseRewrite(t); if (how) return rewrite.run(how);
-      return notes.said(t, o) ?? cards.said(t) ?? (d.may() ? video.said(t, o) : null) ?? (phone ? null : shelf.said(t)) ?? goals.said(t) ?? time.said(t) ?? finds.said(t) ?? check.said(t) ?? snippets.said(t, o);
+      return notes.said(t, o) ?? cards.said(t) ?? (d.may() ? video.said(t, o) : null) ?? (phone ? null : shelf.said(t)) ?? goals.said(t) ?? time.said(t) ?? finds.said(t) ?? check.said(t) ?? routine.said(t) ?? d.limit?.said(t) ?? snippets.said(t, o);
     },
     /** The same from the model's own tool, in his meaning: nothing that types, moves files or changes a text of his. */
     asked: (t, o = {}) => (d.may() ? video.said(t, o) : null) ?? notes.said(t, { phone: true }) ?? cards.said(t) ?? goals.said(t) ?? time.said(t) ?? finds.said(t) ?? null,
     /** What is cut off at the end of a word he dictates: a snippet by its name, else his words made clean. */
     dictate: async (text) => snippets.expand(text) ?? await clean(text),
     /** The video editor is for the Mac only (his wish, 27 December). */
-    cards: (area, from = 'mac') => (area === 'studio' ? [...(from === 'phone' ? [] : video.cards()), finds.card()] : area === 'brain' ? [notes.card(), cards.card()] : area === 'command' ? [goals.card(), time.card(), check.card()] : []),
+    cards: (area, from = 'mac') => (area === 'studio' ? [...(from === 'phone' ? [] : video.cards()), finds.card()] : area === 'brain' ? [notes.card(), cards.card()] : area === 'command' ? [goals.card(), time.card(), routine.card(), check.card()] : []),
     /** A button of those cards. → { line } or null when it is not one of them */
-    async button(what, from = 'mac') { const [k, rest] = String(what).split(/:(.*)/s); if (k === 'time') { if (rest === 'wipe') await time.wipe(); else { d.config.timeUse = d.config.timeUse === false; d.saveConfig(); changed(); } return { line: null }; } if (k === 'keep') return { line: await goals.button(rest) }; if (k === 'video' && from === 'phone') return { line: 'The video editor is on your Mac only.' }; if (k === 'notes' && from === 'phone' && rest === 'start') return { line: 'Say that to me on your Mac: it listens with the Mac’s microphone.' }; if (!Object.hasOwn(ALL, k)) return null; return { line: await ALL[k].button(rest) ?? null }; },
+    async button(what, from = 'mac') { const [k, rest] = String(what).split(/:(.*)/s); if (k === 'routine') return { line: await routine.button(rest) }; if (k === 'time') { if (rest === 'wipe') await time.wipe(); else { d.config.timeUse = d.config.timeUse === false; d.saveConfig(); changed(); } return { line: null }; } if (k === 'keep') return { line: await goals.button(rest) }; if (k === 'video' && from === 'phone') return { line: 'The video editor is on your Mac only.' }; if (k === 'notes' && from === 'phone' && rest === 'start') return { line: 'Say that to me on your Mac: it listens with the Mac’s microphone.' }; if (!Object.hasOwn(ALL, k)) return null; return { line: await ALL[k].button(rest) ?? null }; },
     lights() { const l = [], v = video.busy; if (notes.on) l.push({ id: 'notes', at: notes.on.at, soon: true, label: 'Taking notes' }); if (v) l.push({ id: 'video', label: `${v.say} · ${Math.round(v.part * 100)}%` }); return l; },
     stop(id) { if (id === 'notes') void notes.stop(); else if (id === 'video') video.stop(); else return false; return true; },
-    async tick() { await goals.tick().catch((e) => log('keep_working', { error: String(e?.message ?? e).slice(0, 100) })); await check.tick(); },
+    async tick() { await goals.tick().catch((e) => log('keep_working', { error: String(e?.message ?? e).slice(0, 100) })); await check.tick(); await routine.tick(); },
     look: (f) => time.look(f, { priv: !!f && d.isPrivate(f) }), dropped(l) { const line = shelf.drop(l), f = shelf.files(); if (f.length) void video.add(f).catch(() => {}); return line; }, context: (t) => shelf.context(t), /** For a Live model, which hears him itself. */ liveNote: () => shelf.context('this'),
     async brief() { const f = await finds.brief().catch(() => ''); return [cards.line(), goals.brief() && `Goals I work on every day: ${goals.brief()}`, f].filter(Boolean).join('. '); },
   };

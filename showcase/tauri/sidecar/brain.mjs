@@ -66,7 +66,7 @@ export const clearPlanFails = () => planFails.clear();
 export const isPlanFail = (e) => NOT_ON_PLAN.test(String(e?.message ?? e ?? ''));
 
 export async function oneShot(o) {
-  const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(o.signal ? [o.signal] : [])]);
+  const signal = AbortSignal.any([AbortSignal.timeout(o.timeout ?? TIMEOUT_MS), ...(o.signal ? [o.signal] : [])]);
   let first = o.strong ? o.model : summaryModelFor(o.provider, o.model); // strong: the given model, no cheaper one first
   if (first !== o.model && planFailed(first)) first = o.model; // refused as "not on this plan" a moment ago: don't try it first again
   try {

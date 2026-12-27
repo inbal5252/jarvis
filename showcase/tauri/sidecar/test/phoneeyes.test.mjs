@@ -95,3 +95,10 @@ test('asking about the camera gives a button, on any screen', async () => {
   for (const t of ['How do I turn on the camera?', "Turn it on for you. I don't see any camera button.", 'Open the camera', 'Where is the camera button?', 'Can you turn the camera on']) assert.ok(asksCamera(t), t);
   for (const t of ['Find a good camera under $300', 'Take a photo', 'What camera does Dana have?', 'Open the camera settings page of Canon']) assert.ok(!asksCamera(t), t);
 });
+
+test('the AR camera works without a call, and its questions are no turn of the chat', async (t) => {
+  const asked = [], r = await rig(() => ({ arlens: { run: async (o, b) => { asked.push([o, b.length]); if (o.q === 'boom') throw new Error('ENOENT /Users/x/secret'); return { say: 'There.', marks: [] }; }, forget() { asked.push('forgot'); } } })); t.after(() => r.m.stop());
+  const lens = (o, b = jpg()) => r.call('/api/lens', { method: 'POST', cookie: r.cookie, body: b, headers: { 'x-text': encodeURIComponent(JSON.stringify(o)) } });
+  assert.equal((await r.call('/api/lens', { method: 'POST', body: jpg() })).status, 401); const a = await lens({ do: 'said', q: 'where is the dipstick?' }); assert.equal(a.status, 200); assert.equal(asked[0][0].do, 'ask'); assert.equal((await lens({ do: 'said', q: 'next', step: 'pull' })).status, 200); assert.equal(asked.length, 1, 'next needs no look'); assert.equal((await lens({ do: 'format the disk' })).status, 400); assert.equal((await lens({ do: 'ask' }, Buffer.alloc(900))).status, 400);
+  const e = await lens({ do: 'ask', q: 'boom' }); assert.equal(e.status, 502); assert.doesNotMatch(String(e.body ?? e.text ?? JSON.stringify(e)), /Users/); assert.equal(r.turns.length, 0);
+});
