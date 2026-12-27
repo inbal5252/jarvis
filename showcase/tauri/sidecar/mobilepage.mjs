@@ -38,10 +38,11 @@ const HTML = String.raw`<!doctype html>
     <button id="back" class="round" type="button" aria-label="Back to the dashboard" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.500 5.500L8 12l6.500 6.500"/></svg></button>
     <div><h1>Jarvis</h1><p id="state" role="status">Connecting…</p></div>
     <!--interp-button-->
+    <button id="cam-head" class="round glass" type="button" aria-label="Camera: let Jarvis see"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.500-2.500h7L17 8h3v11H4ZM12 16.500a3.200 3.200 0 100-6.400 3.200 3.200 0 000 6.400Z"/></svg></button>
     <button id="eye" class="round glass" type="button" aria-pressed="false" aria-label="Watch my Mac"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12ZM12 15a3 3 0 100-6 3 3 0 000 6Z"/></svg></button>
     <button id="call" class="main call" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.500h3.200l1.700 4.300-2 1.600a12 12 0 006.700 6.700l1.600-2 4.300 1.700V19a1.800 1.800 0 01-1.900 1.800A16.500 16.500 0 013.200 5.400 1.800 1.800 0 015 3.500Z"/></svg><span>Call</span></button>
   </header>
-  <section id="dial" role="status" hidden><h2>Calling Jarvis</h2><p>Linphone opens and rings me. If nothing opens, talk to me here.</p><button type="button" id="dial-here">Talk here instead</button></section>
+  <section id="dial" role="status" hidden><h2>Calling Jarvis</h2><p>Linphone opens and rings me. If nothing opens, talk to me here.</p><button type="button" id="dial-here">Talk here instead</button><button type="button" id="dial-cam">Camera on, full screen</button></section>
   <section id="gone" role="alert" hidden><h2>Your Mac isn’t answering</h2><p id="gone-say"></p><p>Open Jarvis on your Mac. This page comes back by itself.</p><button type="button" id="gone-go" class="main">Try again</button></section>
   <section id="chat" aria-label="Chat" hidden>
     <ol id="log" aria-live="polite"></ol>
@@ -670,7 +671,7 @@ const JS = String.raw`'use strict';
     var host = $('today'), y = host.scrollTop, was = host.querySelector('.setup'), act = function (o) { return api('/api/act', { json: o }).then(paint, function (e) { note(host, e); }); }; host.replaceChildren();
     var top = el('section', 'hey'); top.append(el('h2', '', hello() + (d.name ? ', ' + d.name : '')), bubbles(d)); host.append(top);
     if (d.prepared && d.prepared.length) { var ready = el('div', 'stack'); host.append(ready); drawCards(ready, 'prepared', { cards: d.prepared }); }
-    var f = el('form', 'askbar'), i = el('input'), b = el('button', 'main round'); i.placeholder = 'Ask Jarvis…'; i.setAttribute('aria-label', 'Ask Jarvis'); i.enterKeyHint = 'send'; i.maxLength = 1000; b.setAttribute('aria-label', 'Ask'); b.append(icon(I.up)); var eyes = el('button', 'round eyes'); eyes.type = 'button'; eyes.setAttribute('aria-label', 'Show Jarvis something with the camera'); eyes.append(icon(I.cam)); eyes.hidden = L.on; eyes.addEventListener('click', lookCall); f.append(i, eyes, b); f.addEventListener('submit', function (e) { e.preventDefault(); var t = i.value.trim(); if (!t) return i.focus(); i.value = ''; i.blur(); askHim(t); }); host.append(f);
+    var f = el('form', 'askbar'), i = el('input'), b = el('button', 'main round'); i.placeholder = 'Ask Jarvis…'; i.setAttribute('aria-label', 'Ask Jarvis'); i.enterKeyHint = 'send'; i.maxLength = 1000; b.setAttribute('aria-label', 'Ask'); b.append(icon(I.up)); var eyes = el('button', 'round eyes'); eyes.type = 'button'; eyes.setAttribute('aria-label', 'Show Jarvis something with the camera'); eyes.append(icon(I.cam)); eyes.addEventListener('click', openCamera); f.append(i, eyes, b); f.addEventListener('submit', function (e) { e.preventDefault(); var t = i.value.trim(); if (!t) return i.focus(); i.value = ''; i.blur(); askHim(t); }); host.append(f);
     var w = d.away || {}, gone = el('section', 'card away'), side = el('span', 'what'); side.append(el('span', '', 'I’m not home')); if (w.quiet || w.away) side.append(el('small', '', w.quiet ? 'Quiet until ' + hm(w.quiet.until) : 'I call you when something is done')); gone.append(side, toggle(w.away, 'I’m not home', function () { act({ do: 'away', on: !w.away }); })); host.append(gone);
     wants(host, top); if (was) host.append(was); setup(host, f); // the last one stays until it is redrawn, so nothing jumps
     var todo = function (t, when) { var w = el('span', 'side' + (t.late ? ' late' : ''), when || ''); if (!t.id) { var q = el('span', 'step'); q.append(w, el('span', 'gap44')); return row(t.text, q); } var s = el('span', 'step'); s.append(w, tick(false, 'Done: ' + t.text, function () { act({ do: 'done', id: t.id }); })); return row(t.text, s); };
@@ -1074,7 +1075,9 @@ const JS = String.raw`'use strict';
   // With the phone line set up this is a real phone call: Linphone rings him. Without it, or when nothing opens, the call page as before.
   var dialT = null, dialHide = function () { clearTimeout(dialT); $('dial').hidden = true; };
   $('call').addEventListener('click', function () { if (L.on) { api('/api/line', { json: { hang: true } }).catch(function () { /* he can hang up on the phone */ }); return; } if (!dial) return ring(); $('dial').hidden = false; clearTimeout(dialT); dialT = setTimeout(dialHide, 15000); location.href = dial; });
-  $('dial-here').addEventListener('click', function () { dialHide(); ring(); }); $('hang').addEventListener('click', hang);
+  $('dial-here').addEventListener('click', function () { dialHide(); ring(); });
+  // The camera is always one press away, from the top bar and the calling pop-up, also during a Linphone call (27 December: he saw it only when Jarvis called him).
+  $('cam-head').addEventListener('click', openCamera); $('dial-cam').addEventListener('click', function () { dialHide(); openCamera(); }); $('hang').addEventListener('click', hang);
   addEventListener('keydown', function (e) { if (e.key === 'Escape') hang(); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { front = Date.now(); wanted(); } if (!document.hidden && W.on) see(); else if (document.hidden) videoStop(); if (document.hidden) { if (call) hang(); } else if (at !== 'chat' && !$('app').hidden) tab(at); });
 

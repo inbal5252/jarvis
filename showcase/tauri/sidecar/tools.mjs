@@ -60,6 +60,23 @@ export const run = (cmd, args, { onLine, ...opts } = {}) => new Promise((res) =>
     for (let k; (k = buf.indexOf('\n')) >= 0; buf = buf.slice(k + 1)) { try { onLine(buf.slice(0, k)); } catch { /* a listener's fault never fails the command */ } }
   });
 });
+// Lines macOS tools print to stderr on every run (mdfind's locale chatter). They look like errors to a model.
+export const quietStderr = (t = '') => String(t).split('\n').filter((l) => !/\[UserQueryParser\]|Loading keywords and predicates/.test(l)).join('\n').trim();
+/** Names in the home folder (one level, never inside other apps' data) and Spotlight's name index, for a pattern like ".*Guy.*Inbal.*". */
+export async function homeNames(pattern, { home = HOME, runner = run } = {}) {
+  const words = String(pattern).replace(/\\[a-z]/gi, ' ').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1);
+  if (!words.length) return 'Give me a word from the name to look for.';
+  const has = (n, all) => (all ? words.every : words.some).call(words, (w) => n.toLowerCase().includes(w.toLowerCase()));
+  const top = (await fs.readdir(home, { withFileTypes: true }).catch(() => [])).filter((e) => !e.name.startsWith('.') && e.name !== 'Library');
+  let hits = top.filter((e) => has(e.name, true)); if (!hits.length) hits = top.filter((e) => has(e.name, false));
+  const found = hits.map((e) => `${path.join(home, e.name)}${e.isDirectory() ? '/ (folder)' : ''}`);
+  if (process.platform === 'darwin' && found.length < 5) {
+    const longest = words.toSorted((a, b) => b.length - a.length)[0];
+    const r = await runner('mdfind', ['-onlyin', home, '-name', longest], { timeout: 5000 });
+    for (const f of String(r.stdout).split('\n')) if (f && has(path.basename(f), true) && !f.includes('/Library/') && !found.some((x) => x.startsWith(f))) { found.push(f); if (found.length >= 15) break; }
+  }
+  return found.length ? `Found by name (the home folder's contents are not read):\n${found.join('\n')}\nOpen one with the open tool.` : `Nothing in your home folder is named like “${words.join(' ')}”. Search inside a specific folder for its contents.`;
+}
 // search_files: rg, or grep when rg can't be started. Both exit 1 for no matches and 2 for an error (#208): an
 // error with nothing found is thrown with its message, so a bad pattern isn't reported as "No matches.".
 export const SEARCH_CAP_MS = 5000;
@@ -1716,9 +1733,12 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       },
     },
     {
-      name: 'search_files', description: `Search file contents under a specific folder for a text pattern (regex). Not your whole home folder: that trips macOS privacy prompts. To find files by name anywhere, use run_command with ${process.platform === 'darwin' ? 'mdfind' : LINUX ? 'find or locate' : 'dir /s'}.`,
+      name: 'search_files', description: `Search file contents under a specific folder for a text pattern (regex). With the home folder itself as dir it finds files and folders by NAME instead ("where is my Guy and Inbal folder"): use that, then open what it finds.`,
       parameters: z.object({ pattern: z.string(), dir: z.string() }),
       execute: async ({ pattern, dir }) => {
+        // The whole home folder can't be read through, but its own folder names and Spotlight's name index can: that is
+        // what he means by "find my Guy and Inbal folder", so answer with names instead of a refusal the model then fumbles.
+        if (path.resolve(expand(at(dir))) === HOME) return homeNames(pattern);
         const d = allowed(checkRead(at(dir), HOME, { recursive: true }));
         return clip(await searchText(pattern, d), 12_000);
       },
@@ -1783,6 +1803,9 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         }
         const [sh, shArgs, shOpts] = shellFor(command);
         const r = await run(sh, shArgs, { ...shOpts, cwd: workdir, env: { ...process.env, ...GIT_SAFE } });
+        r.stderr = quietStderr(r.stderr);
+        // grep, mdfind | grep and friends say "nothing matched" with exit 1 and no words: that is an answer, not a failure.
+        if (r.err?.code === 1 && !r.stdout.trim() && !r.stderr.trim()) return 'Nothing matched (exit 1, no output).';
         const out = clip((r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : '')).trim() || '(no output)', 12_000);
         // Stopped by the time limit: nothing it printed (or did not print) is an answer, so "found nothing" must never be said from it.
         if (r.err && (r.err.killed || r.err.signal === 'SIGTERM' || r.err.code === 'ETIMEDOUT')) throw new Error(`Stopped by the time limit before it finished, so the result is incomplete (not "nothing found"). Search a smaller folder or a cheaper way.\n${out}`);

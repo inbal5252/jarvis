@@ -2,7 +2,7 @@
 // A step is his own words (sent as if he said them) or `#name`, something workshop.mjs does by itself.
 import { tidy } from './phrases.mjs';
 export const PROTOCOLS = [
-  { id: 'genesis', does: 'Checks a new idea and builds a first prototype', needs: 'topic', steps: ['#play:validate', '#play:proto'] },
+  { id: 'genesis', does: 'Checks a new idea and builds a first prototype', needs: 'topic', steps: ['#genesis'] },
   { id: 'forge', does: 'Opens your newest project and tells you where it stands', steps: ['#forge'] },
   { id: 'nightfall', does: 'Starts what waits in the queue for tonight', steps: ['#queue:night', '#status'] },
   { id: 'morningstar', does: 'Your briefing, and what came in overnight', steps: ['#missed', 'Give me my briefing'] },
@@ -20,6 +20,8 @@ export const PROTOCOLS = [
 ];
 const NAMES = PROTOCOLS.map((p) => p.id).join('|');
 const RUN = new RegExp(`^(?:(?:run|start|activate|initiate|begin|launch|execute)(?: the)?(?: protocol)? )(${NAMES})(?: protocol| mode)?(?:[ ,:]+(?:for |about |on |to )?(.+))?$|^(?:the )?(${NAMES}) protocol(?:[ ,:]+(?:for |about |on |to )?(.+))?$|^protocol (${NAMES})(?:[ ,:]+(?:for |about |on |to )?(.+))?$`, 'i');
+// "for my new app", "for it": no idea in it, so a helper would work on nothing. Ask for the idea instead.
+export const vagueTopic = (t) => !t || /^(?:(?:my|the|a|an|this|that|our|your)\s+)?(?:(?:new|own|next|latest|big|little)\s+)?(?:app|idea|project|thing|product|one|startup|business|game|site|website|concept|plan)?$|^(?:it|this|that|something|anything)$/i.test(String(t).trim().replace(/[.!?]+$/, ''));
 export function parseProtocol(said) {
   const t = tidy(said); if (/^(?:what|which|list|show)(?: me)?(?: are)?(?: the| my| all)?(?: your)? protocols(?: do (?:you|i) have)?$/i.test(t)) return { do: 'list' };
   const m = RUN.exec(t); if (!m) return null; const id = (m[1] ?? m[3] ?? m[5]).toLowerCase(), topic = (m[2] ?? m[4] ?? m[6] ?? '').trim();

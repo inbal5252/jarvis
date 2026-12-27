@@ -10,7 +10,7 @@ import { checkMac, healthLine, installApp } from './macdoctor.mjs';
 import { createTriggers, parseTrigger, triggerText } from './triggers.mjs';
 import { createSnapshots, parseSnap } from './snapshots.mjs';
 import { PLAYBOOKS, byId, parsePlay, sealPage } from './playbooks.mjs';
-import { PROTOCOLS, parseProtocol } from './protocols.mjs';
+import { PROTOCOLS, parseProtocol, vagueTopic } from './protocols.mjs';
 
 const DAY = 864e5, MAX_QUEUE = 30, IDLE_MS = 5 * 60_000, SECRET = /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_(?:rsa|ed25519|ecdsa).*|.*\.(?:pem|p12|pfx|key|keystore|jks|mobileprovision)|(?:auth|tokens?|credentials|secrets?|service.?account)[\w.-]*\.json)$/i;
 const HEAVY = new Set(['node_modules', '.git', 'target', 'dist', 'build', 'Pods', '.next', '.venv', 'venv', '__pycache__', 'DerivedData', 'Library', '.DS_Store']);
@@ -207,6 +207,10 @@ export function createWorkshop(d) {
   async function own(name, topic, o) {
     const [k, id] = name.split(':');
     if (k === 'play') { const p = byId(id); return start(p, topic || o.fallback || '', o); }
+    if (k === 'genesis') { // one helper, one card: it checks the idea first, then builds the prototype from what it found
+      const v = byId('validate'), p = byId('proto');
+      return start({ ...p, name: 'Genesis', brief: (t, x) => `Two parts, in this order, both by you. Part 1, check the idea: ${v.brief(t, x)} Put the verdict, the reasons and the links at the top of files/report.md. Part 2, build: ${p.brief(t, x)} If the verdict was "drop it", still build it, and say so in the first line of the report.` }, topic, o);
+    }
     if (k === 'forge') { const p = (await projects.all())[0]; if (!p) return 'I see no project yet.'; if (!o.phone) for (const app of ['Cursor', 'Visual Studio Code', 'Xcode', 'Unity Hub']) if (await d.there(`/Applications/${app}.app`)) { await d.run('open', ['-a', app, p.path]); break; } return projectReport(p); }
     if (k === 'next') return projectSay('what should i work on'); if (k === 'abandoned') return abandoned(); if (k === 'oldideas') return ideaSay({ do: 'old' }, o); if (k === 'health') return doctor(); if (k === 'missed') return missed(); if (k === 'handoff') return handoff(o); if (k === 'friction') return frictionSay(); if (k === 'ghost') return d.ghost();
     if (k === 'status') { const l = d.agents.list().filter((a) => a.state === 'working'); return `${plural(l.length, 'helper')} at work, ${plural(queue().length, 'job')} waiting.`; }
@@ -215,10 +219,10 @@ export function createWorkshop(d) {
   }
   async function protocol(c, o) {
     if (c.do === 'list') return `I have ${PROTOCOLS.length}: ${listed(PROTOCOLS.map((p) => p.id[0].toUpperCase() + p.id.slice(1)))}. Say “run Sentinel protocol”. The Command screen says what each one does.`;
-    const p = PROTOCOLS.find((x) => x.id === c.id); if (p.needs && !c.topic) return `${cap(p.id)} needs to know ${p.id === 'nomad' ? 'where to' : 'which idea'}. Say “run ${cap(p.id)} protocol for” and the ${p.id === 'nomad' ? 'place' : 'idea'}.`;
+    const p = PROTOCOLS.find((x) => x.id === c.id); if (p.needs && vagueTopic(c.topic)) return `${cap(p.id)} needs to know ${p.id === 'nomad' ? 'where to' : 'which idea'}. Say “run ${cap(p.id)} protocol for” and the ${p.id === 'nomad' ? 'place' : 'idea'}.`;
     await used(`protocol:${p.id}`); d.log?.('protocol', { id: p.id }); const out = [];
     for (const s of p.steps) { try { if (s[0] === '#') out.push(await own(s.slice(1), c.topic, { ...o, fallback: p.topic })); else if (o.phone) out.push(`Now say “${s}”.`); else d.say(s); } catch (e) { out.push(`One step did not work: ${clip(e?.message ?? e, 100)}`); } }
-    return `${cap(p.id)}. ${out.filter(Boolean).join(' ')}`.trim();
+    const said = out.filter(Boolean).join(' '); return (said.startsWith(cap(p.id)) ? said : `${cap(p.id)}. ${said}`).trim();
   }
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
   async function retry(o) { const bad = Object.values(runs()).filter((r) => r.end === 'failed').slice(-2), tasks = (await d.tasks(60)).filter((t) => t.status === 'failed' && now() - t.startedAt < 2 * DAY && t.source !== 'scheduled' && !String(t.instruction).startsWith('(')); if (bad.length) { for (const r of bad) await start(byId(r.play), r.topic, { ...o, quiet: true, tries: 1 }); await keep({ runs: Object.fromEntries(Object.entries(runs()).filter(([, r]) => !bad.some((b) => b.at === r.at))) }); return `I try ${plural(bad.length, 'job')} again.`; } if (!tasks[0] || o.phone) return 'Nothing failed in the last two days.'; if (!await d.yes(`Try this again: “${clip(tasks[0].instruction, 120)}”?`)) return 'Fine, I leave it.'; d.say(tasks[0].instruction); return 'I try it again.'; }
