@@ -72,7 +72,8 @@ export function createTracker() {
     if (pts.length < 40 || count % 12 === 0) pts = corners(A[0], 70);
     var pairs = [], still = []; pts.forEach(function (p) { var f = follow(A, B, p.x, p.y, p.x, p.y); if (!f || f[2] < .8) return; pairs.push({ x: p.x, y: p.y, u: f[0], v: f[1] }); still.push({ x: f[0], y: f[1] }); }); pts = still;
     var g = fit(pairs, 1.6), step = g && g.n >= Math.max(5, pairs.length * .3) ? g.m : null;
-    holds.forEach(function (a) {
+    holds.forEach(function (a, at) {
+      if (step && holds.length > 2 && (at + count) % holds.length > 1) { a.m = times(step, a.m); a.marks.forEach(function (k) { k.m = times(step, k.m); }); return; } // many things on the screen: they take turns with the exact look
       if (step) a.m = times(step, a.m); else a.ok = false; if (!sane(a.m)) { a.ok = false; return; }
       // Against the picture itself, in turns: this is what stops the slow drift, and what finds the place again after it was out of view.
       var got = again(a, a.all.filter(function (_, i) { return (i + count) % 2 === 0; }), a.m, B), f = fit(got, 3); if (f && f.n >= 7 && f.n > got.length * .4 && sane(f.m)) { a.m = f.m; a.ok = true; a.lost = 0; } else { a.lost++; if (a.lost > 45) a.ok = false; }
@@ -85,7 +86,11 @@ export function createTracker() {
   }
   /** Where a found thing is now, in shares of the picture: its middle and size. ok: false when it can't be followed any more. */
   function where(k) { var w = prev[0].w, h = prev[0].h, c = put(k.m, (k.box.x + k.box.w / 2) * w, (k.box.y + k.box.h / 2) * h), s = Math.hypot(k.m[0], k.m[1]); return { x: c[0] / w, y: c[1] / h, w: k.box.w * s, h: k.box.h * s, ok: k.ok, sure: k.sure }; }
-  return { next: next, hold: hold, release: release, add: add, where: where, clear: function () { holds = []; }, get ready() { return !!prev; } };
+  /** Any place of the held picture (shares of it) as it lies now, moving with that thing. */
+  function spot(k, x, y) { var w = prev[0].w, h = prev[0].h, c = put(k.m, x * w, y * h); return [c[0] / w, c[1] / h]; }
+  /** How much bigger, and how far turned, it looks than in the held picture. */
+  function pose(k) { return { size: Math.hypot(k.m[0], k.m[1]), turn: Math.atan2(k.m[1], k.m[0]) }; }
+  return { spot: spot, pose: pose, next: next, hold: hold, release: release, add: add, where: where, clear: function () { holds = []; }, get ready() { return !!prev; } };
 }
 /** An RGBA picture → grey values, as the tracker takes them. Also sent to the phone. */
 export function greyOf(d) { var n = d.length >> 2, g = new Float32Array(n); for (var i = 0; i < n; i++) g[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11; return g; }

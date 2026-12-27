@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { createArLens, parseAsk, PER_HOUR, readAnswer, readGuide } from '../arlens.mjs';
+import { createArLens, parseAsk, PER_HOUR, readAnswer, readGuide, readItem } from '../arlens.mjs';
+import { createItems } from '../aritems.mjs';
+import { readMarks } from '../lens.mjs';
 import { createTracker, greyOf } from '../artrack.mjs';
 import { LENS_JS, LENS_SCREEN } from '../mobilelens.mjs';
 import { PAGES } from '../mobilepage.mjs';
@@ -38,4 +40,22 @@ test('looking: one picture a question, safety, a limit an hour, nothing kept unl
   const n = seen.length; assert.match((await l.run({ do: 'guide', q: 'replace the fuse box' }, jpg)).say, /professional/); assert.equal(seen.length, n, 'refused without asking a model'); got = { ok: 'sure!', say: 'x' }; assert.equal((await l.run({ do: 'check', step: 's' }, jpg)).ok, 'cannot tell');
   assert.match((await l.run({ do: 'keep', q: 'keys' }, jpg)).say, /keys/); assert.equal(kept.length, 1); while (l.left()) await l.run({ do: 'find', q: 'x' }, jpg); await assert.rejects(l.run({ do: 'find', q: 'x' }, jpg), /lot of looking/); t += 37e5; assert.ok(await l.run({ do: 'find', q: 'x' }, jpg)); assert.ok(PER_HOUR > 50); assert.doesNotMatch(readFileSync(new URL('../arlens.mjs', import.meta.url), 'utf8'), /node:fs|writeFile/, 'it writes no picture');
 });
-test('the page: valid code, its own file, and the camera goes off with the screen', () => { new Function(LENS_JS); assert.ok(PAGES['/lens.js']); assert.ok(PAGES['/'][1].includes('id="lens-video"')); assert.ok(PAGES['/sw.js'][1].includes("'/lens.js'")); assert.match(LENS_JS, /if \(document\.hidden\) hide\(\)/); assert.doesNotMatch(LENS_SCREEN, / style=|onclick/); });
+test('the page: valid code, its own file, and the camera goes off with the screen', () => { new Function(LENS_JS); assert.ok(PAGES['/lens.js']); assert.ok(PAGES['/'][1].includes('id="lens-video"')); assert.ok(PAGES['/sw.js'][1].includes("'/lens.js'")); assert.match(LENS_JS, /if \(document\.hidden\) \{ if \(!leaving\) hide\(\)/); assert.doesNotMatch(LENS_SCREEN, / style=|onclick/); });
+
+test('an assistant for anything: what he drew around, 3D things, notes, translations, more', async () => {
+  for (const [t, w, q] of [['add the solar system', 'item', 'solar system'], ['put a sofa here', 'item', 'sofa'], ['show me a 3D model of a heart', 'item', 'heart'], ['visualize a volcano', 'item', 'volcano'], ['what would a piano look like here', 'item', 'piano'], ['show me how big a blue whale is', 'item', 'blue whale'], ['put a note here: buy milk', 'note', 'buy milk'], ['tell me about this bird', 'ask'], ['add these numbers up', 'ask'], ['show me the mountains', 'ask'], ['put the kettle on', 'ask']]) { const c = parseAsk(t); assert.equal(c.do, w, t); if (q) assert.equal(c.q, q); }
+  assert.deepEqual(parseAsk('translate this into Hebrew'), { do: 'read', to: 'Hebrew' }); assert.equal(parseAsk('read the sign').do, 'read'); assert.equal(parseAsk('make it red', { has: true }).do, 'change'); assert.equal(parseAsk('make it red').do, 'ask');
+  const asks = []; let got = { say: 'A robin.', marks: [box('European robin')] }; const l = createArLens({ key: async () => 'k', look: async (p, t) => { asks.push(t); return got; } });
+  await l.run({ do: 'ask', q: '', area: [0.2, 0.1, 0.5, 0.4] }, jpg); assert.match(asks[0], /turquoise line.*between 100 and 400 from the top and 200 and 500 from the left/); await l.run({ do: 'ask', q: '', area: ['x', 1, 2, 3] }, jpg); assert.doesNotMatch(asks[1], /turquoise/); await l.run({ do: 'more', q: 'Tell me more.' }, jpg); assert.match(asks[2], /A robin\./); assert.match(asks[2], /5 to 8 sentences/);
+  assert.match((await l.run({ do: 'change', q: 'make it red' }, jpg)).say, /no 3D thing/); got = { name: 'ball', size_cm: 22, parts: [{ shape: 'sphere', at: [0, 5, 0], size: [2, 2, 2], color: '#ff0000' }] }; assert.equal((await l.run({ do: 'item', q: 'ball' }, jpg)).thing.cm, 22); await l.run({ do: 'change', q: 'make it blue' }, jpg); assert.match(asks.at(-1), /"name":"ball"/);
+  got = { say: 'Bread.', texts: [{ box_2d: [100, 100, 200, 500], text: 'Bread' }, { box_2d: 'x', text: 'y' }] }; assert.equal((await l.run({ do: 'read', to: 'English' }, jpg)).texts.length, 1);
+});
+test('an outline that can’t be one is left out, and 3D numbers are tidied', () => {
+  const o = Array.from({ length: 16 }, (_, i) => [200 + 100 * Math.sin(i / 16 * 6.283), 300 + 100 * Math.cos(i / 16 * 6.283)]), b = { box_2d: [100, 200, 300, 400], label: 'bird', sure: 'high' }; assert.equal(readMarks([{ ...b, outline: o }])[0].outline.length, 16); for (const bad of [[[1, 2]], o.map(([y, x]) => [y + 500, x]), o.map(() => [200, 300]), 'x']) assert.ok(!readMarks([{ ...b, outline: bad }])[0].outline);
+  const t = readItem({ parts: [{ shape: 'box', at: [10, 4, 0], size: [2, 4, 2], color: 'red' }, { shape: 'evil', at: [0, 0, 0] }, { shape: 'sphere', at: [10, 7, 0], size: [2, 2, 2], label: 'Head' }], size_cm: 1e9 }); assert.equal(t.parts.length, 2); assert.equal(t.cm, 20_000); assert.equal(t.parts[0].at[0], 0, 'in the middle'); assert.ok(Math.abs(t.parts[0].at[1] - t.parts[0].size[1] / 2) < 1e-3, 'it stands on the ground'); assert.equal(readItem({ parts: [] }), null); assert.equal(readItem(null), null);
+});
+test('3D things stand upright however he holds the iPhone, and the file for Apple’s viewer is a sound one', () => {
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6), I = createItems({}); for (const [e, turn, up] of [[{ alpha: 40, beta: 90, gamma: 0 }, 0, [0, 1, 0]], [{ alpha: 10, beta: 0, gamma: 0 }, 0, [0, 0, 1]], [{ alpha: 0, beta: 0, gamma: -90 }, 90, [0, 1, 0]]]) { I.feel(e, turn); assert.ok(near(I.up(), up), JSON.stringify([e, I.up()])); }
+  I.feel({ alpha: 0, beta: 90, gamma: 0 }, 0); const v = I.toRoom(100, 300, 400, 800, 600), p = I.fromRoom(v, 400, 800, 600); assert.ok(near([p.x, p.y], [100, 300])); I.feel({ alpha: -20, beta: 90, gamma: 0 }, 0); assert.ok(I.fromRoom(v, 400, 800, 600).x < 0, 'he turned right: it is on his left');
+  const z = Buffer.from(I.usdz(readItem({ parts: [{ shape: 'ring', size: [1, 0.2, 1], color: '#ffffff' }, { shape: 'dome', size: [1, 1, 1], color: '#00ff00', clear: 0.5 }] }))); assert.equal(z.readUInt32LE(0), 0x04034b50); assert.equal((30 + z.readUInt16LE(26) + z.readUInt16LE(28)) % 64, 0, 'Apple wants every file at a multiple of 64'); assert.match(z.toString('latin1'), /#usda 1\.0/);
+});
