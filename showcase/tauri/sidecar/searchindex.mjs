@@ -81,7 +81,7 @@ export function createSearch({ store, read, embed = null, ask = null, interests 
   const cos = (a, b) => { let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] ** 2; y += b[i] ** 2; } return d / (Math.sqrt(x * y) || 1); };
   /** → [{ ...item, why }], best first */
   async function search(q, { topic = null, days = null, limit = 8, since = null } = {}) {
-    const { df, docs, avg } = build(), qw = [...new Set(words(q))], N = docs.length, love = new Set(interests().flatMap(words));
+    const { df, docs, avg } = build(), qw = [...new Set(words(q))], N = docs.length, love = new Set([interests() ?? []].flat().flatMap(words));
     let rows = docs.filter(({ it }) => (!topic || it.topic === topic || (topic === 'ai' && it.topic === 'opensource') || (topic === 'opensource' && it.url.startsWith('https://github.com/'))) && (!days || now() - (it.at ?? it.got) < days * DAY) && (!since || it.got > since)).map((d) => {
       let s = 0; const hit = []; for (const w of qw) { const f = d.tf.get(w); if (!f) continue; hit.push(w); s += Math.log(1 + (N - df.get(w) + 0.5) / (df.get(w) + 0.5)) * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * d.n / avg)); } return { it: d.it, s, hit, love: [...love].filter((w) => d.tf.has(w)) };
     });

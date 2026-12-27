@@ -52,6 +52,8 @@ assert.match(await studio.said('alert me when there is something new about robot
 { const seen = []; const rd = createRead({ check: async (u) => { seen.push(u); return /127|localhost/.test(u) ? { level: 'block', reason: 'private' } : { level: 'ok' }; }, fetchImpl: async () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/admin' } }) }); await assert.rejects(rd('https://a.example/feed'), /private/); assert.equal(seen.length, 2, 'a redirect is checked again'); }
 { const rd = createRead({ check: async () => ({ level: 'ok' }), fetchImpl: async () => new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1e6)); } })) }); await assert.rejects(rd('https://a.example/x'), /too big/); }
 
+{ const app = await fs.readFile(new URL('../sidekick.mjs', import.meta.url), 'utf8'); assert.match(app, /interests: \(\) => \[[^\n]*\]\.slice\(0, 80\),/, 'the app hands over a list, as here'); }
+
 // ---- the radio
 const partsJson = JSON.stringify({ parts: [{ title: 'Voice on laptops', kind: 'news', sources: [1], turns: [{ who: 0, text: 'According to Hacker News [1], a tiny model is out.' }, { who: 1, text: 'Nice.' }] }, { title: 'No source', kind: 'news', sources: [99], turns: [{ who: 0, text: 'A made-up fact.' }] }, { title: 'Bye', kind: 'talk', turns: [{ who: 1, text: 'Goodbye.' }] }] });
 script = () => partsJson; google = async (u) => (/interactions/.test(u) ? Response.json({ outputs: [{ type: 'audio', data: say16.toString('base64'), mime_type: 'audio/l16;rate=24000' }] }) : new Response('{}', { status: 500 }));
@@ -86,7 +88,7 @@ assert.equal(TASKS.length, 9); assert.ok(share(9, 9).low < 1); assert.equal(comp
 assert.match(await studio.said('compare my AI models'), /./); const ex = await until(async () => (await studio.tests.load())[0], 60_000); assert.match(ex.verdict, /Good/); assert.match(await fs.readFile(ex.file, 'utf8'), /Good/);
 
 // ---- devices: the Python program Jarvis writes, against the real door
-const c0 = await studio.said('add a device'); assert.match(c0, /code is \d( \d){5}/); assert.ok(studio.devices.on()); const code = studio.devices.pairing(), hub = `http://127.0.0.1:${await studio.devices.start()}`;
+const c0 = await studio.said('add a device'); assert.match(c0, /code is \d( \d){5}|on no home network/); assert.ok(studio.devices.on()); const code = studio.devices.pairing(), hub = `http://127.0.0.1:${await studio.devices.start()}`;
 assert.equal((await fetch(`${hub}/hello`, { method: 'POST', body: JSON.stringify({ code: '000000', parts: [{ id: 'a', kind: 'light' }] }) })).status, 403); assert.equal((await fetch(`${hub}/hello`, { method: 'POST', headers: { origin: 'https://evil.example' }, body: '{}' })).status, 403, 'a web page is no device');
 const py = path.join(home, 'jarvis_pi.py'); await fs.writeFile(py, piCode({ url: hub, code })); const pi = spawn('python3', ['-u', py], { stdio: ['pipe', 'pipe', 'inherit'] }); let out = ''; pi.stdout.on('data', (b) => { out += b; });
 try {

@@ -29,7 +29,7 @@ export async function speakParts(turns, { key, fetchImpl = fetch, timeout = 90_0
 }
 /** The writer's JSON → parts, or throws. A part with a fact but no source of ours is left out: nothing is read out as news that nobody can check. */
 export function readScript(raw, list, { fiction = false } = {}) {
-  const j = JSON.parse(/\{[\s\S]*\}/.exec(String(raw))?.[0] ?? 'null'); if (!Array.isArray(j?.parts)) throw new Error('no script');
+  const j = JSON.parse(/\{[\s\S]*\}/.exec(String(raw))?.[0] ?? 'null'); if (!Array.isArray(j?.parts)) throw new Error('nobody could write the programme just now. Try again in a minute.');
   const parts = j.parts.slice(0, 8).map((p) => ({ title: clip(p.title, 80), kind: ['news', 'opinion', 'talk', 'story'].includes(p.kind) ? p.kind : 'news', sources: [...new Set((p.sources ?? []).map(Number))].filter((n) => list[n - 1]), turns: (p.turns ?? []).slice(0, 14).map((t) => ({ who: Number(t.who) === 1 ? 1 : 0, text: clip(String(t.text ?? '').replace(/\[\d+\]|<[^>]*>/g, ''), 500) })).filter((t) => t.text) })).filter((p) => p.turns.length && (fiction || p.kind === 'talk' || p.kind === 'opinion' || p.sources.length));
   if (!parts.length) throw new Error('nothing in it has a source'); return parts;
 }
