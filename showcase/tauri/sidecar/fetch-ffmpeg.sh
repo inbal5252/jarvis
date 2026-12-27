@@ -1,24 +1,24 @@
 #!/bin/bash
-# ffmpeg for the Shorts studio: the static macOS Apple Silicon build from github.com/eugeneware/ffmpeg-static (has libx264 and libass).
-# Downloaded once into vendor/, checked against the SHA-256 pinned here, then copied next to the bundle.
-# It never fails the build: without it only "make a Short" is off.   ./fetch-ffmpeg.sh <destination folder>
+# ffmpeg and ffprobe for the video editor (videotools.mjs): static Apple Silicon builds, downloaded once into vendor/ and checked against the SHA-256 pinned here.
+# They stay on his Mac and are never in the repository. Without them everything else works; only the video editor says that a part is missing.
+#   ./fetch-ffmpeg.sh <destination folder>
 set -u
 cd "$(dirname "$0")" || exit 0
 VERSION="b6.1.1"
-ASSET="ffmpeg-darwin-arm64.gz"
-SHA="8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa"
-URL="https://github.com/eugeneware/ffmpeg-static/releases/download/$VERSION/$ASSET"
+BASE="https://github.com/eugeneware/ffmpeg-static/releases/download/$VERSION"
 DEST="${1:-dist/ffmpeg}"
 CACHE="${FFMPEG_CACHE:-vendor}/ffmpeg-$VERSION"
-skip() { echo "fetch-ffmpeg: $1. Making Shorts will be off." >&2; exit 0; }
+skip() { echo "fetch-ffmpeg: $1. The video editor will be missing." >&2; exit 0; }
 [ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ] || skip "only for Apple Silicon Macs"
-if [ ! -x "$CACHE/ffmpeg" ]; then
-  TMP="$(mktemp -d)" || skip "no temporary folder"; trap 'rm -rf "$TMP"' EXIT
-  echo "fetch-ffmpeg: downloading $ASSET $VERSION" >&2
-  curl -fsSL --retry 2 --connect-timeout 20 --max-time 600 -o "$TMP/$ASSET" "$URL" || skip "the download failed"
-  GOT="$(shasum -a 256 "$TMP/$ASSET" | cut -d' ' -f1)"
-  [ "$GOT" = "$SHA" ] || skip "REFUSED: checksum mismatch"
-  gunzip -c "$TMP/$ASSET" > "$TMP/ffmpeg" || skip "could not unpack"
-  mkdir -p "$CACHE" && cp "$TMP/ffmpeg" "$CACHE/ffmpeg" && chmod 755 "$CACHE/ffmpeg" || skip "could not save it"
-fi
-mkdir -p "$DEST" && cp -p "$CACHE/ffmpeg" "$DEST/ffmpeg" || skip "could not copy it into the app"
+get() { # name, sha of the .gz
+  [ -f "$CACHE/$1" ] && return 0
+  TMP="$(mktemp -d)" || skip "no temporary folder"
+  echo "fetch-ffmpeg: downloading $1 $VERSION" >&2
+  curl -fsSL --retry 2 --connect-timeout 20 --max-time 600 -o "$TMP/$1.gz" "$BASE/$1-darwin-arm64.gz" || { rm -rf "$TMP"; skip "the download failed"; }
+  [ "$(shasum -a 256 "$TMP/$1.gz" | cut -d' ' -f1)" = "$2" ] || { rm -rf "$TMP"; skip "REFUSED: checksum mismatch"; }
+  mkdir -p "$CACHE" && gunzip -c "$TMP/$1.gz" > "$CACHE/$1.part" && chmod 755 "$CACHE/$1.part" && mv "$CACHE/$1.part" "$CACHE/$1" || { rm -rf "$TMP"; skip "could not unpack"; }
+  rm -rf "$TMP"
+}
+get ffmpeg 8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa
+get ffprobe d986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be
+mkdir -p "$DEST" && cp -p "$CACHE/ffmpeg" "$CACHE/ffprobe" "$DEST/" || skip "could not copy it into the app"

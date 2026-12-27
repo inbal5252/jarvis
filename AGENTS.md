@@ -140,3 +140,11 @@ Rules it keeps:
 - `sidecar/macpad.mjs` (rules) + `mobilepad.mjs` (page, `/pad.js`) + `/api/pad`: only a paired phone, only with `config.mobileControl` (its own switch), never with a private window in front or a locked Mac. Orders come from a fixed list; what he types is never logged. No model tool may reach it.
 - `mailfinds.mjs`: who waits, packages, subscriptions. Fixed code, no model, read only. `wakescene.mjs`: only music and a saved workspace may run by themselves after a clap. `brainmap.mjs` + `panel/brainmap.js`: the map keeps one canvas between redraws.
 - `draw.mjs`: `tidyFlow` reads `rules`/`edges` as links; `resolveTargets` leaves out a mark whose words are not on the screen instead of refusing the whole explanation.
+
+## The helpers and the video editor (27 Dec 2026, late)
+- `sidecar/helpers.mjs` puts them together (who is asked first, cards, Stop); each has its own file and its test in `test/helpers.test.mjs`: `lessonnotes`, `flashcards` (asked by `study.mjs`), `keepworking`, `quietcheck`, `timeuse`, `morningfinds`, `dropshelf`, `voicewrite`. Fixed phrases, no new tool, no prompt text.
+- Video: `videoeditor.mjs` (words, projects, taste), `videoplan.mjs` (all decisions, as numbers), `videorender.mjs` (ffmpeg, one shot at a time: 8 GB), `videotools.mjs`. The why of the numbers is in `docs/video-edits.md`. A new style is a branch in `styleTimeline` plus a grade; look at real frames before keeping it. His own files are only read.
+- Lesson sound is deleted minute by minute after it is written down. While it listens the light says "Taking notes" with a Stop; keep that.
+- Daily goals only prepare, one run a day, three at most, with a cap on tokens. Quiet checks are code, never a model, never at night, four messages a day at most.
+- `timeuse` keeps names of apps and sites, never titles; private windows only as "Private".
+- Files let go over Jarvis arrive as `{ type: 'dropped', paths }` from `main.rs`; only places `checkRead` allows, and nothing is read or moved until he says so. The model's tool may not type, rewrite a selection or move dropped files (`asked` in `helpers.mjs`).

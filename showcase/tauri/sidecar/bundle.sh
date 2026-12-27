@@ -53,3 +53,6 @@ echo '{"type":"module"}' > dist/package.json
 cp remote-bridge.mjs server-setup.sh dist/
 # Obscura, the browser without a window (obscura.mjs). An extra: without it Jarvis uses Chrome.
 bash fetch-obscura.sh dist/obscura || true
+# The video editor: its sounds and letters, and ffmpeg (an extra: without it only the video editor is missing).
+mkdir -p dist/video && cp -R video/sfx video/fonts dist/video/
+bash fetch-ffmpeg.sh dist/ffmpeg || true

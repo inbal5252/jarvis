@@ -108,6 +108,16 @@ fn to_sidecar(app: &AppHandle, msg: &Value) {
     }
 }
 
+/// Files he let go over Jarvis (the light at the top, the character or the panel): only their paths go to the sidecar (dropshelf.mjs).
+fn dropped(app: &AppHandle, e: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = e {
+        let list: Vec<String> = paths.iter().take(60).map(|p| p.to_string_lossy().into_owned()).collect();
+        if !list.is_empty() {
+            to_sidecar(app, &serde_json::json!({ "type": "dropped", "paths": list }));
+        }
+    }
+}
+
 fn to_overlays(app: &AppHandle, msg: &Value) {
     if let Some([x, y, w, h]) = point_target(msg) {
         // A drawing: go to the screen the marked thing is on, even if the cursor is elsewhere.
@@ -1093,6 +1103,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
                             hide_panel(&app2, "blur");
                         }
                         tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => keep_full(&w2),
+                        tauri::WindowEvent::DragDrop(_) => dropped(&app2, e),
                         _ => {}
                     });
                     if in_hands() {
@@ -1625,6 +1636,8 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         #[cfg(target_os = "linux")]
         let b = b.min_inner_size(size.width, size.height).max_inner_size(size.width, size.height);
         let w = b.build()?;
+        let drop_app = app.clone();
+        w.on_window_event(move |e| dropped(&drop_app, e));
         w.set_ignore_cursor_events(true)?;
         #[cfg(target_os = "windows")]
         not_covering(&w);

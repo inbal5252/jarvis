@@ -109,6 +109,8 @@ export function createEveryday(d) {
   }
   return {
     handle, tick, follow, undo, timers,
+    /** Questions that are ready already (flashcards.mjs): → the first one, out loud. done([[id, how it went]]) at the end. */
+    askQuiz(quiz, done) { study.start(quiz, done); return take(); }, writeQuiz: (text, count) => writeQuiz({ ask: d.ask, text, count }),
     start: () => timers.resume(),
     set(id) {
       if (id === 'inboxdaily') config.inboxDaily = config.inboxDaily === false; else if (id === 'weekauto') config.weekAuto = config.weekAuto === false;

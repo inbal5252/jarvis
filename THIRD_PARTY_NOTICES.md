@@ -13,6 +13,8 @@ Roamies is licensed under [AGPL-3.0](LICENSE). It builds on the components below
 | [Silero VAD](https://github.com/snakers4/silero-vad) 6.3, 16 kHz weights | tells a voice from noise on calls (`showcase/tauri/sidecar/silero.mjs`, weights in `sileroweights.mjs`) | MIT, © 2020-present Silero Team |
 | [Playwright MCP](https://github.com/microsoft/playwright-mcp) 0.0.88 with Playwright | works on websites in a Chrome window of its own (`webpages.mjs`) | Apache-2.0, © Microsoft Corporation |
 | [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands) 0.4.1675469240 | finds his hands in the camera picture, on the Mac (`showcase/panel/hand.js`) | Apache-2.0, © The MediaPipe Authors |
+| [SFX Kit](https://www.npmjs.com/package/@fastmotion/sfx) by Wyzowl, 40 sounds | sound effects of the video editor (`showcase/tauri/sidecar/video/sfx`) | CC0-1.0 |
+| [Rubik](https://github.com/googlefonts/rubik) | captions of the video editor (`showcase/tauri/sidecar/video/fonts`, cut to two weights and renamed) | SIL Open Font License 1.1 |
 | [obscura](https://github.com/h4ckf0r0day/obscura) 0.2.9, official macOS build without stealth, downloaded at build | a hidden fast browser for websites (`webengine.mjs`, `fetch-obscura.sh`) | Apache-2.0, © the obscura authors |
 | [opusscript](https://github.com/abalabahaha/opusscript) 0.1.1 with [libopus](https://opus-codec.org) | the sound of phone line calls | MIT; libopus BSD-3-Clause |
 | [Doto](https://github.com/oliverlalan/Doto), [Martian Mono](https://github.com/evilmartians/mono) and [Readex Pro](https://github.com/ThomasJockin/readexpro) (its Arabic letters, for replies in Arabic) fonts | text in the app | SIL Open Font License 1.1, texts in `showcase/onboarding/fonts/` |
@@ -32,5 +34,5 @@ cd showcase/tauri/src-tauri && cargo tree
 cd showcase/tauri/src-tauri/voice-win && cargo tree
 ```
 
-## FFmpeg (macOS builds, for the Shorts studio)
+## FFmpeg (macOS builds, for the video editor)
 The static Apple Silicon build from github.com/eugeneware/ffmpeg-static b6.1.1, run as a separate program. It includes libx264 and libass and is built with GPL and nonfree options: for personal use, do not redistribute it.

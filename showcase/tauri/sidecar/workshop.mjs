@@ -323,7 +323,7 @@ export function createWorkshop(d) {
     if (ticking) return; ticking = true;
     try {
       idleS = (await d.idle().catch(() => 0)) / 1000;
-      if (idleS < 120 && now() - lastFront >= 25_000) { lastFront = now(); snaps.look(await d.front().catch(() => null)); }
+      if (idleS < 120 && now() - lastFront >= 25_000) { lastFront = now(); const f = await d.front().catch(() => null); snaps.look(f); d.looked?.(f); }
       await triggers.tick().catch((e) => d.log?.('trigger_error', { error: clip(e?.message, 100) }));
       const q = queue(), busy = d.agents.list().filter((a) => a.state === 'working' || a.state === 'waiting').length, away = idleS * 1000 >= IDLE_MS, j = q.find((x) => !x.idle || away || state().night);
       if (j && busy < 2 && d.ready()) { await keep({ queue: q.filter((x) => x.id !== j.id) }); try { await startQueued(j); d.log?.('queue_start', { left: q.length - 1 }); } catch (e) { const left = (j.tries ?? 0) + 1; if (left < 3) await keep({ queue: [...queue(), { ...j, tries: left }] }); else d.tell({ title: 'A job from the queue did not start', body: `${clip(j.text, 80)}: ${clip(e?.message ?? e, 100)}` }); } }

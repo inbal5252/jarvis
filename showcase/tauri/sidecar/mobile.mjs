@@ -481,7 +481,7 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
 export const otherScript = (t) => { const all = String(t ?? '').match(/\p{L}/gu) ?? []; return all.length > 0 && all.filter((c) => !/[\p{Script=Latin}\p{Script=Hebrew}]/u.test(c)).length > all.length / 2; };
 /** Raw 16 kHz 16-bit sound as a WAV file. */
 export function wavOf(pcm, rate = 16000) { const h = Buffer.alloc(44); h.write('RIFF', 0, 'latin1'); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8, 'latin1'); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36, 'latin1'); h.writeUInt32LE(pcm.length, 40); return Buffer.concat([h, pcm]); }
-export function createHearing({ keys, fetchImpl = fetch, models = ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite'], timeout = 20_000, hedgeMs = 2500, log = () => {} } = {}) {
+export function createHearing({ keys, fetchImpl = fetch, models = ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite'], timeout = 20_000, hedgeMs = 2500, most = 1000, log = () => {} } = {}) {
   const resting = new Map();
   return async (wav) => {
     const audio = { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } }, ks = (await keys()).filter(Boolean), stop = new AbortController();
@@ -492,7 +492,7 @@ export function createHearing({ keys, fetchImpl = fetch, models = ['gemini-3.5-t
       const r = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': key, 'content-type': 'application/json' }, body: body(model), signal: AbortSignal.any([stop.signal, AbortSignal.timeout(timeout)]) });
       if (!r?.ok) throw new Error(`status ${r?.status}`);
       const j = await r.json();
-      const text = (j?.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim().slice(0, 1000);
+      const text = (j?.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim().slice(0, most);
       if (otherScript(text)) throw new Error('another language'); // a short English word once came back in Marathi: the next model listens instead
       return text;
     };

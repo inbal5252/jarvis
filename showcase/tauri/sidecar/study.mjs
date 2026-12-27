@@ -40,14 +40,16 @@ export function createStudy({ ask, tell, onEnd = () => {}, now = Date.now }) {
   const alive = () => !!s && (now() - s.at < IDLE_MS || (s = null, false));
   const current = () => s.questions[s.i], number = () => `Question ${s.i + 1} of ${s.questions.length}: ${current().q}`;
   function finish(lead = '') {
-    const { right, half, missed, i } = s, asked = i, points = right + half / 2; s = null; onEnd({ asked, right });
+    const { right, half, missed, i } = s, asked = i, points = right + half / 2; const { done, marks } = s; s = null; onEnd({ asked, right }); if (marks.length) void Promise.resolve(done?.(marks)).catch(() => {});
     if (!asked) return tell(`${lead}Stopped. No questions answered.`.trim());
     tell(`${lead}That's it: ${Number.isInteger(points) ? points : points.toFixed(1)} out of ${asked}.${missed.length ? ` Look again at: ${missed.slice(0, 3).map((m) => m.a).join('; ')}.` : ' All correct!'}`);
   }
+  const mark = (x, ok) => { if (x.id) s.marks.push([x.id, ok]); };
   function next(lead) { s.i++; if (s.i >= s.questions.length) return finish(`${lead} `); tell(`${lead} ${number()}`); }
   return {
     active: alive, state: () => (alive() ? { title: s.title, i: s.i + 1, of: s.questions.length, right: s.right } : null),
-    start(quiz) { s = { ...quiz, i: 0, right: 0, half: 0, missed: [], at: now(), busy: false }; tell(`${quiz.questions.length} questions on ${quiz.title}. Answer out loud. Say skip, hint, repeat or stop any time. ${number()}`); },
+    /** done([[card id, 'yes' | 'partly' | 'no']]) at the end, for flashcards.mjs. */
+    start(quiz, done = null) { s = { ...quiz, done, marks: [], i: 0, right: 0, half: 0, missed: [], at: now(), busy: false }; tell(`${quiz.questions.length} questions on ${quiz.title}. Answer out loud. Say skip, hint, repeat or stop any time. ${number()}`); },
     stop() { if (alive()) finish(); },
     /** Anything he says while a quiz runs. */
     async answer(said) {
@@ -55,12 +57,12 @@ export function createStudy({ ask, tell, onEnd = () => {}, now = Date.now }) {
       if (c === 'stop') return finish();
       if (c === 'repeat') return tell(number());
       if (c === 'hint') return tell(x.hint ? `Hint: ${x.hint}` : 'No hint for this one.');
-      if (c === 'skip') { s.missed.push(x); return next(`The answer is ${x.a}. ${x.why}`); }
+      if (c === 'skip') { mark(x, 'no'); s.missed.push(x); return next(`The answer is ${x.a}. ${x.why}`); }
       s.busy = true; let ok = sure(said, x.a);
       if (!ok) { try { ok = jsonIn(await ask(gradePrompt, `Question: ${x.q}\nRight answer: ${x.a}\nHis answer: ${clip(said, 400)}`))?.ok; } catch { ok = null; } }
       if (s !== me) return; s.busy = false;
       if (!['yes', 'partly', 'no'].includes(ok)) { s.missed.push(x); return next(`I couldn't check that one. The answer is ${x.a}.`); }
-      if (ok === 'yes') { s.right++; return next(s.i % 2 ? 'Right.' : 'Correct.'); }
+      mark(x, ok); if (ok === 'yes') { s.right++; return next(s.i % 2 ? 'Right.' : 'Correct.'); }
       if (ok === 'partly') { s.half++; s.missed.push(x); return next(`Partly. The full answer is ${x.a}. ${x.why}`); }
       s.missed.push(x); next(`Not quite. It's ${x.a}. ${x.why}`);
     },

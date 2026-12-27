@@ -85,7 +85,8 @@ export function createSearch({ store, read, embed = null, ask = null, interests 
     let rows = docs.filter(({ it }) => (!topic || it.topic === topic || (topic === 'ai' && it.topic === 'opensource') || (topic === 'opensource' && it.url.startsWith('https://github.com/'))) && (!days || now() - (it.at ?? it.got) < days * DAY) && (!since || it.got > since)).map((d) => {
       let s = 0; const hit = []; for (const w of qw) { const f = d.tf.get(w); if (!f) continue; hit.push(w); s += Math.log(1 + (N - df.get(w) + 0.5) / (df.get(w) + 0.5)) * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * d.n / avg)); } return { it: d.it, s, hit, love: [...love].filter((w) => d.tf.has(w)) };
     });
-    if (qw.length && !topic) rows = rows.filter((r) => r.s > 0); // a subject he named is a match in itself: the words then only put the list in order rows.sort((a, b) => b.s - a.s); rows = rows.slice(0, 60);
+    if (qw.length && !topic) rows = rows.filter((r) => r.s > 0); // a subject he named is a match in itself: the words then only put the list in order
+    rows.sort((a, b) => b.s - a.s); rows = rows.slice(0, 60);
     if (embed && qw.length && rows.length > 3) { try { const need = rows.filter((r) => !vecs.has(r.it.id)), [qv, ...vs] = await embed([q, ...need.map((r) => `${r.it.title}. ${r.it.text}`.slice(0, 600))]); need.forEach((r, i) => vecs.set(r.it.id, vs[i])); if (vecs.size > 2000) vecs = new Map([...vecs].slice(-1500)); for (const r of rows) r.v = cos(qv, vecs.get(r.it.id)); } catch { /* words alone */ } }
     const top = Math.max(...rows.map((r) => r.s), 1e-9);
     for (const r of rows) { const age = (now() - (r.it.at ?? r.it.got)) / DAY; r.total = (qw.length ? r.s / top : 0.4) + (r.v ?? 0) * 0.8 + 0.35 * Math.exp(-age / 14) + 0.05 * r.it.trust + Math.min(0.25, r.love.length * 0.08) + Math.min(0.15, Math.log10(1 + (r.it.score ?? 0)) / 30); }
