@@ -8,7 +8,6 @@ import { parseLayout, runLayout } from '../layout.mjs';
 import { createUndo, isUndo } from '../undo.mjs';
 import { createWatches, linesOf, money, parseWatch, priceOf, readPage } from '../pagewatch.mjs';
 import { inboxDue, isInboxRequest, mailsOf, runInbox } from '../inbox.mjs';
-import { channelVideos, createFollows, parseChannels, readComments } from '../channels.mjs';
 import { createStudy, parseStudy, sure } from '../study.mjs';
 import { jsonIn } from '../phrases.mjs';
 import { createInteractionState } from '../interactionstate.mjs';
@@ -73,23 +72,6 @@ test('the inbox: sorts, drafts only to the sender, never twice, never sends', as
   assert.equal((await runInbox({ mcp: null, ask, read, done: new Set(['m1']) })).drafts, 0);
   assert.match((await runInbox({ mcp: null, ask: async () => 'sorry', read })).error, /could not sort/); assert.match((await runInbox({ mcp: null, ask, read: async () => { throw new Error('no connected account'); } })).error, /connect Gmail/);
   const at = (h, m) => new Date(2026, 11, 23, h, m).getTime(); assert.equal(inboxDue({ on: true, today: 'd', now: at(8, 31) }), true); assert.equal(inboxDue({ on: true, today: 'd', now: at(8, 29) }), false); assert.equal(inboxDue({ on: true, today: 'd', lastDay: 'd', now: at(9, 0) }), false); assert.equal(inboxDue({ on: false, today: 'd', now: at(9, 0) }), false); assert.equal(inboxDue({ on: true, today: 'd', now: at(15, 0) }), false);
-});
-test('YouTube comments become a summary and replies he posts himself', async () => {
-  const c = (id, name, text, mine) => ({ snippet: { videoId: 'v1', topLevelComment: { snippet: { authorDisplayName: name, textDisplay: text, authorChannelId: { value: mine ? 'UCme' : id } } } } });
-  const seen = []; const read = async (_m, slug, a) => { seen.push(slug); return slug === 'YOUTUBE_GET_CHANNEL_STATISTICS' ? { items: [{ id: 'UCme' }] } : slug === 'YOUTUBE_LIST_CHANNEL_VIDEOS' ? { items: [{ snippet: { title: 'What if rain', resourceId: { videoId: 'v1' } } }] } : a.videoId ? { items: [c('a', 'Tom', 'Do one about snow!'), c('b', 'Me', 'thanks', true)] } : { items: [] }; };
-  const r = await readComments({ mcp: null, ask: async (_s, t) => { assert.match(t, /^1 \| What if rain \| Tom \| Do one about snow!$/); return '{"mood":"They like it.","asks":["What if it always snowed"],"replies":[{"n":1,"text":"Great idea, Tom!"},{"n":5,"text":"x"}]}'; }, read });
-  assert.match(r.say, /1 recent comment\. They like it\. They ask for: What if it always snowed\. I wrote 1 reply/); assert.match(r.file, /Great idea, Tom!/); assert.ok(seen.every((s) => !/CREATE|REPLY/.test(s)));
-  assert.match((await readComments({ mcp: null, ask: null, read: async () => { throw new Error('quotaExceeded'); } })).say, /allowance/);
-});
-test('other channels: a hit is measured against that channel’s own usual, and told once', async () => {
-  const now = Date.UTC(2026, 11, 23), day = (n) => new Date(now - n * 864e5).toISOString(), UC = `UC${'a'.repeat(22)}`; let store = {};
-  const vids = [[1e6, 3], [100, 0.2], [1e5, 9], [1.1e5, 12], [9e4, 20], [1.2e5, 40]].map(([v, d], i) => ({ id: `video-id-0${i}`, snippet: { title: `Clip ${i}`, publishedAt: day(d), channelTitle: 'Zack' }, statistics: { viewCount: String(v) } }));
-  const read = async (_m, slug) => (slug === 'YOUTUBE_GET_CHANNEL_ID_BY_HANDLE' ? { items: [{ id: UC, snippet: { title: 'Zack' } }] } : slug === 'YOUTUBE_LIST_CHANNEL_VIDEOS' ? { items: vids.map((v) => ({ snippet: { resourceId: { videoId: v.id } } })) } : { items: vids });
-  assert.ok(Math.abs((await channelVideos(null, { id: UC, name: 'Zack' }, { read, now }))[0].times - 9.09) < 0.1);
-  const F = createFollows({ load: () => store, save: async (o) => { store = o; }, mcp: null, read, now: () => now, ask: async () => '{"why":[{"n":1,"text":"a strong hook"}],"idea":"Open with the result."}' });
-  assert.match(await F.run(parseChannels('what took off')), /follow no channels/); assert.match(await F.run(parseChannels('follow the channel @zack')), /I follow Zack now/); assert.match(await F.run(parseChannels('follow the channel @zack')), /already/);
-  assert.match(await F.run({ kind: 'hot' }), /“Clip 0” from Zack: 1 million views, 9\.1 times their usual\. My guess: a strong hook\. For your channel: Open with the result/);
-  assert.match((await F.daily()).body, /Clip 0/); assert.equal(await F.daily(), null); assert.match(await F.run({ kind: 'unfollow', q: '@zack' }), /stopped following Zack/); assert.equal(await F.run({ kind: 'unfollow', q: 'me' }), null);
 });
 const QUIZ = JSON.stringify({ title: 'Rain', questions: [{ q: 'What falls?', a: 'Water', why: 'Clouds drop it.', hint: 'You drink it' }, { q: 'From where?', a: 'Clouds', why: 'They hold it.' }, { q: 'When?', a: 'In winter', why: 'It is cold.' }] });
 test('study mode: asked one at a time, meaning is what counts, and it ends with what to look at again', async () => {

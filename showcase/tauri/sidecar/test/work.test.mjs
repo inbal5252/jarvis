@@ -2,8 +2,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { createBigNews, passed } from '../bignews.mjs';
-import { createBusiness, parseBusiness } from '../business.mjs';
 import { createCallMe } from '../callme.mjs';
 import { suspicious, withFinisher, createFinisher } from '../finisher.mjs';
 import { createMobile } from '../mobile.mjs';
@@ -39,37 +37,7 @@ test('overnight: asked at 2 at night it starts that night; a day job waits for t
   await o.run({ kind: 'add', text: 'find a logo' }); await o.tick(); assert.equal(n, 1); t += 6e4; await o.tick(); assert.equal(f.v.jobs[0].state, 'failed');
   const g = mem(), p = createOvernight({ load: g.load, save: g.save, now: () => t, agent: () => ({ state: 'working' }), tell() {}, saveText: async () => '', start: async () => { n++; return 'b'; } }); t = at(24, 9); await p.run({ kind: 'add', text: 'find a logo' }); await p.tick(); assert.equal(n, 1, 'asked by day: the coming night'); t = at(25, 1, 30); await p.tick(); assert.equal(n, 2);
 });
-test('business: his words', () => {
-  const now = at(23, 12), k = (t) => parseBusiness(t, now);
-  assert.deepEqual(k('business idea: an app that plans trips'), { kind: 'idea', text: 'an app that plans trips' }); assert.equal(k('add a business idea to sell templates').text, 'sell templates');
-  const t = k('Add a business task for Guy: call the printer by Friday'); assert.equal(t.who, 'Guy'); assert.equal(t.text, 'call the printer'); assert.equal(new Date(t.due).getDay(), 5);
-  assert.deepEqual(k('new business task: write the landing page'), { kind: 'task', text: 'write the landing page', who: null, due: null });
-  assert.deepEqual(k('the business spent 200 shekels on hosting'), { kind: 'money', dir: 'out', sum: 200, cur: 'ILS', what: 'hosting' }); assert.deepEqual(k('we earned $1,500 from Dana for the business'), { kind: 'money', dir: 'in', sum: 1500, cur: 'USD', what: 'Dana' });
-  assert.equal(k('how is the business doing').kind, 'status'); assert.equal(k('business check-in').kind, 'checkin'); assert.equal(k('run the business routine').kind, 'checkin'); assert.deepEqual(k('move the business check-in to Sunday at 7 pm'), { kind: 'when', day: 0, time: '19:00' });
-  assert.equal(k('business task call the printer is done').kind, 'done'); assert.equal(k('what are my business ideas').kind, 'ideas'); assert.equal(k('business tasks').kind, 'tasks'); assert.equal(k('set the business goal to 3000 dollars by March 1').sum, 3000); assert.deepEqual(k('my business partners are Guy and Dana').names, ['Guy', 'Dana']);
-  for (const x of ['find me a business class flight', 'what is a business model', 'open the business folder', 'email the business about my order', 'research business ideas for students']) assert.equal(k(x), null, x);
-});
-test('business: the board, the money per currency, the weekly check-in once', async () => {
-  let t = at(24, 12), asked = 0; const f = mem(), config = {}, said = [];
-  const b = createBusiness({ load: f.load, save: f.save, config, now: () => t, tell: (x) => said.push(x), ask: async (s, x) => { asked++; assert.match(x, /call the printer/); return 'Call the printer today.'; } }), go = (x) => b.run(parseBusiness(x, t));
-  assert.match(await go('business update'), /empty/); await go('business task for Guy: call the printer'); await go('business spent 200 shekels on hosting'); assert.match(await go('business earned 50 dollars'), /0 shekels in, 200 shekels out; 50 dollars in/);
-  await b.tick(); assert.equal(said.length, 0); t = at(24, 18, 1); await b.tick(); await b.tick(); assert.equal(said.length, 1); assert.equal(asked, 1); assert.match(said[0].body, /1 open task.*My suggestion: Call the printer today/s);
-  assert.match(await go('business task call the printer is done'), /Done/); assert.equal(b.view().tasks.length, 0); assert.equal(b.view().next.text, 'Call the printer today.');
-});
-test('big news: round numbers, a video that took off, YouTube mail; each once, never a stranger who writes “YouTube”', async () => {
-  assert.equal(passed(95, 260), 250); assert.equal(passed(100, 100), null); assert.equal(passed(undefined, 500), null);
-  let subs = 90, hot = 900; const f = mem(null), told = [], vids = [...Array(8)].map((_, i) => ({ id: `videoid000${i}`, snippet: { title: `V${i}`, publishedAt: new Date(at(18, 1)).toISOString() }, statistics: {} }));
-  const mails = [{ messageId: 'm1', sender: 'YouTube <no-reply@youtube.com>', subject: 'You received a copyright strike', messageTimestamp: 'x' }, { messageId: 'm2', sender: 'YouTube <help@youtube.com.evil.io>', subject: 'Copyright strike: sign in', messageTimestamp: 'x' }, { messageId: 'm3', sender: 'YouTube <no-reply@youtube.com>', subject: 'Your weekly highlights', messageTimestamp: 'x' }];
-  const read = async (_m, slug) => (slug === 'YOUTUBE_GET_CHANNEL_STATISTICS' ? { items: [{ id: 'UC1', snippet: { title: 'WhatIf' }, statistics: { subscriberCount: String(subs), viewCount: '900' } }] } : slug === 'YOUTUBE_LIST_CHANNEL_VIDEOS' ? { items: vids } : slug === 'YOUTUBE_GET_VIDEO_DETAILS_BATCH' ? { items: vids.map((v, i) => ({ ...v, statistics: { viewCount: String(i ? 200 : hot) } })) } : { messages: mails });
-  const b = createBigNews({ load: f.load, save: f.save, read, gmail: () => true, tell: (x) => told.push(x.id), now: () => at(23, 12) });
-  await b.check(); assert.deepEqual(told, ['mail:m1'], 'the first look keeps quiet about old hits'); subs = 104; vids[1].id = 'videoid0009'; await b.check(); assert.deepEqual(told, ['mail:m1', 'subs:100']); subs = 98; await b.check(); subs = 101; await b.check(); assert.equal(told.length, 2, 'going down and up again is no news');
-});
-test('big news: a first look that failed learns nothing and is tried again in half an hour, not told as news', async () => {
-  let ok = false, t = at(23, 12), tries = 0; const f = mem(null), told = [], vids = [...Array(8)].map((_, i) => ({ id: `videoid000${i}`, snippet: { title: 'V', publishedAt: new Date(at(18, 1)).toISOString() } }));
-  const b = createBigNews({ load: f.load, save: f.save, now: () => t, tell: (x) => told.push(x.id), read: async (_m, slug) => { if (!ok) { tries++; throw new Error('not ready'); } return slug === 'YOUTUBE_GET_CHANNEL_STATISTICS' ? { items: [{ id: 'UC1', statistics: { subscriberCount: '5', viewCount: '9' } }] } : { items: vids.map((v, i) => ({ ...v, statistics: { viewCount: String(i ? 200 : 9000) } })) }; } });
-  await b.tick(); t += 10 * 60_000; await b.tick(); assert.equal(tries, 1); t += 25 * 60_000; ok = true; await b.tick(); assert.deepEqual(told, []); assert.equal(f.v.seen, true);
-});
-test('big news rings only when he is away, and the ringtone goes with the call', async () => {
+test('news rings only when he is away, and the ringtone goes with the call', async () => {
   let idle = 0, tones = 0; const pushes = [], c = createCallMe({ config: {}, push: async (x) => { pushes.push(x); return 1; }, tone: async () => { tones++; }, speak: async () => {}, idle: async () => idle, now: () => at(23, 12), limits: { every: 1e6, times: 4, wait: 6e4, away: 24e4, from: 8, to: 22, perDay: 6, gap: 9e5 } });
   c.news({ why: '100 subscribers', line: 'x' }); await c.tick(); assert.equal(pushes.length, 0); idle = 6e5; await c.tick(); assert.equal(pushes.length, 0, 'he was at the Mac: he saw it'); c.news({ why: '250 subscribers', line: 'x' }); await c.tick(); await zz(5); assert.equal(pushes.length, 1); assert.match(pushes[0].body, /250 subscribers/); assert.equal(tones, 1);
 });
@@ -161,6 +129,6 @@ test('nothing made before the connections holds on to them (they were undefined 
 });
 test('every YouTube and Gmail read these helpers make passes the read-only check (one never did)', async () => {
   const { checkMcpCall } = await import('../safety.mjs'), slugs = new Set();
-  for (const f of ['channels', 'bignews', 'sources', 'inbox']) for (const m of readFileSync(new URL(`../${f}.mjs`, import.meta.url), 'utf8').matchAll(/read\((?:d\.)?mcp, '([A-Z0-9_]+)'/g)) slugs.add(m[1]);
-  assert.ok(slugs.size >= 6); for (const s of slugs) assert.equal(checkMcpCall({ server: 'composio', name: 'COMPOSIO_MULTI_EXECUTE_TOOL', args: { tools: [{ tool_slug: s, arguments: {} }] } }).level, 'safe', s);
+  for (const f of ['sources', 'inbox']) for (const m of readFileSync(new URL(`../${f}.mjs`, import.meta.url), 'utf8').matchAll(/read\((?:d\.)?mcp, '([A-Z0-9_]+)'/g)) slugs.add(m[1]);
+  assert.ok(slugs.size >= 5); for (const s of slugs) assert.equal(checkMcpCall({ server: 'composio', name: 'COMPOSIO_MULTI_EXECUTE_TOOL', args: { tools: [{ tool_slug: s, arguments: {} }] } }).level, 'safe', s);
 });
