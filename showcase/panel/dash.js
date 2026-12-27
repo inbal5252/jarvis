@@ -10,6 +10,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
   const setOff = (l) => { try { localStorage.setItem('jarvis-off', JSON.stringify(l)); } catch { /* this window then shows them all */ } };
   // Hand-drawn for this app: one 24-unit grid, one stroke width, round ends (panel.css sets the stroke).
   const PATHS = {
+    pointer: 'M6 3.500l12.500 9-5.700.900 3.200 5.900-2.700 1.400-3.100-5.900L6 18.500Z', wheel: 'M12 20.500a8.500 8.500 0 100-17 8.500 8.500 0 000 17M12 9.500a2.500 2.500 0 100 5 2.500 2.500 0 000-5M12 3.500v6M12 14.500v6M3.500 12h6M14.500 12h6', windows: 'M3.500 5.500h11v9h-11ZM9.500 9.500h11v9h-11Z', sound: 'M4 9.500v5h3.500L12 18.500v-13L7.500 9.500ZM15.500 9a4 4 0 010 6M18 6.500a8 8 0 010 11', mic: 'M12 15a3 3 0 003-3V6.500a3 3 0 00-6 0V12a3 3 0 003 3ZM6 11.500a6 6 0 0012 0M12 17.500v3',
     hand: 'M8 12.500V6a1.500 1.500 0 013 0v5M11 11V4.500a1.500 1.500 0 013 0V11M14 11V6a1.500 1.500 0 013 0v7.500a7 7 0 01-7 7c-2.600 0-4-1.300-5.200-3.400L3.300 14a1.500 1.500 0 012.500-1.600L8 15',
     studio: 'M12 4l1.900 5.100L19 11l-5.100 1.900L12 18l-1.900-5.100L5 11l5.100-1.900ZM19 16v4M17 18h4', command: 'M5 5h5v5H5ZM14 5h5v5h-5ZM5 14h5v5H5ZM16.500 14v5M14 16.500h5', recall: 'M4 5h16v11H4ZM9 20h6M12 16v4M12 8v3l2 1.500', brain: 'M10.500 17a6.500 6.500 0 100-13 6.500 6.500 0 000 13M15.500 15.500L20 20', left: 'M14.500 5.500L8 12l6.500 6.500', right: 'M9.500 5.500L16 12l-6.500 6.500',
     business: 'M4 8h16v11H4ZM9 8V5.500h6V8M4 13h16', calls: 'M5 3.500h3.200l1.700 4.300-2 1.600a12 12 0 006.700 6.700l1.600-2 4.300 1.700V19a1.800 1.800 0 01-1.900 1.800A16.500 16.500 0 013.200 5.400 1.800 1.800 0 015 3.500Z', people: 'M9 11a3.500 3.500 0 100-7 3.500 3.500 0 000 7M2.500 20a6.500 6.500 0 0113 0M16 4.500a3.500 3.500 0 010 6.500M18 14.500a6.500 6.500 0 013.500 5.500', work: 'M5 6.500l1.500 1.500L9 5M5 12.500L6.500 14 9 11M5 18.500L6.500 20 9 17M12.500 7H20M12.500 13H20M12.500 19H20', connect: 'M9 3.500v4M15 3.500v4M6.500 7.500h11V11a5.500 5.500 0 01-11 0ZM12 16.500v4',
@@ -109,6 +110,8 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
   // One press for what he asks for most. Closing apps asks once more, in place.
   const QUICK = [['brief', 'Brief me', 'sun'], ['focus', 'Focus 25 min', 'focus'], ['away', 'I’m going out', 'calls'], ['tidy', 'Tidy apps', 'broom']];
   const quicks = (isAway) => el('div', { className: 'd-quick', role: 'group', 'aria-label': 'Quick actions' }, QUICK.map(([id, text, name]) => { const k = `q:${id}`, armed = ui.dArm === k; return button(armed ? 'Close all?' : id === 'away' && isAway ? 'I’m home' : text, () => { if (id === 'tidy' && !armed) { ui.dArm = k; render(k); setTimeout(() => { if (ui.dArm === k) { ui.dArm = null; render(); } }, 4000); return; } ui.dArm = null; dash({ do: 'quick', id }); render(k); }, { k, name, cls: armed ? 'danger' : '', title: id === 'tidy' ? 'Close every app that is not in your Dock' : undefined }); }));
+  // Hand mode, always in reach on Home: Jarvis's own screens, or the whole Mac.
+  const handRow = () => (window.HandMode ? el('div', { className: 'd-hands', role: 'group', 'aria-label': 'Hand mode' }, button('Hand mode', () => window.HandMode.enter(), { k: 'h:cards', name: 'hand', cls: 'main', title: 'See yourself and control Jarvis with your hands' }), button('Control my Mac by hand', () => window.HandMode.enter({ mac: true }), { k: 'h:mac', name: 'pointer', title: 'Your hand moves the real mouse' })) : null);
   // Which screens are on the bar.
   const pickScreens = () => [grid(tile('Your screens', [el('p', { className: 'd-none', textContent: 'Turn off the ones you don’t use. You can still ask for them: “show my money”.' }), el('div', { className: 'd-picks' }, AREAS.filter(([id]) => !FIXED.includes(id)).map(([id, name]) => { const on = !off().includes(id); return button(name, () => { setOff(on ? [...off(), id] : off().filter((x) => x !== id)); render(`pick:${id}`); }, { k: `pick:${id}`, name: id, pressed: on }); })), button('Done', () => { ui.dEdit = false; render('d-edit'); }, { k: 'd-done', cls: 'main' })], { cls: 'wide' }))];
 
@@ -146,7 +149,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
         // What the chief of staff prepared, first: each card waits for his Approve.
         const ready = d.prepared?.length ? more(s, { ...d, area: 'prepared', more: { cards: d.prepared } }) : [];
         for (const c of [next, todo]) c?.classList.add('d-first');
-        return [today(s, d), quicks(d.away), ...ready, desk(s.card ? work : null, focus, next, todo, weatherCard(d), healthToday(d), s.card ? null : work, f ? null : habits, due, night, music)];
+        return [today(s, d), quicks(d.away), handRow(), ...ready, desk(s.card ? work : null, focus, next, todo, weatherCard(d), healthToday(d), s.card ? null : work, f ? null : habits, due, night, music)];
   }
   const hmin = (v) => { const m = Math.round(v * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
   // How a measure is written and drawn: totals as bars, readings as a line.

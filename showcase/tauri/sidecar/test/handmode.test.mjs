@@ -12,7 +12,7 @@ const VIDEO = { w: 1000, h: 1000 }, SCREEN = { w: 1000, h: 1000 };
 function hand(x, y, { gap = 0.1, fist = false, two = false } = {}) {
   const S = 100, P = (dx, dy) => ({ x: 1 - (x + dx * S) / 1000, y: (y + dy * S) / 1000 }), p = Array.from({ length: 21 }, () => P(0.3, 1));
   p[0] = P(0.3, 1.6); p[4] = P(-gap / 2, 0); [[5, 0.1], [9, 0.3], [13, 0.5], [17, 0.7]].forEach(([i, bx]) => { p[i] = P(bx, 0.6); p[i + 1] = P(bx, 0.35); p[i + 2] = P(bx, 0.15); p[i + 3] = fist ? P(bx, 0.95) : P(bx, two && i > 9 ? 0.9 : -0.3); });
-  if (!fist) p[8] = P(gap / 2, 0); return p;
+  if (!fist) p[8] = P(gap / 2, 0); if (gap > 0.8) p[20] = P(1.4, -0.1); return p;
 }
 test('pinch, palm and fist are told apart, and a pinch does not flicker', () => {
   assert.equal(M.pose(hand(500, 500), false, 1).pose, 'pinch'); assert.equal(M.pose(hand(500, 500, { gap: 0.9 }), false, 1).pose, 'palm'); assert.equal(M.pose(hand(500, 500, { fist: true }), false, 1).pose, 'fist');
@@ -50,4 +50,15 @@ test('a yes needs a held pinch, and the pages load in order', () => {
   const js = read('../../../panel/hand.js'), heavy = new RegExp(/const HEAVY = \/(.+)\/i;/.exec(js)[1], 'i'), html = read('../../../panel/index.html');
   for (const w of ['Allow once', 'Send', 'Yes, send it', 'Delete', 'Pay', 'Confirm: Forget phones']) assert.match(w, heavy); for (const w of ['Start', 'Play', 'Home', 'Cancel']) assert.doesNotMatch(w, heavy);
   assert.ok(html.indexOf('handmath.js') < html.indexOf('hand.js"') && html.indexOf('hand.js"') < html.indexOf('"panel.js"')); assert.match(read('../../build.sh'), /dist\/vendor\/hands/);
+});
+test('the wheel, the knob and the real mouse: angles, reach and extra hand signs', () => {
+  assert.deepEqual([[0, -100], [100, 0], [0, 100], [-100, 0], [5, 5]].map(([x, y]) => M.spoke(x, y, 8)), [0, 2, 4, 6, -1]); assert.ok(Math.abs(M.turned(3.1, -3.1) - 0.0132) < 0.001, 'no jump at the seam');
+  const s = { w: 1440, h: 900 }; assert.deepEqual({ ...M.toPointer(0.99, 0.01, s) }, { x: 0, y: 0 }); assert.deepEqual({ ...M.toPointer(0.01, 0.99, s) }, { x: 1439, y: 899 });
+  assert.equal(M.pose(hand(500, 500, { gap: 0.4, two: true }), false, 1).pose, 'two'); assert.equal(M.pose(hand(500, 500, { gap: 0.6 }), false, 1).pose, 'free', 'a hand that only points is no open hand');
+});
+test('cards never cover each other and stand on the 8 point grid', () => {
+  for (const w of [1000, 1232, 1392, 1900]) for (const n of [1, 2, 3, 4]) for (const big of n > 1 ? [-1, 0, n - 1] : [-1]) {
+    const l = M.tile(n, { x: 24, y: 88, w, h: 560 }, { big }); assert.equal(l.length, n);
+    l.forEach((a, i) => { assert.ok([a.x, a.y, a.w, a.h].every((v) => v % 8 === 0), JSON.stringify(a)); assert.ok(a.x >= 24 && a.x + a.w <= 24 + w + 8 && a.y + a.h <= 88 + 560); for (const b of l.slice(i + 1)) assert.equal(M.covers(a, b), false, `${n} cards, ${w} wide`); });
+  }
 });

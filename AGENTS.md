@@ -120,7 +120,10 @@ Rules it keeps:
 
 ## Hand mode (27 Dec 2026)
 The panel page itself, full screen: `panel/hand.js` (camera, cards, pressing), `panel/handmath.js` (points to pinch, palm, fist; no page, tested in Node), `panel/hand.css`. Each card is `panel/index.html?card=area:life` (or `tab:model`) in a frame, so a new screen, button or setting in the panel works by hand without extra code. The tracker is MediaPipe Hands from npm, copied to `dist/vendor/hands` by `build.sh`. The sidecar side is `handMode()` in `sidekick.mjs`; the window side is `hands_panel` in `main.rs`.
+"My Mac" (`handsMac`): the page turns to glass and clicks go through it (`PANEL_HANDS` 2 in `main.rs`); `sidecar/handmac.mjs` checks every order against a fixed list and `src-tauri/pointer/main.swift` (built like `recall`, an extra that can't break the build) moves the real mouse. The wheel is `WHEELS` in `hand.js`: add an item there and, for something new on the Mac, its id in `job()`. Cards are placed by `tile()` on an 8 point grid and never cover each other.
 Rules it keeps:
+- No model tool may send `hands_mouse` or `hands_do`: they come only from the panel page, only while hand mode is on. No delete, close or quit in the wheel.
+- The mouse button is let go when the hand, the page or Jarvis disappears, and his own trackpad always wins.
 - Pictures stay on the page. Jarvis sees through the camera only with the usual camera switch.
 - A question's yes, and any button that starts with Allow, Send, Pay, Delete and the like (`HEAVY` in `hand.js`), needs a pinch held for a second. A hand that leaves the picture never presses.
 - The camera stops when hand mode ends or the window closes.

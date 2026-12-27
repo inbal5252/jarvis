@@ -26,6 +26,7 @@ import { createWorkplace, SECRET_NAME as COMPUTER_SECRET } from './workplace.mjs
 import { createSendWord, parseGroup, parseSend, parseSendDefault } from './sendword.mjs';
 import { bad, createCheckup, off, ok, paneUrl, parseCheckup } from './checkup.mjs';
 import { MORE, isWork, moreCards, offered } from './moretabs.mjs';
+import { createHandMac } from './handmac.mjs'; import { SPOTS } from './layout.mjs';
 import { closeApps, dropOldRoamies, oldRoamies, openApps, parseCloseApps, WHICH, whichApps } from './closeapps.mjs'; import { createWorking } from './working.mjs'; import { createKeeper } from './keeper.mjs'; import { healthDayLine, healthSummary, parseHealthDay } from './healthday.mjs';
 import { calendarLine, parseCalendarAsk } from './calendarask.mjs';
 import { sendFailures } from './messages.mjs';
@@ -1694,11 +1695,19 @@ function openDashboard(area = null) {
   openPanel('home'); menu();
 }
 // Hand mode (panel/hand.js): the panel fills the screen, and each card shows a screen of its own, so their data goes along.
-let handsOn = false, handAreas = [];
-function handMode(on, areas = null) {
-  const was = handsOn; handsOn = !!on; if (areas) handAreas = areas.filter((a) => AREAS.includes(a)).slice(0, 4);
+let handsOn = false, handsMac = false, handAreas = [];
+const handMac = createHandMac({ place: (spot) => hands('place', 'front', ...SPOTS[spot].map(String)), log: (k, v) => logLine(k, v), changed: () => { if (handsMac && !handMac.running) handMode(true, null, false); else if (handsOn) panel(); }, note: (t) => panelNote(t, true) });
+async function handMode(on, areas = null, mac = null) {
+  const was = handsOn, wasMac = handsMac; handsOn = !!on; if (areas) handAreas = areas.filter((a) => AREAS.includes(a)).slice(0, 4);
   if (handsOn && !glass()) { config.panelTheme = 'glass'; saveConfig(); sendGlass(); }
-  if (was !== handsOn) { logLine('hands', { on: handsOn }); send({ type: 'panel_hands', on: handsOn }); }
+  if (!handsOn) { handsMac = false; handMac.off(); }
+  else if (mac === true && !handsMac) { const why = MAC ? await handMac.on() : 'This works on a Mac only.'; if (!handsOn) return handMac.off(); if (why) panelNote(why, true); handsMac = !why; }
+  else if (mac === false) handsMac = false;
+  if (was !== handsOn || wasMac !== handsMac) {
+    logLine('hands', { on: handsOn, mac: handsMac }); send({ type: 'panel_hands', mode: handsOn ? (handsMac ? 2 : 1) : 0 });
+    if (handsMac) setTimeout(() => handMac.front(), 450);
+  }
+  if (handsOn && MAC) void handMac.prepare();
   for (const a of handsOn ? handAreas : []) safe(() => { void dashboard.want(a); }, null);
   if (handsOn && !panelOpen) openPanel('home'); panel();
 }
@@ -1709,7 +1718,7 @@ function dashboardRoute(text, opts = {}) {
     const c = parseDashboard(t);
     if (c && opts.answer && c.kind !== 'ask') return false; // opening a window here is no answer for somebody on his iPhone
     if (c) {
-      if (c.kind === 'open') { openDashboard(c.area); deliverLocal(t, c.area && c.area !== 'home' ? `Here is your ${c.area} screen.` : 'Here is your dashboard.', opts); } else if (c.kind === 'close') { send({ type: 'panel', msg: { kind: 'close' } }); deliverLocal(t, 'Closed.', opts); } else if (c.kind === 'hands') { const was = handsOn; handMode(c.on); deliverLocal(t, c.on ? (was ? 'Hand mode is already on.' : 'Hold up a hand.') : 'Hand mode is off.', opts); } else if (c.kind === 'size') { dashSize(c.full); openDashboard(); deliverLocal(t, c.full ? 'Dashboard, full size.' : 'Dashboard, small.', opts); } else void (c.what === 'channel' ? dashboard.channelNow() : dashboard.imported().then((d) => answerFrom(d, c.what))).then((line) => deliverLocal(t, line, opts)).catch(() => sorry(opts, 'I could not read that just now.'));
+      if (c.kind === 'open') { openDashboard(c.area); deliverLocal(t, c.area && c.area !== 'home' ? `Here is your ${c.area} screen.` : 'Here is your dashboard.', opts); } else if (c.kind === 'close') { send({ type: 'panel', msg: { kind: 'close' } }); deliverLocal(t, 'Closed.', opts); } else if (c.kind === 'hands') { const was = handsOn; handMode(c.on, null, c.mac === true ? true : null); deliverLocal(t, c.on ? (c.mac ? 'Your hand is the mouse now.' : was ? 'Hand mode is already on.' : 'Hold up a hand.') : 'Hand mode is off.', opts); } else if (c.kind === 'size') { dashSize(c.full); openDashboard(); deliverLocal(t, c.full ? 'Dashboard, full size.' : 'Dashboard, small.', opts); } else void (c.what === 'channel' ? dashboard.channelNow() : dashboard.imported().then((d) => answerFrom(d, c.what))).then((line) => deliverLocal(t, line, opts)).catch(() => sorry(opts, 'I could not read that just now.'));
       return true;
     }
     const v = goals.view(), like = (list, q) => { const w = String(q).toLowerCase().trim(); return list.some((x) => x.title.toLowerCase() === w || (w.length > 2 && (x.title.toLowerCase().includes(w) || (x.unit && w.includes(x.unit.replace(/s$/, '')))))); };
@@ -1737,7 +1746,7 @@ function onDash(m) {
   else if (m.do === 'quick' && m.id === 'away') presence.set(!presence.away(), 'button');
   else if (m.do === 'quick' && Object.hasOwn(QUICK_SAY, m.id)) { if (m.id === 'call') void callMe.run({ kind: 'now', brief: false, about: 'You asked me to call' }, { phones: mobile.view().notified || (mobile.here() ? 1 : 0) }).then((l) => l && panelNote(l)).catch(() => panelNote('I could not call. Try again.', true)); else void enqueue(QUICK_SAY[m.id]); }
   else if (m.do === 'size') dashSize(m.full === true);
-  else if (m.do === 'hands') handMode(m.on === true, Array.isArray(m.areas) ? m.areas.map(String) : null);
+  else if (m.do === 'hands') handMode(m.on === true, Array.isArray(m.areas) ? m.areas.map(String) : null, typeof m.mac === 'boolean' ? m.mac : null);
 }
 // A Connect button on the dashboard connects straight away (the same step as connect_app), never as a chat message: a message
 // would land in whatever conversation is open and the model could act on older requests in it. The answer shows in the panel.
@@ -4802,7 +4811,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    hands: handsOn, asks: handsOn ? asksNow() : [],
+    hands: handsOn, asks: handsOn ? asksNow() : [], hand: handsOn ? { ...handMac.view(), mac: handsMac } : null,
     sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, approvalsOff: (Array.isArray(config.approvalsOff) ? config.approvalsOff : []).filter((c) => ACTION_CLASSES.includes(c)), missionScreen: config.missionScreen !== false, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, nvidia: nvidiaServer() ? (nvidiaBusy ? 'busy' : 'ready') : null, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, proactive: { level: levelOf(config.proactiveLevel) }, brief: { deadlines: { scan: !!config.deadlineScan, open: deadlineStore.open().length, proposed: deadlineStore.proposals().length }, wrap: { on: config.wrapUp !== false, time: wrapTimeText(config.wrapTime) }, on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : keeper.can() ? { on: keeper.on(), keep: true } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
@@ -5615,6 +5624,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
   else if (m.type === 'panel_ask') panelAsk(m);
+  else if (m.type === 'hands_mouse') { if (handsMac) handMac.mouse(m); } // his own hand, from the panel page only
+  else if (m.type === 'hands_do') { if (handsOn) void handMac.do(m.id); }
   else if (m.type === 'panel_choose') { const q = asksNow().find((x) => x.id === m.id); if (handsOn && q?.choices.includes(m.value)) { logLine('hands_choose', { yes: m.value === q.choices[0] }); chooseAsk(m.id, m.value); panel(); } } // hand mode: a held pinch on one of the question's own buttons
   else if (m.type === 'chat_watch') { chatWatch = m.on === true; panel(); }
   else if (m.type === 'camera_toggle') { speakCam.manual(); camera.set(typeof m.on === 'boolean' ? m.on : !camera.on); }

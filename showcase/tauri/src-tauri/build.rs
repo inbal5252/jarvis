@@ -7,6 +7,7 @@ fn main() {
         build_swift_helper("hands");
         build_live_helper();
         build_recall_helper();
+        build_pointer_helper();
     }
     tauri_build::build()
 }
@@ -87,6 +88,34 @@ fn build_recall_helper() {
             }
         }
         Err(e) => println!("cargo:warning=screen memory helper: {e}"),
+    }
+}
+
+/// roamies-pointer (the real mouse for hand mode), put beside the app. An extra like roamies-live: if it can't be built (or swiftc is
+/// missing) the app is still built, and hand mode works on Jarvis's own screens only.
+#[cfg(target_os = "macos")]
+fn build_pointer_helper() {
+    use std::path::PathBuf;
+    println!("cargo:rerun-if-changed=pointer");
+    let (Ok(target), Ok(out)) = (std::env::var("TARGET"), std::env::var("OUT_DIR")) else { return };
+    let arch = if target.starts_with("aarch64") { "arm64" } else { "x86_64" };
+    let out = PathBuf::from(out);
+    let Some(dir) = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()) else { return };
+    let bin = dir.join("roamies-pointer");
+    let _ = std::fs::remove_file(&bin);
+    let built = std::process::Command::new("swiftc")
+        .args(["-O", "-swift-version", "5", "-target", &format!("{arch}-apple-macos13.5"), "-o"])
+        .arg(&bin)
+        .arg("pointer/main.swift")
+        .output();
+    match built {
+        Ok(o) if o.status.success() => println!("cargo:warning=hand mode helper: built"),
+        Ok(o) => {
+            for line in String::from_utf8_lossy(&o.stderr).lines().filter(|l| l.contains("error:")).take(12) {
+                println!("cargo:warning=hand mode helper: {line}");
+            }
+        }
+        Err(e) => println!("cargo:warning=hand mode helper: {e}"),
     }
 }
 

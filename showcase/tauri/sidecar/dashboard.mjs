@@ -144,9 +144,11 @@ const ASK = [
 /** { kind: 'open', area } | { kind: 'close' } | { kind: 'size', full } | { kind: 'ask', what } | null, for a whole utterance. */
 // Hand mode (panel/hand.js). Only whole sentences: "give me a hand" and "hands free" are something else.
 const HANDS = new RegExp(`${L}(?:(turn off|switch off|stop|leave|exit|close|end|quit)|turn on|switch on|start|open|enter|use|show|activate|go to|go into|begin)\\s+(?:the\\s+|my\\s+)?(?:hand|gesture|hands)\\s*-?\\s*(?:mode|controls?|tracking)${E}|${L}(?:hand|gesture)\\s*-?\\s*(?:mode|controls?)(?:\\s+(on|off))?${E}|${L}(?:let me|i want to)\\s+(?:control|use)\\s+(?:you|this|jarvis)\\s+with\\s+my\\s+hands?${E}`, 'i');
+const HANDS_MAC = new RegExp(`${L}(?:(?:let me |i want to )?(?:control|use|move|run)\\s+(?:my\\s+|the\\s+|this\\s+)?(?:mac|computer|laptop|mouse|cursor)\\s+(?:by|with|using)\\s+(?:my\\s+)?hands?|(?:(?:turn on|switch on|start|open)\\s+)?hand\\s+(?:mode|controls?)\\s+(?:on|for)\\s+(?:my\\s+|the\\s+)?(?:whole\\s+)?(?:mac|computer)|(?:(?:turn on|start)\\s+)?hand\\s+mouse)${E}`, 'i');
 export function parseDashboard(said) {
   const s = String(said ?? '');
   let m;
+  if (HANDS_MAC.test(s)) return { kind: 'hands', on: true, mac: true };
   if ((m = HANDS.exec(s))) return { kind: 'hands', on: !m[1] && !/^off$/i.test(m[2] ?? '') };
   if ((m = SIZE.exec(s))) return { kind: 'size', full: /^(?:full|big)/i.test(m[1]) };
   if (CLOSE.test(s)) return { kind: 'close' };
