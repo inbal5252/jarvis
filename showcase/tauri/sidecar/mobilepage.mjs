@@ -105,7 +105,7 @@ const HTML = String.raw`<!doctype html>
 `;
 const CSS = String.raw`/* The same room as the desktop panel (panel/dash.css): the orb is the lamp, its light takes the colour of the screen you are on. What tells you
    something sits on a quiet dark pane; what you can press is a shade brighter, and only the one main thing on a screen has the accent. Flat: no shine, no rims. One accent per screen, the iPhone's own font. */
-:root { --hue: 190; --chroma: .1; color-scheme: dark; --bg: #0a0d11; --ink: #f3f6f8; --ink-2: #c9d1d8; --ink-3: #a9b4bd; --bad: #ffab9c; --warn: #ffd08a; }
+:root { --sb: env(safe-area-inset-bottom); --hue: 190; --chroma: .1; color-scheme: dark; --bg: #0a0d11; --ink: #f3f6f8; --ink-2: #c9d1d8; --ink-3: #a9b4bd; --bad: #ffab9c; --warn: #ffd08a; }
 [data-area=content] { --hue: 300; } [data-area=life] { --hue: 25; --chroma: .13; } [data-area=money] { --hue: 82; --chroma: .125; } [data-area=goals] { --hue: 152; --chroma: .13; } [data-area=business] { --hue: 60; --chroma: .13; } [data-area=calls] { --hue: 235; --chroma: .12; } [data-area=people] { --hue: 340; --chroma: .12; } [data-area=work] { --hue: 270; --chroma: .11; } [data-area=web] { --hue: 215; --chroma: .12; } .shot { display: block; width: 100%; border-radius: 12px; margin: 0 0 8px; } .btn.stop { width: 100%; min-height: 48px; justify-content: center; font-weight: 600; background: #c0362c; color: #fff; } [data-area=connect] { --hue: 185; --chroma: .11; }
 body, #app, #lamp { --accent: oklch(80% var(--chroma) var(--hue)); --accent-hi: oklch(89% calc(var(--chroma) * .7) var(--hue)); --on: oklch(20% .03 var(--hue));
   --glass: rgba(255,255,255,.1); --rim: 0 0 transparent;
@@ -139,14 +139,14 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 header { display: flex; align-items: center; gap: 12px; padding: 8px 16px 8px; } header > div { flex: 1; min-width: 0; }
 header h1 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.2; } header p { margin: 0; font-size: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .call { min-height: 40px; border-radius: 24px; padding: 8px 16px 8px 12px; font-size: 16px; } .call svg { width: 19px; height: 19px; } header .round { width: 42px; height: 42px; min-height: 40px; } #back { margin: 0 -8px 0 -8px; } #back svg { width: 26px; height: 26px; } #eye[aria-pressed=true] { color: var(--accent-hi); }
-nav { position: absolute; z-index: 3; inset: auto 0 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 8px max(8px, env(safe-area-inset-right)) max(8px, calc(env(safe-area-inset-bottom) - 8px)) max(8px, env(safe-area-inset-left)); background: rgba(12,15,20,.86); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: inset 0 .5px 0 rgba(255,255,255,.14); }
+nav { position: absolute; z-index: 3; inset: auto 0 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 8px max(8px, env(safe-area-inset-right)) max(8px, calc(var(--sb) - 8px)) max(8px, env(safe-area-inset-left)); background: rgba(12,15,20,.86); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: inset 0 .5px 0 rgba(255,255,255,.14); }
 nav button { position: relative; min-height: 48px; padding: 3px 0 0; display: grid; justify-items: center; align-content: center; gap: 2px; font-size: 11px; font-weight: 500; line-height: 1.2; color: var(--ink-3); } nav svg { width: 25px; height: 25px; }
 nav [aria-current] { color: var(--accent-hi); }
 #tab-today:is(.todo, .need-dot)::after { content: ''; position: absolute; top: 4px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 2px rgba(16,21,27,.7); }
 #app.typing nav { display: none; }
 
 /* ---- pages and panes */
-.page { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 16px calc(80px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; gap: 12px; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12px); mask-image: linear-gradient(to bottom, transparent, #000 12px); }
+.page { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 16px calc(80px + var(--sb)); display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; gap: 12px; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12px); mask-image: linear-gradient(to bottom, transparent, #000 12px); }
 .page > .none:only-child { justify-self: center; margin-top: 30dvh; padding: 8px 16px; border-radius: 24px; background: var(--pane); box-shadow: var(--pane-rim); }
 .card { background: var(--pane); box-shadow: var(--pane-rim); border-radius: 24px; padding: 16px 16px; min-width: 0; } .card h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
 .card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; } .card li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; } .card li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -196,7 +196,7 @@ input[type=range] { -webkit-appearance: none; appearance: none; display: block; 
 #log li { max-width: 85%; padding: 8px 16px; border-radius: 24px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; } #log .jarvis { align-self: flex-start; background: var(--pane); box-shadow: var(--pane-rim); border-bottom-left-radius: 8px; } #log .me { align-self: flex-end; background: var(--accent); color: var(--on); border-bottom-right-radius: 8px; }
 #log .fail { align-self: center; background: oklch(38% .09 27 / .5); color: var(--ink); font-size: 15px; text-align: center; } #log .hello { align-self: center; margin: auto; background: none; text-align: center; color: var(--ink); font-size: 21px; font-weight: 500; line-height: 1.35; text-wrap: balance; } #log .ok { align-self: flex-start; background: none; padding: 2px 0 8px; } .dots { letter-spacing: 3px; color: var(--accent-hi); } #log .pic { padding: 4px; background: var(--pane); box-shadow: var(--pane-rim); } #log .pic img { display: block; max-width: 100%; max-height: 44dvh; border-radius: 16px; }
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px; }
-#say { margin: 8px 16px calc(72px + max(0px, env(safe-area-inset-bottom) - 8px)); } #app.typing #say { margin-bottom: 8px; } #text { resize: none; max-height: 34dvh; padding-left: 4px; } #say .inner { width: 46px; } #photo-b { color: var(--ink-2); margin-right: -8px; }
+#say { margin: 8px 16px calc(72px + max(0px, var(--sb) - 8px)); } #app.typing #say { margin-bottom: 8px; } #text { resize: none; max-height: 34dvh; padding-left: 4px; } #say .inner { width: 46px; } #photo-b { color: var(--ink-2); margin-right: -8px; }
 
 .bubs[hidden] { display: none; }
 /* ---- on the phone line: the Mac on top, the words under it */
@@ -204,7 +204,7 @@ input[type=range] { -webkit-appearance: none; appearance: none; display: block; 
 /* ---- watching the Mac */
 #watch { margin: 8px 16px 0; padding: 8px; background: var(--pane); box-shadow: var(--pane-rim); border-radius: 24px; } #watch-pic { display: block; width: 100%; padding: 0; } #watch-img, #watch-video { display: block; width: 100%; max-height: 38dvh; object-fit: contain; border-radius: 16px; background: #05070a; }
 #watch-say { margin: 8px 8px; font-size: 15px; color: var(--ink-2); } #watch-say:empty { display: none; } #watch-steps { list-style: none; margin: 8px 8px 2px; padding: 0; display: grid; gap: 4px; font-size: 15px; color: var(--ink-3); } #watch-steps:empty { display: none; } #watch-steps .now { color: var(--ink); } #watch-steps .bad { color: var(--bad); }
-#watch.full { position: fixed; inset: 0; z-index: 9; margin: 0; border-radius: 0; background: #05070a; display: grid; place-items: center; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); overflow: auto; } #watch.full #watch-img, #watch.full #watch-video { width: 100%; max-height: 92dvh; border-radius: 0; } #watch.full p, #watch.full ul { display: none; }
+#watch.full { position: fixed; inset: 0; z-index: 9; margin: 0; border-radius: 0; background: #05070a; display: grid; place-items: center; padding: env(safe-area-inset-top) 0 var(--sb); overflow: auto; } #watch.full #watch-img, #watch.full #watch-video { width: 100%; max-height: 92dvh; border-radius: 0; } #watch.full p, #watch.full ul { display: none; }
 @media (orientation: portrait) { #watch.full { overflow: hidden; } #watch.full #watch-pic { position: absolute; left: 50%; top: 50%; width: min(96dvh, 155vw); transform: translate(-50%, -50%) rotate(90deg); } #watch.full #watch-img, #watch.full #watch-video { width: 100%; max-height: none; } }
 
 .askcard p { margin: 0 0 12px; white-space: pre-wrap; } .askcard .row { margin: 0; }
@@ -212,7 +212,7 @@ input[type=range] { -webkit-appearance: none; appearance: none; display: block; 
 a.btn { display: inline-flex; align-items: center; text-decoration: none; margin-top: 12px; }
 
 /* ---- the call */
-.calling { position: fixed; inset: 0; z-index: 5; background: radial-gradient(34rem 30rem at 50% 38%, oklch(52% var(--chroma) var(--hue) / .5), transparent 72%), radial-gradient(26rem 22rem at 100% 100%, oklch(45% .1 245 / .35), transparent 72%), var(--bg); --accent: oklch(80% .1 190); --accent-hi: oklch(89% .07 190); align-items: center; justify-content: space-between; text-align: center; padding-bottom: calc(30px + env(safe-area-inset-bottom)); }
+.calling { position: fixed; inset: 0; z-index: 5; background: radial-gradient(34rem 30rem at 50% 38%, oklch(52% var(--chroma) var(--hue) / .5), transparent 72%), radial-gradient(26rem 22rem at 100% 100%, oklch(45% .1 245 / .35), transparent 72%), var(--bg); --accent: oklch(80% .1 190); --accent-hi: oklch(89% .07 190); align-items: center; justify-content: space-between; text-align: center; padding-bottom: calc(30px + var(--sb)); }
 .calling p { margin: 0; } #call-time { margin-top: 16px !important; padding: 4px 16px; border-radius: 16px; background: var(--pane); box-shadow: var(--pane-rim); color: var(--ink-2); font-variant-numeric: tabular-nums; } #call-state { font-size: 25px; font-weight: 600; letter-spacing: -.01em; } #call-words { min-height: 5.6em; max-height: 5.6em; overflow: hidden; padding: 0 24px; color: var(--ink-2); font-size: 18px; }
 #call-orb { transition: scale 90ms linear; display: block; } #call-tap { padding: 24px; border-radius: 50%; } #call-tip { min-height: 1.4em; font-size: 15px; color: var(--ink-3); visibility: hidden; } .calling[data-mode=speak] #call-tip { visibility: visible; }
 .call-buttons { display: flex; gap: 24px; } .call-buttons button { width: 76px; display: grid; justify-items: center; gap: 8px; padding: 0; background: none; box-shadow: none; font-size: 14px; font-weight: 500; color: var(--ink-2); } .call-buttons svg { width: 68px; height: 68px; padding: 24px; border-radius: 50%; background: var(--glass); box-shadow: var(--rim); color: var(--ink); } #hang svg { background: linear-gradient(170deg, #f2686c, #d8363c); color: #fff; } :is(#mute, #call-eye)[aria-pressed=true] svg { background: var(--ink); color: #111; }
@@ -300,12 +300,21 @@ header .round { width: 36px; height: 36px; min-height: 40px; } header .round svg
 .big { font-size: 26px; } .tiles .big { font-size: 22px; } .tiles .card h2 { font-size: 13.5px; color: var(--ink-3); }
 .tick svg { width: 24px; height: 24px; }
 /* the bar: solid and across the whole bottom, like the iPhone's own, so nothing shows through or beside it */
-nav { inset: auto 0 0 0; padding: 4px max(8px, env(safe-area-inset-right)) max(8px, calc(env(safe-area-inset-bottom) - 8px)) max(8px, env(safe-area-inset-left)); border-radius: 0; background: #0f1318; box-shadow: inset 0 .5px 0 rgba(255,255,255,.1); }
+nav { inset: auto 0 0 0; padding: 4px max(8px, env(safe-area-inset-right)) max(8px, calc(var(--sb) - 8px)) max(8px, env(safe-area-inset-left)); border-radius: 0; background: #0f1318; box-shadow: inset 0 .5px 0 rgba(255,255,255,.1); }
 nav button { min-height: 48px; font-size: 10px; border-radius: 16px; } nav svg { width: 21px; height: 21px; }
 nav [aria-current] { background: none; color: var(--accent-hi); } nav [aria-current] svg { color: var(--accent-hi); }
 .quad { gap: 8px; } .quad button { min-height: 92px; padding: 16px 16px; border-radius: 16px; background: var(--pane); box-shadow: var(--pane-rim); } .quad svg { width: 20px; height: 20px; }
 .quad [aria-pressed=true] { background: var(--accent); }
 @media (max-width: 350px) { .call { padding: 0; width: 36px; } }
+/* Fits the iPhone (27 December). iOS often tells a Home Screen app that the screen is shorter than it is, by exactly the status bar (WebKit bug
+   313800: 812 of 874 points), and leaves a strip at the bottom that no page can be sure to draw in. So: the page asks for the whole screen (min-height),
+   and where iOS still says no ("short", set by fit() below) the bar gives up its own space for the home line, and the strip has the bar's colour,
+   so the bar runs to the edge of the screen. Nothing is ever placed inside the strip: on some versions it is cut off there. */
+html { position: static; inset: auto; height: auto; min-height: calc(100% + env(safe-area-inset-top)); overflow: hidden; background: #0f1318; overscroll-behavior: none; touch-action: pan-x pan-y; }
+html:has(#app[hidden]), html:has(.calling:not([hidden])), html:has(#watch.full) { background: var(--bg); }
+html.short { --sb: 0px; } html.short .calling { background: radial-gradient(34rem 30rem at 50% 38%, oklch(52% var(--chroma) var(--hue) / .5), transparent 72%), var(--bg); }
+.page, #log, .calling { overscroll-behavior: contain; }
+html.home header { padding-top: 16px; } /* iOS blurs what is right under the clock */
 @media (prefers-reduced-transparency: reduce) { .card, .areas button { background: #141a20 !important; } }
 /* every press target is at least 44 px */
 header .round { width: 44px; height: 44px; min-height: 48px; }
@@ -909,6 +918,21 @@ const JS = String.raw`'use strict';
     api(T[0]).then(function (d) { if (at !== t || host.contains(document.activeElement) && document.activeElement.value) return; T[1](d); }, function (e) { if (t === 'stats' && !e.status && !lastStats) { var k = keptLife(); if (k) { if (at === 'stats') paintStats({ life: k }); return; } } if (host.querySelector('.card')) return e.status ? note(host, e) : null; host.replaceChildren(el('p', 'none', e.status ? e.message : 'I can’t reach your Mac.')); });
   }
   // An iPhone lays its keyboard over the page. While it is up the page ends where the keyboard starts, and the bar steps aside.
+  // The size of the screen (see "Fits the iPhone" in the styles).
+  var ROOT = document.documentElement, tallest = 0, app1 = navigator.standalone === true;
+  function fit() {
+    if (!app1) return; var up = innerHeight > innerWidth, all = up ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height), probe = el('i'); probe.style.cssText = 'position:fixed;visibility:hidden;padding-top:env(safe-area-inset-top)'; document.body.append(probe); var top = probe.offsetHeight; probe.remove();
+    var gap = all - innerHeight; ROOT.classList.toggle('home', top > 0); ROOT.classList.toggle('short', top > 0 && gap > 20 && gap < 120); tallest = Math.max(tallest, up ? innerHeight : 0);
+  }
+  ['resize', 'orientationchange', 'pageshow'].forEach(function (k) { addEventListener(k, fit); }); document.addEventListener('visibilitychange', function () { if (!document.hidden) fit(); }); fit();
+  // After the keyboard iOS can keep the page short. Taking the page away for one moment makes it measure again.
+  document.addEventListener('focusout', function () { if (!app1) return; setTimeout(function () { var f = document.activeElement; if (/^(?:INPUT|TEXTAREA)$/.test(f && f.tagName) || innerHeight < innerWidth) return; scrollTo(0, 0); if (innerHeight >= tallest - 4) return; var keep = [].map.call(document.querySelectorAll('.page, #log'), function (x) { return [x, x.scrollTop]; }), a = $('app'); a.style.display = 'none'; void a.offsetHeight; a.style.display = ''; keep.forEach(function (x) { x[0].scrollTop = x[1]; }); fit(); }, 160); });
+  // Locked in place: only a list that has more to show moves under a finger, never the screen itself, and two fingers don't zoom.
+  function moves(n, dx, dy) { for (; n && n !== document.body && n.nodeType === 1; n = n.parentElement) { if (n.tagName === 'INPUT' && n.type === 'range' || n === document.activeElement && /^(?:INPUT|TEXTAREA)$/.test(n.tagName)) return true; var s = getComputedStyle(n); if (Math.abs(dy) >= Math.abs(dx) ? /auto|scroll/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 1 : /auto|scroll/.test(s.overflowX) && n.scrollWidth > n.clientWidth + 1) return true; } return false; }
+  var from = null; document.addEventListener('touchstart', function (e) { var t = e.touches[0]; from = { x: t.clientX, y: t.clientY, ok: null }; }, { passive: true });
+  document.addEventListener('touchmove', function (e) { if (!from || !e.cancelable) return; if (e.touches.length > 1) return e.preventDefault(); if (from.ok === null) { var t = e.touches[0]; from.ok = moves(e.target, t.clientX - from.x, t.clientY - from.y); } if (!from.ok) e.preventDefault(); }, { passive: false });
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  addEventListener('scroll', function () { if (scrollY || scrollX) scrollTo(0, 0); }, { passive: true });
   var VV = window.visualViewport; function keys() { var up = VV.scale < 1.05 && innerHeight - VV.height > 120, a = $('app'); a.classList.toggle('typing', up); a.style.height = up ? VV.height + 'px' : ''; if (up) { scrollTo(0, 0); var f = document.activeElement; if (f && f.closest && f.closest('.page')) f.scrollIntoView({ block: 'center' }); } if (at === 'chat') log.scrollTop = log.scrollHeight; }
   if (VV) VV.addEventListener('resize', keys);
   Object.keys(TABS).forEach(function (k) { $('tab-' + k).addEventListener('click', function () { tab(k); }); });

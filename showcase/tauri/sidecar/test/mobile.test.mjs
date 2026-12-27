@@ -129,3 +129,8 @@ test('what he says at the Mac', () => {
   assert.equal(parseMobile('new phone app code'), 'code'); assert.equal(parseMobile('forget the phone app'), 'forget');
   for (const s of ['pair my phone', 'open the phone app store', 'make a phone app for my game', 'what is a phone app']) assert.equal(parseMobile(s), null);
 });
+// The phone app fits the iPhone: iOS may call the page a status bar shorter than the screen, and then nothing may sit in the strip below it.
+test('the phone app fills the screen and stays in place', async () => {
+  const { PAGES } = await import('../mobilepage.mjs'), read = (p) => { const x = PAGES[p]; return String(typeof x === 'string' ? x : x.body ?? x[1]); }, css = read('/app.css'), js = read('/app.js');
+  assert.match(css, /min-height: calc\(100% \+ env\(safe-area-inset-top\)\)/); assert.match(css, /html\.short \{ --sb: 0px; \}/); assert.equal(css.match(/env\(safe-area-inset-bottom\)/g).length, 1); assert.match(js, /touchmove[\s\S]{0,400}passive: false/);
+});
