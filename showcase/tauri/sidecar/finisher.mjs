@@ -40,7 +40,7 @@ export function suspicious({ words, reply, calls = [], unkept = [] }) {
   if (!calls.length) return work || promisesAction(reply) || saysChecking(reply) || claimsAction(reply) || claimsEffect(reply) ? { why: 'nothing_ran' } : null;
   if (!String(reply ?? '').trim()) return { why: 'silent' };
   if (!good.length) return { why: 'all_failed' };
-  if (promisesAction(reply)) return { why: 'promise' };
+  if (promisesAction(reply) && !did.length) return { why: 'promise' };
   if (work && denies(reply)) return { why: 'says_it_cannot' };
   // He asked about something of his own, and only the list of tools was looked at: that is no answer (his calendar, 23 December).
   if (work && good.every((c) => ['connection_tools', 'connect_app', 'list_capabilities', 'find_tools'].includes(c.name))) return { why: 'only_looked' };
@@ -82,10 +82,10 @@ export function createFinisher({ judge, work, speak, tools = () => [], name = ()
   async function verdict(turn, why, signal) {
     try {
       const out = jsonIn(await within(judge(JUDGE(name()), `Earlier conversation:\n${clip(context(), 2400) || '(none)'}\n\n${name()} said: "${clip(turn.words, 800)}"\n\nTools that ran:\n${ledger(turn.calls)}\n\nThe assistant said: "${clip(turn.reply, 700) || '(nothing)'}"\n\nAvailable tools: ${tools().join(', ')}`, signal), limits.judge));
-      if (out && ['talk', 'done', 'unfinished', 'ask'].includes(out.verdict)) return { verdict: out.verdict, todo: clip(String(out.todo ?? ''), 900) || turn.words };
+      if (out && ['talk', 'done', 'unfinished', 'ask'].includes(out.verdict)) return { verdict: out.verdict==='done'&&why==='all_failed'&&asksForWork(turn.words)?'unfinished':out.verdict, todo: clip(String(out.todo ?? ''), 900) || turn.words };
     } catch (e) { log('finisher', { step: 'judge', error: clip(String(e?.message ?? e), 120) }); }
     // No second opinion: only the clear cases go on. A step that worked is never done twice because the judge was slow.
-    return { verdict: !turn.calls.some((c) => !c.isError && !looks(c.name)) && asksForWork(turn.words) && ['nothing_ran', 'silent', 'promise', 'promise_unkept', 'claim', 'claim_unkept', 'calendar_claim'].includes(why) ? 'unfinished' : 'done', todo: turn.words };
+    return { verdict: !turn.calls.some((c) => !c.isError && !looks(c.name)) && asksForWork(turn.words) && ['nothing_ran', 'silent', 'promise', 'promise_unkept', 'claim', 'claim_unkept', 'calendar_claim', 'all_failed', 'unconfirmed'].includes(why) ? 'unfinished' : 'done', todo: turn.words };
   }
   /** What a finished live turn still owes him, as more events of the same turn. Yields nothing when there is nothing to do. */
   async function* after(turn, { signal, sureOnly = false } = {}) { // sureOnly: a model that writes. Only a promise or a claim with nothing at all behind it

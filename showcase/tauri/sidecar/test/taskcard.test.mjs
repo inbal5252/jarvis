@@ -26,3 +26,9 @@ c.start('5', 'window_control', {}, 'close it'); c.end('5', false, 'Clicked. Not 
 assert.match(c.finish(), /not confirmed/);
 c.start('6', 'pointer_drag', {}, 'drag'); assert.equal(c.finish({ stopped: true }), 'Stopped');
 assert.equal(c.state().steps[0].status, 'failed');
+c.start('7','draw',{},'Draw a water cycle');
+c.end('7',true,'needs parts');
+c.start('8','draw',{},'Draw a water cycle');
+c.end('8',false,'Drew the diagram');
+assert.equal(c.finish(),'Done after recovery');
+assert.equal(c.state().title,'Draw a water cycle');

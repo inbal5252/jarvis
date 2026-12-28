@@ -5,7 +5,7 @@ import { describe } from './activity.mjs';
 import { UNCONFIRMED_RESULT } from './geminilive.mjs';
 
 // Tools that change something (EFFECTISH + the ones that open, play, connect or send).
-export const CARD_TOOLS = new Set(['act_in_app', 'web_page', 'type_in_window', 'window_control', 'pointer_drag', 'focus_app', 'write_in_docs', 'play_music', 'open',
+export const CARD_TOOLS = new Set(['draw', 'act_in_app', 'web_page', 'type_in_window', 'window_control', 'pointer_drag', 'focus_app', 'write_in_docs', 'play_music', 'open',
   'quit_app', 'run_command', 'write_file', 'add_connection', 'use_connection', 'message_contact', 'schedule_job', 'update_job']);
 
 const clip = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
@@ -21,7 +21,7 @@ export function createTaskCard({ now = () => Date.now() } = {}) {
       if (!CARD_TOOLS.has(name)) return false;
       const d = describe(name, args ?? {});
       if (!card || card.endLabel) { card = { title: clip(title, 70) || d?.[0] || 'Working', startedAt: now(), endedAt: null, steps: [], endLabel: null }; open.clear(); }
-      const step = { label: d?.[0] ?? name.replace(/_/g, ' '), status: 'running', note: '', at: now(), ms: null };
+      const step = { tool:name, label: d?.[0] ?? name.replace(/_/g, ' '), status: 'running', note: '', at: now(), ms: null };
       card.steps.push(step); open.set(id, step); return true;
     },
     end(id, isError, result) {
@@ -39,7 +39,10 @@ export function createTaskCard({ now = () => Date.now() } = {}) {
       for (const s of open.values()) { s.status = 'failed'; s.note = 'stopped before it finished'; }
       open.clear();
       const bad = card.steps.find((s) => s.status === 'failed'), un = card.steps.some((s) => s.status === 'unconfirmed');
-      card.endLabel = stopped ? 'Stopped' : bad ? `Didn't finish: ${bad.note}` : un ? 'Done, but not confirmed. Please check' : 'Done';
+      const recovered=bad&&card.steps.filter(s=>s.status==='failed').every(f=>{
+        const i=card.steps.indexOf(f);return card.steps.slice(i+1).some(s=>s.tool===f.tool&&s.status==='done');
+      });
+      card.endLabel = stopped ? 'Stopped' : recovered&&!un?'Done after recovery':bad ? `Didn't finish: ${bad.note}` : un ? 'Done, but not confirmed. Please check' : 'Done';
       card.endedAt = now(); return card.endLabel;
     },
     clear() { card = null; open.clear(); },

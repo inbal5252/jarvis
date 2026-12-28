@@ -4,7 +4,7 @@ export function createLocalChat({changed, messages}) {
   const push=(role,text,open,preview)=>{
     if (!text) return;
     if (open) for (const r of rows) if(r.open===open) delete r.open;
-    rows.push({role,text:String(text).slice(0,3000),open,...(preview?{preview}:{}),at:messages().length});
+    rows.push({role,text:String(text).slice(0,64000),open,...(preview?{preview}:{}),at:messages().length});
     rows=rows.slice(-30);changed();
   };
   function receive(t,run){

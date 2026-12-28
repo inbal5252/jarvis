@@ -167,7 +167,13 @@ function tidyMark(m) {
   for (const k of ['at', 'to', 'tie']) if (typeof m[k] === 'string' && m[k].trim()) m = { ...m, [k]: { text: m[k].trim() } };
   // An empty field (text: "") is one left out, not a mistake to send back.
   if (Object.values(m).includes('')) m = Object.fromEntries(Object.entries(m).filter(([, v]) => v !== ''));
+  if(m.kind==='model'&&isObj(m.model))m={...m.model,...m,parts:m.parts??m.model.parts};
   m = fixShapes(m);
+  if(Array.isArray(m.parts))m.parts=m.parts.map(p=>{
+    if(!isObj(p?.motion))return p;
+    const axis=p.motion.axis, map=Array.isArray(axis)&&axis.length===3?['x','y','z'][axis.findIndex(n=>Math.abs(n)===1)]:axis;
+    return {...p,motion:{...p.motion,do:p.motion.do??p.motion.type,...(map?{axis:map}:{})}};
+  });
   if (m.kind === 'flow' || (!m.kind && Array.isArray(m.nodes))) m = tidyFlow(m);
   if (m.kind === 'button' && !m.text && typeof m.label === 'string') return { ...m, text: m.label };
   if (m.kind === 'card' && !m.text && !m.heading && typeof m.title === 'string') return { ...m, heading: m.title };
@@ -181,6 +187,12 @@ function tidyBeat(b) {
   if (Object.keys(extra).length && Array.isArray(marks)) {
     if (!marks.length && extra.kind) marks = [extra];
     else if (marks.length === 1 && isObj(marks[0]) && (!extra.kind || extra.kind === marks[0].kind)) marks = [{ ...extra, ...marks[0] }];
+  }
+  if(Array.isArray(marks)&&marks.some(m=>m?.kind==='node')){
+    const nodes=marks.filter(m=>m?.kind==='node').map(m=>({...m,id:String(m.id),text:m.text||m.label}));
+    const edges=marks.filter(m=>m?.kind==='flow'&&m.from!=null&&m.to!=null).map(m=>({from:String(m.from),to:String(m.to),label:m.label,flow:true}));
+    const rest=marks.filter(m=>m?.kind!=='node'&&!(m?.kind==='flow'&&m.from!=null&&m.to!=null));
+    marks=[...rest,{kind:'flow',title:b.heading||b.title,nodes,links:edges.length?edges:undefined}];
   }
   // No line to say (#117): it draws without a caption instead of the whole drawing failing.
   return { ...b, say: typeof b.say === 'string' ? b.say : '', marks: Array.isArray(marks) ? marks.map(tidyMark) : marks };

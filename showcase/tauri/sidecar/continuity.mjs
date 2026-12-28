@@ -105,7 +105,7 @@ export function issueTracker(){
   const recent=[];
   function observe(kind,data){
     if(!/error|failed|timeout|offline|crash/i.test(kind+' '+(data?.kind||'')+' '+(data?.result==='failed'?'failed':'')))return;
-    const area=/draw/.test(data?.tool)?'drawing':/voice|live|line/i.test(kind)?'voice':/mobile/i.test(kind)?'phone':/builder|app/i.test(kind)?'builder':'local task';
+    const area=data?.id==='screen'?'screen capture':data?.id==='hands'?'app control':/draw/.test(data?.tool)?'drawing':/voice|live|line/i.test(kind)?'voice':/mobile/i.test(kind)?'phone':/builder|app/i.test(kind)?'builder':'local task';
     recent.unshift({area,time:new Date().toLocaleTimeString()});recent.length=Math.min(recent.length,20);
   }
   return {observe,list:()=>recent.slice()};

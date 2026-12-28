@@ -91,9 +91,9 @@ const sizes = (ev) => ev.filter((e) => e.type === 'audio').map((e) => e.pcm.leng
   const s = mk(WS), logs = [];
   s.log = (k, d) => logs.push([k, d]);
   const ev = await collect(s.turn('what is on my screen', { runTool: async () => ({ text: 'Screen recording is not allowed', isError: true }) }));
-  assert.equal(texts(ev), 'I could not see your screen.');
+  assert.match(texts(ev), /couldn.t capture your screen/);
   const note = WS.made[0].sent.filter(isNote)[0];
-  assert.match(noteOf(note), /^\[system note: the screenshot failed: Screen recording is not allowed\./);
+  assert.equal(note,undefined,'failed capture ends without inviting a guessed continuation');
   assert.ok(!WS.made[0].sent.some((m) => m.realtimeInput?.video));
   assert.ok(logs.some(([k, d]) => k === 'live_guard' && d.kind === 'screen_failed'));
   s.close();
@@ -260,3 +260,36 @@ for (const t of ['I can click it if you like.', "I'll open it now", 'The link is
   }
 }
 console.log('livescreen ok');
+// Audio that precedes the input transcript keeps its first chunk for an ordinary question.
+{
+  const WS=mockWS((sock,m)=>{
+    if(m.setup)return sock.server({setupComplete:{}});
+    if(m.realtimeInput?.activityEnd){
+      audioChunk(sock,8);
+      sock.server({serverContent:{outputTranscription:{text:'Here is the whole sentence.'}}});
+      sock.server({serverContent:{inputTranscription:{text:'Tell me a short fact'}}});
+      audioChunk(sock,10);
+      sock.server({serverContent:{turnComplete:true}});
+    }
+  });
+  const s=mk(WS);
+  await s.audioStart();s.sendAudio(Buffer.alloc(20));s.audioEnd();
+  const ev=await collect(s.turn(null,{audio:true}));
+  assert.deepEqual(sizes(ev),[8,10]);
+  assert.equal(texts(ev),'Here is the whole sentence.');
+  s.close();
+}
+{
+  const {livePlayback}=await import('../geminilive.mjs');
+  const output=[],p=livePlayback({id:'fallback-test',emit:m=>output.push(m)});
+  assert.equal(p.fallback('This whole sentence is ready.'),true);
+  assert.equal(p.fallback('Do not repeat it.'),false);
+  p.end();
+  assert.equal(output.filter(m=>m.local).length,1);
+  const speech=[],a=livePlayback({id:'native-test',emit:m=>speech.push(m)});
+  a.pcm(Buffer.alloc(20));
+  assert.equal(a.fallback('Already spoken.'),false);
+  a.exact('Completed once.');
+  assert.equal(speech.filter(m=>m.local).length,1);
+  assert.equal(speech.at(-1).local,'Completed once.');
+}

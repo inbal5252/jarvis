@@ -11,6 +11,7 @@
   let lead = LEAD, late = false;
   let ac = null, out = null, meter = null, buf = null, id = null, endAt = 0, lv = 0;
   const live = new Set();
+  let localVoice=null;
   // How fast the voice talks (characters a second), learned from each whole reply: its audio length against how much
   // text it said. Drawings pace their marks to it (ink.js).
   let rate = 15, secs = 0;
@@ -59,6 +60,7 @@
   };
 
   const stop = () => {
+    if(localVoice){window.speechSynthesis?.cancel();localVoice=null;}
     if (id) isOver(id);
     id = null; endAt = 0;
     if (!ac || !live.size) return;
@@ -95,19 +97,29 @@
         feels.get(m.id).push([m.at ?? 0, m.feel]);
         return;
       }
+      if(m.local){
+        if(!window.speechSynthesis||!window.SpeechSynthesisUtterance)return;
+        stop();id=m.id;
+        const utterance=localVoice=new window.SpeechSynthesisUtterance(m.local);
+        utterance.volume=volume;
+        const end=()=>{if(localVoice===utterance){localVoice=null;isOver(m.id);}};
+        utterance.onend=end;utterance.onerror=end;
+        window.speechSynthesis.speak(utterance);
+        return;
+      }
       if (m.end) { // the last chunk is already scheduled
         isOver(m.id);
         if (m.id === id && m.chars > 20 && secs > 1) rate = Math.min(30, Math.max(8, rate * 0.6 + (m.chars / secs) * 0.4));
         return;
       }
-      if (m.pcm) play(m);
+      if (m.pcm && !over.has(m.id)) play(m);
     },
     playing: () => !!ac && ac.state === 'running' && live.size > 0 && ac.currentTime < endAt + 0.05,
     cps: () => rate,
     // Seconds of the current reply heard so far (waits for chunks that came late don't count), or null with none.
     played,
     // A reply is still being said: more of it is coming, or some is still sounding.
-    speaking() { return id != null && (!over.has(id) || this.playing()); },
+    speaking() { return id != null && (!!localVoice || !over.has(id) || this.playing()); },
     // The feeling in what's being said right now (null: none, or nothing playing).
     feel() {
       const list = feels.get(id);
@@ -119,7 +131,7 @@
     },
     lead: () => lead,
     // That reply has nothing left to play: its end arrived (or it was stopped), and nothing is still sounding.
-    finished(rid) { return !this.playing() && (!rid || over.has(rid)); },
+    finished(rid) { return !localVoice && !this.playing() && (!rid || over.has(rid)); },
     // Smoothed RMS, roughly 0 (quiet) to 1 (loud speech).
     level() {
       if (!this.playing()) return (lv = 0);

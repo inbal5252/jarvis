@@ -205,8 +205,9 @@ for (const w of ['what am I doing wrong', 'what are we doing for dinner', 'what 
   assert.ok(te?.isError); assert.match(te.result, /timed out|too long/i);
   assert.equal(seen?.aborted, true);
   assert.ok(!s.shotTurn, 'the take flag is cleared');
-  assert.equal(ev.filter((e) => e.type === 'audio').map((e) => e.pcm.length).join(), '6'); // the guess was held back, the note's answer played
-  assert.ok(WS.made[0].sent.some((m) => isNote(m) && /screenshot failed/.test(noteText(m))));
+  assert.equal(ev.filter((e) => e.type === 'audio').length,0,'no guessed audio after a failed capture');
+  assert.match(ev.filter(e=>e.type==='text').map(e=>e.text).join(''),/couldn.t capture/);
+  assert.ok(!WS.made[0].sent.some((m) => isNote(m) && /screenshot failed/.test(noteText(m))),'no model retry after capture failure');
   s.close();
 }
 

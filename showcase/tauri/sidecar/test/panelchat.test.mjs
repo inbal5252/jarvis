@@ -67,6 +67,12 @@ assert.equal($('#chat-input').getAttribute('aria-label'), `Message ${NAME}`);
 assert.equal($('#chat-busy').hidden, true);
 assert.equal($('#chat-stop').hidden, true);
 
+chat([],{localWork:'Researching a public page'});
+assert.equal($('#chat-stop').hidden,false);
+assert.equal($('#chat-busy').textContent,'Researching a public page');
+chat([],{localWork:''});
+assert.equal($('#chat-stop').hidden,true);
+
 // History: his messages on the right, the others on the left, as plain text, newest last.
 chat([{ role: 'user', text: 'hello <b>there</b>' }, { role: 'assistant', text: 'Hi Inbal.\nHow are you?' }, { role: 'user', text: 'fine' }]);
 const rows = [...document.querySelectorAll('#chat-list .msg')];

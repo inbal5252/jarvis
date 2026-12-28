@@ -411,7 +411,7 @@
         if (speech && LISTY.test(spoken + e.text)) {
           // Move what's been said so far onto the card and carry on there.
           const so = (spoken + e.text).replace(/^\s+/, '');
-          speech.end(); a.hush(); speech = null; spoken = '';
+          speech.end(); speech = null; spoken = '';
           research = 'writing';
           panel()?.open({ status: 'Writing it up', near: near() }).append(so);
           break;

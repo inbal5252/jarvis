@@ -97,3 +97,13 @@ for (const linux of [true, false]) {
   assert.ok(out.finished('replacement'));
 }
 console.log('voiceout tests: passed');
+{
+  const p=player(false);
+  p.at(0,'old');
+  p.out.stop();
+  const count=p.starts.length;
+  p.out.handle({id:'old',rate:44100,pcm:chunk});
+  assert.equal(p.starts.length,count,'late chunks cannot revive a stopped reply');
+  p.at(2,'new');
+  assert.equal(p.starts.length,count+1,'the next reply still plays');
+}

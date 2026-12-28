@@ -89,7 +89,7 @@ export function createAtelier(d){
   async function tick(){
     const w=scout.load();
     if(!w.topic||monitor||now()<w.next||active||offline||!d.may())return;
-    const c=monitor=new AbortController();
+    const c=monitor=new AbortController();d.changed();
     try{
       const rows=await evidence(d,w.topic,c.signal,'scout');
       c.signal.throwIfAborted();
@@ -100,16 +100,16 @@ export function createAtelier(d){
       c.signal.throwIfAborted();
       if(scout.load().id===w.id)await scout.save({...w,seen:entries.length?entries:w.seen,next:now()+6*3600000,checked:now(),count:rows.length});
     }catch{if(!c.signal.aborted&&scout.load().id===w.id)await scout.save({...w,next:now()+3600000});}
-    finally{monitor=null;}
+    finally{monitor=null;d.changed();}
   }
   function work(name,fn){
     if(active)return Promise.resolve('Already working on '+active.name+'. Type “Stop local work” first.');
-    const job=active={name,c:new AbortController()};d.changed();
+    const job=active={name:clip(name,40),c:new AbortController()};d.changed();
     return Promise.resolve().then(()=>fn(job.c.signal)).then(t=>job.c.signal.aborted?'Stopped.':t,
       ()=>{if(job.c.signal.aborted)return 'Stopped.';d.log?.('atelier_error',{name});return 'Couldn’t complete '+name+' on this Mac. Earlier outputs remain available. Try a shorter request or “Self heal”.';})
       .finally(()=>{if(job===active)active=null;d.changed();});
   }
-  function halt(){active?.c.abort();monitor?.abort();cont.stop();repair=null;}
+  function halt(){active?.c.abort();monitor?.abort();cont.stop();repair=null;void scout.save({}).catch(()=>{});d.changed();}
   async function diagnose(s){
     const recent=d.issues?.list()??[],p=d.builder.last();
     const summary=['Runtime since launch · '+recent.length+' recent errors',...recent.slice(0,7).map(x=>x.time+' · '+x.area)];
@@ -142,7 +142,7 @@ export function createAtelier(d){
     });
   }
   function said(input){
-    const t=tidy(input),say=x=>Promise.resolve(x);
+    const t=tidy(input).replace(/^factory\b/i,'jarvis factory'),say=x=>Promise.resolve(x);
     let m;
     if(/^(?:new tools|more local commands|jarvis tools|feature guide)$/i.test(t))return say(help);
     if(camera.test(t))return say('On your paired iPhone, open Camera → Local tools. Choose Eyes or Glasses for spoken observations, Director’s view for framing, Before then What changed for differences, or aim the center at a wall for a paint preview. Add 3D places furniture.');
@@ -204,5 +204,5 @@ export function createAtelier(d){
     }
     return work('local project',s=>cont.run(t,s));
   }
-  return {said,tick,localAnswer,clear(){context=[];},get offline(){return offline;},get busy(){return !!active||!!monitor;},get name(){return active?.name||'Money Scout';},stop:halt};
+  return {said,tick,localAnswer,clear(){context=[];},get offline(){return offline;},get busy(){return !!active||!!monitor;},get name(){return active?.name||'Checking Money Scout';},stop:halt};
 }

@@ -595,6 +595,7 @@ export class GeminiLive {
     let localTried = !local || !audio, localDone = false, muteUntil = 0;
     const news = !audio && /\(System, not /.test(String(text ?? '').slice(0, 160)); // agents' news: "I have saved the report" is about their work, not a false claim of his own
     for (let attempt = 0; ; attempt++) {
+      let earlyAudio=[],earlyText='';
       let got = false, transcript = '', modelText = '', heard = '', held = '', retry = false;
       const calls = new Map(); // id → { ctl, name, started, group }
       const called = new Set(); // names of the tools called this turn
@@ -626,7 +627,7 @@ export class GeminiLive {
         shotDone = true; shotRan = true; screenDone = true;
         return { text: `Not run: those coordinates were not from a screenshot of this turn. I took one for you. ${r.text} Redo the step using it, or better by id or visible words (click_text, fill with id), which need no picture.`, isError: true, images: r.images ?? [] };
       };
-      const holding = () => guard && !shotRan && (askedScreen() || (!otherDone && asked())); // he asked about his screen and nothing has looked yet: what the model says is a guess
+      const holding = () => guard && !shotDone && (askedScreen() || (!otherDone && asked())); // he asked about his screen and nothing has looked yet: what the model says is a guess
       // He said he would look at his screen and no look ran this turn (whatever else ran, however the turn ended): one note
       // tells him to call take_screenshot now. true = the note went and the turn goes on.
       const promiseNote = (said) => {
@@ -747,10 +748,23 @@ export class GeminiLive {
             }
           }
           if (awaitCont && (it.t === 'audio' || it.t === 'text' || it.t === 'modelText' || it.t === 'toolCall')) awaitCont = false; // the model went on after the tool result
-          if (it.t === 'audio') { got = true; first(); if (!holding()) yield { type: 'audio', pcm: it.pcm, rate: it.rate }; }
-          else if (it.t === 'text') { got = true; first(); if (holding()) held += it.text; else { transcript += it.text; yield { type: 'text', text: it.text }; } }
+          if (it.t === 'audio') { got = true; first();
+            if(audio&&!heard.trim()&&!called.size){if(earlyAudio.reduce((n,x)=>n+x.pcm.length,0)<2000000)earlyAudio.push(it);}
+            else if (!holding()) {for(const a of earlyAudio)yield {type:'audio',pcm:a.pcm,rate:a.rate};earlyAudio=[];yield { type: 'audio', pcm: it.pcm, rate: it.rate };}
+            else earlyAudio=[];
+          }
+          else if (it.t === 'text') { got = true; first(); if(audio&&!heard.trim()&&!called.size)earlyText+=it.text;else if (holding()) held += it.text; else { transcript += it.text; yield { type: 'text', text: it.text }; } }
           else if (it.t === 'modelText') { if (holding()) held += it.text; else modelText += it.text; } // only used when there's no transcript
-          else if (it.t === 'heard') { heard += it.text; yield { type: 'heard', text: it.text }; }
+          else if (it.t === 'heard') {
+            heard += it.text; yield { type: 'heard', text: it.text };
+            if(heard.trim()){
+              if(!holding()){
+                for(const a of earlyAudio)yield {type:'audio',pcm:a.pcm,rate:a.rate};
+                if(earlyText){transcript+=earlyText;yield {type:'text',text:earlyText};}
+              }
+              earlyAudio=[];earlyText='';
+            }
+          }
           else if (it.t === 'toolCall') {
             got = true; first();
             const group = { n: it.calls.length, done: [], held: [], shots: it.calls.filter((c) => SHOT_TOOLS.has(c.name)).length, shotsDone: 0 };
@@ -831,7 +845,8 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
                 if (signal?.aborted) { diag.ended = 'abort'; return; }
                 if (r.isError) {
                   this.log('live_guard', { kind: 'screen_failed', screenIntent: intent });
-                  sendNote(`[system note: the screenshot failed: ${this.scrub(String(r.text ?? 'unknown error')).slice(0, 200)}. Tell him you could not see his screen and why in one short sentence; do not guess its contents.]`);
+                  yield {type:'text',text:'I couldn’t capture your screen, so I can’t tell what is visible. Open the window and check screen access in Jarvis.'};
+                  diag.ended='end';break;
                 } else {
                   this.log('live_guard', { kind: 'auto_look', screenIntent: intent });
                   for (const img of r.images ?? []) if (img?.data) this.send({ realtimeInput: { video: { mimeType: img.mimeType || 'image/png', data: img.data } } });
@@ -842,7 +857,12 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
                 }
                 continue;
               }
-              if (promiseNote(said)) continue; // a promise to look that no look kept (other tools may have run): once
+              if(askedScreen()&&shotRan&&!shotDone){
+              earlyAudio=[];earlyText='';held='';transcript='';modelText='';
+              yield {type:'text',text:'I couldn’t capture your screen, so I can’t verify what is visible.'};
+              diag.ended='end';break;
+            }
+            if (promiseNote(said)) continue; // a promise to look that no look kept (other tools may have run): once
               // He asked to look something up in an app: opening it, or an answer from memory, is not the lookup.
               const lk = lookupIntent(userWords());
               if (lk && !lookNudged && openedTargets.some((o) => { const a = normWords(o), b = normWords(lk.app); return a && b && (a.includes(b) || b.includes(a)); }) && !searched) {
@@ -889,6 +909,11 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
               if (nudges >= (handoff ? 1 : 2) && !msgOutcome && ![...called].some(effectTool) && promisesAction(tail, { scheduled })) { this.log('live_guard', { kind: 'promise_unkept' }); yield unkept('promise_unkept', " I haven't started anything. I wasn't able to do that."); }
             }
             if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got });
+            if(!holding()){
+              for(const a of earlyAudio)yield {type:'audio',pcm:a.pcm,rate:a.rate};
+              earlyAudio=[];
+              if(earlyText){transcript+=earlyText;yield {type:'text',text:earlyText};earlyText='';}
+            }
             diag.ended = 'end';
             break;
           }
@@ -956,6 +981,8 @@ export function livePlayback({ emit, stop, id, muted = false, sink = null }) {
       heard = true;
       emit({ kind: 'speech', id, rate, pcm: Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength & ~1).toString('base64') });
     },
+    exact(text){if(done||!text)return;emit({kind:'speech',id:id+'-result',local:String(text)});},
+    fallback(text) {if(done||heard||!text)return false;heard=true;emit({kind:'speech',id,local:String(text)});return true;},
     end() { if (done) return; done = true; emit({ kind: 'speech', id, end: true }); },
     abort() { if (done) return; done = true; stop?.(); },
   };

@@ -459,8 +459,9 @@
   // Busy: the indicator and Stop show, and sending waits.
   function chatControls() {
     const busy = state.busy;
-    $('chat-busy').hidden = !busy;
-    $('chat-stop').hidden = !busy;
+    $('chat-busy').hidden = !(busy||state.localWork);
+    $('chat-busy').textContent=state.localWork||state.name+' is working…';
+    $('chat-stop').hidden = !(busy||state.localWork);
     $('chat-send').disabled = !!busy || !!pending;
     chatInput.placeholder = busy ? `${state.name} is answering…` : `Message ${state.name}…`;
   }
@@ -487,9 +488,9 @@
     chatSig = JSON.stringify([state.name, state.chat?.messages ?? null]);
     const list = el('ol', { id: 'chat-list', className: 'chat-list', role: 'log', tabIndex: 0, 'aria-label': `Conversation with ${state.name}` }, ...chatRows());
     const page = el('div', { className: 'chat' }, list, chatIdeas(),
-      el('p', { id: 'chat-busy', className: 'chat-busy', role: 'status', hidden: !state.busy, textContent: `${state.name} is working…` }),
+      el('p', { id: 'chat-busy', className: 'chat-busy', role: 'status', hidden: !(state.busy||state.localWork), textContent: state.localWork||`${state.name} is working…` }),
       el('form', { className: 'chat-box', on: { submit: submitChat } }, chatInput,
-        el('button', { id: 'chat-stop', className: 'px btn ghost', type: 'button', hidden: !state.busy, 'data-k': 'chat-stop', 'aria-label': `Stop ${state.name}`, title: `Stop ${state.name}`, on: { click: () => act('stop') } }, icon('stop')),
+        el('button', { id: 'chat-stop', className: 'px btn ghost', type: 'button', hidden: !(state.busy||state.localWork), 'data-k': 'chat-stop', 'aria-label': `Stop ${state.name}`, title: `Stop ${state.name}`, on: { click: () => act('stop') } }, icon('stop')),
         el('button', { id: 'chat-send', className: 'px btn primary', type: 'submit', disabled: !!state.busy || !!pending, 'data-k': 'chat-send', 'aria-label': 'Send message' }, icon('send'))));
     chatInput.placeholder = state.busy ? `${state.name} is answering…` : `Message ${state.name}…`;
     setTimeout(() => { const l = $('chat-list'); if (tab === 'chat' && l) l.scrollTop = l.scrollHeight; }, 0); // newest at the bottom once it is laid out

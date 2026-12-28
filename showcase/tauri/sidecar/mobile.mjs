@@ -81,7 +81,7 @@ const HANG_UP = /^(?:(?:ok(?:ay)?|no|yes|thanks|thank you|alright)[, ]+)*(?:good
  *   stats() -> the Stats screen; mac() / macDo(m) -> the Mac screen and its buttons; screen() -> a JPEG of the Mac's screen, or null; push: webpush.mjs's object
  *   hear(wav: Buffer) -> the words; today() -> what the Today screen shows; act(m) -> a habit ticked or a goal moved; pages: { 'path': [type, body] }
  */
-export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, screen = async () => null, live = null, pad = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, arlens = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
+export function createMobile({ home = null, getConfig, setConfig, channel, hear, today = () => ({}), act = async () => {}, dialed = () => {}, stats = () => ({}), mac = () => ({}), macDo = async () => {}, stopLocal = () => {}, screen = async () => null, live = null, pad = null, push = null, rings = null, ringer = null, greet = null, products = null, marks = null, needs = () => [], pages, tailscale = createTailscale(), health = null, hey = null, place = null, where = null, calls = null, phoneLine = null, more = null, eyes = null, arlens = null, interp = null, callout = null, heyMs = HEY_WAIT, changed = () => {}, log = () => {}, now = Date.now, port = PORT, askMs = 100_000 } = {}) {
   let server = null, status = { state: 'off' }, pairing = null, seq = 0, thinking = false, inbox = [], rows = 0, rev = 0, partial = '', doing = '', lastSeen = 0, open = 0, ahead = 0; // ahead: what he said while the answer before it was still being made
   const waiting = new Map(); // what he asked and has no answer yet: row -> { words, at }
   let heying = 0, turns = 0, cur = null, over = null, voice = [], voiceSeq = 0, callAt = 0, photos = 0, screenAt = 0;
@@ -365,6 +365,7 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
       for (const v of next) { if (v.turn !== one.turn || v.rate !== one.rate && !v.end || size > VOICE_PART) break; last = v.n; if (v.end) { end = true; break; } part.push(v.pcm); size += v.pcm.length; }
       return send(res, 200, Buffer.concat(part), 'application/octet-stream', { 'x-n': String(last), 'x-turn': String(one?.turn ?? 0), 'x-rate': String(one?.rate ?? 24000), 'x-end': end ? '1' : '0' });
     }
+    if(p==='/api/local-stop'&&req.method==='POST'){stopLocal();return send(res,200,{ok:true});}
     if (p === '/api/stop' && req.method === 'POST') { halt(); return send(res, 200, { ok: true }); }
     // His iPhone's camera during a call (phoneeyes.mjs). Frames are held in memory only.
     if (eyes && req.method === 'POST' && p === '/api/eyes/start') { const id = eyes.start(); return id ? send(res, 200, { id }) : send(res, 409, { error: 'The camera works during a call.' }); }

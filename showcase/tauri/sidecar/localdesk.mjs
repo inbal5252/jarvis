@@ -105,6 +105,7 @@ export function createDesk(d) {
     const t=tidy(text);
     let m;
     if (/^(?:show )?(?:local commands|what can i do locally)$/i.test(t))return Promise.resolve([
+      'Business help · New tools',
       'Goal mode for 2 hours, draft a study plan',
       'Live guide, create a folder in Finder',
       'Build a website for a bakery · Make a presentation about flight · Build an app to track expenses',
