@@ -436,17 +436,21 @@
     if (!state || state.busy || pending) return;
     const text = chatInput.value.trim();
     if (!text) return chatInput.focus();
-    if (state.status.state === 'off') return show('model', true);
     const id = ++request;
     pending = { id, draft: chatInput.value, chat: true, timer: setTimeout(() => asked(id, 'No confirmation. Check recent activity before retrying.'), 10000) };
     chatControls();
     invoke('sidecar_send', { msg: { type: 'panel_ask', id, text, chat: true } })
       .catch(() => asked(id, 'Could not send your message. Try again.'));
   }
+  const localOpens = {model:'Open my last model', video:'Open my last video', build:'Open my last build', report:'Open my goal report'};
   const chatRows = () => {
     const msgs = state.chat?.messages ?? [];
     return msgs.length ? msgs.map((m) => el('li', { className: `msg ${m.role === 'user' ? 'me' : 'bot'}${m.pending ? ' pending' : ''}` },
-      el('span', { className: 'sr-only', textContent: m.role === 'user' ? 'You: ' : `${state.name}: ` }), el('p', { dir: 'auto', textContent: m.text })))
+      el('span', { className: 'sr-only', textContent: m.role === 'user' ? 'You: ' : `${state.name}: ` }), el('p', { dir: 'auto', textContent: m.text }),
+      ...(Object.hasOwn(localOpens,m.open)||/^build-[a-f0-9]{8}$/.test(m.open) ? [el('button',{type:'button',className:'px btn','aria-label':localOpens[m.open]||'Open build',textContent:'Open',on:{click:()=>{
+        if (chatInput.value.trim() || pending || state.busy) return chatInput.focus();
+        chatInput.value=localOpens[m.open]||'Open build '+m.open.slice(6);submitChat();
+      }}})] : [])))
       : [el('li', { className: 'chat-empty', textContent: `Type to ${state.name} here. He answers in text.` })];
   };
   // Busy: the indicator and Stop show, and sending waits.
@@ -458,7 +462,7 @@
     chatInput.placeholder = busy ? `${state.name} is answering…` : `Message ${state.name}…`;
   }
   // While the talk is short: a few things to ask. Pressing one only writes it in the box.
-  const IDEAS = ['What is on my calendar today?', 'Remind me at 18:00 to ', 'How did I sleep this week?', 'What did you do for me today?'];
+  const IDEAS = ['Goal mode for 2 hours, ', 'Live guide, ', 'Build a website for ', 'Make a 3D model of ', 'Make a motion graphics video about ', 'Local commands'];
   const chatIdeas = () => el('div', { id: 'chat-ideas', className: 'chat-ideas', hidden: (state.chat?.messages?.length ?? 0) > 3 }, el('h2', { textContent: 'Try asking' }),
     ...IDEAS.map((t) => el('button', { type: 'button', 'data-k': `idea:${t}`, textContent: t.endsWith(' ') ? `${t}…` : t, on: { click: () => { chatInput.value = t; growChat(); chatInput.focus(); } } })));
   // The list is rebuilt only when its messages changed, and kept at the newest one.

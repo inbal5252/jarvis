@@ -136,6 +136,7 @@ export const unjson = (v, depth = 0) => {
 const parsed = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, SHAPED.has(k) ? unjson(v) : v]));
 function fixShapes(m) {
   const out = parsed(m);
+  if ('nodes' in out) out.nodes = each(out.nodes, node => Number.isFinite(node.id) ? {...node,id:String(node.id)} : node);
   for (const k of ['x_range', 'y_range']) if (k in out) out[k] = asVec(out[k]);
   if ('points' in out) out.points = asVecs(out.points);
   if ('plots' in out) out.plots = each(out.plots, (p) => ({ ...p, points: asVecs(p.points) }));

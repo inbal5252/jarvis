@@ -51,20 +51,23 @@ export function createCoach({
   maxChecks = COACH_MAX_CHECKS, maxMs = COACH_MAX_MS,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
 } = {}) {
+  let local = null;
   let on = false, goal = '', timer = null, startedAt = 0, checks = 0, last = null, fails = 0, paused = false, gen = 0, ticking = false;
   const arm = () => { clearTimer(timer); timer = setTimer(tick, intervalMs()); timer?.unref?.(); };
   const publish = (why) => { ui({ kind: 'coach', on, goal: on ? goal : '', why }); changed(on, why); };
   const off = (why) => {
     if (!on) return false;
     on = false; gen++; clearTimer(timer); timer = null; last = null; paused = false;
+    const old = local; local = null; old?.closed();
     publish(why);
     if (why === 'limit' || why === 'time' || why === 'failed') ended(why);
     return true;
   };
   async function tick() {
     timer = null;
-    if (!on || ticking) return;
-    const mine = gen;
+    if (!on) return;
+    if (ticking) return arm();
+    const mine = gen, grab = local?.capture ?? capture;
     if (now() - startedAt >= maxMs) return void off('time');
     ticking = true;
     try {
@@ -73,7 +76,7 @@ export function createCoach({
       if (mine !== gen) return;
       if (isSensitive(f)) { if (!paused) { paused = true; ui({ kind: 'coach', on: true, goal, paused: true }); } return; }
       if (paused) { paused = false; ui({ kind: 'coach', on: true, goal }); }
-      const img = await capture().catch(() => null);
+      const img = await grab().catch(() => null);
       if (mine !== gen) return;
       if (!img) { if (++fails >= COACH_FAIL_LIMIT) off('failed'); return; }
       fails = 0;
@@ -84,9 +87,9 @@ export function createCoach({
       if (first) return;
       if (checks >= maxChecks) return void off('limit');
       checks++;
-      await check(checkText({ userName, goal, n: checks, max: maxChecks }));
+      await (local?.check ?? check)(checkText({ userName, goal, n: checks, max: maxChecks }));
       // The reply may have drawn on screen: what's there now is the new baseline, not a reason to check again.
-      if (mine === gen) { const img2 = await capture().catch(() => null); if (mine === gen && img2) last = sha(img2); }
+      if (mine === gen) { const img2 = await grab().catch(() => null); if (mine === gen && img2) last = sha(img2); }
     } catch { /* a failed look is retried next time */ }
     finally { ticking = false; if (on && mine === gen) arm(); }
   }
@@ -95,13 +98,15 @@ export function createCoach({
     get goal() { return goal; },
     get checks() { return checks; },
     get paused() { return paused; },
-    start(g) {
+    start(g, observer = null) {
       goal = String(g ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
       if (!goal) return false;
       const was = on;
+      local?.closed(); local = observer;
       on = true; gen++; startedAt = now(); checks = 0; last = null; fails = 0; paused = false;
       publish('start');
-      if (!was) capture().then((img) => { if (on && last === null && img) last = sha(img); }).catch(() => {});
+      const mine = gen;
+      if (!was && !local) capture().then((img) => { if (on && gen === mine && last === null && img) last = sha(img); }).catch(() => {});
       arm();
       return true;
     },

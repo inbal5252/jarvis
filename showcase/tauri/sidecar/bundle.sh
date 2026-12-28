@@ -56,3 +56,12 @@ bash fetch-obscura.sh dist/obscura || true
 # The video editor: its sounds and letters, and ffmpeg (an extra: without it only the video editor is missing).
 mkdir -p dist/video && cp -R video/sfx video/fonts dist/video/
 bash fetch-ffmpeg.sh dist/ffmpeg || true
+
+# Local Goal mode, Builder and Live Guide. Only the Mac needs Apple Vision and Foundation Models.
+if [ "$(uname)" = Darwin ]; then
+  swiftc -O -swift-version 5 ondevice.swift -o dist/jarvis-local
+fi
+# Optional, pre-verified Apple Silicon Blood Browser. No installer or updater.
+if [ -f vendor/blood-browser ] && [ "$(shasum -a 256 vendor/blood-browser | cut -d' ' -f1)" = 99c524a7a932ea9b488ee0bec560ad8a389326d085e4774e954b72915f71bd84 ]; then
+  cp -p vendor/blood-browser dist/blood-browser
+fi
