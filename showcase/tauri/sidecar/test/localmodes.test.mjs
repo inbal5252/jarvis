@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import os from 'node:os';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createBuilder, parseBuild, renderBuild } from '../builder.mjs';
+import { createGoalMode, parseGoalMode } from '../goalmode.mjs';
+import { createLiveGuide } from '../liveguide.mjs';
+import { createArLens } from '../arlens.mjs';
+import { createCoach } from '../coach.mjs';
+import { createApps, checkPage } from '../applibrary.mjs';
+import { checkWrite, checkRead } from '../safety.mjs';
+import { LENS_JS } from '../mobilelens.mjs';
+
+const data={title:'Garden',intro:'Grow herbs.',sections:[{title:'Mint',body:'Keep it in a pot.'},{title:'Basil',body:'Try a sheltered spot.'}]};
+async function rig(t) {
+  let s={};
+  const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'jarvis-modes-')));
+  const apps=createApps({dir:path.join(dir,'Library'),open:()=>{}});
+  t.after(async()=>{apps.close();await fs.rm(dir,{recursive:true,force:true});});
+  const messages=[],opened=[];
+  return {dir,apps,checkWrite:f=>checkWrite(f,dir),checkRead:f=>checkRead(f,dir),messages,opened,
+    may:()=>true,tell:m=>messages.push(m),open:f=>opened.push(f),load:()=>s,save:async v=>{s=v;},changed(){},local:async()=>data};
+}
+const settle=async predicate=>{for(let i=0;i<100&&!predicate();i++)await new Promise(r=>setTimeout(r,5));assert.ok(predicate());};
+
+test('plain requests, time budgets and older routes do not conflict',()=>{
+  assert.equal(parseGoalMode('keep working on the plan until Friday'),null);
+  assert.equal(parseGoalMode('Goal mode for three hours, write a story').duration,180);
+  assert.equal(parseGoalMode('work on my plan for 2 hours').goal,'my plan');
+  assert.equal(parseGoalMode('Goal mode, build a website').duration,120);
+  assert.equal(parseBuild('make a motion graphics video about a website'),null);
+  assert.equal(parseBuild('create a presentation on moss').kind,'presentation');
+  assert.equal(parseBuild('Jarvis, build me an app to track ideas').brief,'track ideas');
+  assert.equal(parseBuild('build a landing page for bikes').kind,'website');
+  assert.equal(parseBuild('open the website'),null);
+});
+
+test('a multi-hour goal checkpoints work, fills a review gap, reports once and opens its file',async t=>{
+  let now=0,reviews=0;
+  const d=await rig(t);
+  Object.assign(d,{now:()=>now,local:async(mode,prompt)=>{
+    if(mode==='plan')return {tasks:['draft','examples']};
+    if(mode==='review')return {summary:'A draft and examples.',finished:++reviews>1,gap:'FAQ'};
+    assert.equal(mode,'write');return {text:prompt.match(/deliverable: (.*?)\./)[1]+' text'};
+  }});
+  const g=createGoalMode(d);
+  await g.run(parseGoalMode('goal mode for 3 hours, explain plants'));
+  await settle(()=>d.load().goalMode?.todo);
+  for(let i=0;i<7&&g.busy;i++){now+=21*60000;await g.tick();}
+  assert.equal(g.busy,false);
+  assert.equal(d.messages.length,1);
+  assert.equal(d.load().goalMode.state,'finished');
+  assert.ok(now>2*3600000);
+  await g.run({op:'report'});
+  assert.match(await fs.readFile(d.opened[0],'utf8'),/draft text[\s\S]*examples text[\s\S]*FAQ text/);
+  await g.tick();assert.equal(d.messages.length,1);
+});
+test('pause cancels, persists, resumes with remaining budget after restart and stops on deadline',async t=>{
+  const d=await rig(t);let now=0,signal;
+  d.now=()=>now;
+  d.local=(_,__,s)=>new Promise((resolve,reject)=>{signal=s;s.addEventListener('abort',()=>reject(s.reason));});
+  const a=createGoalMode(d);
+  await a.run(parseGoalMode('goal mode for 60 minutes, draft a plan'));
+  now=120000;
+  await a.run({op:'pause'});
+  assert.ok(signal.aborted);
+  assert.equal(d.load().goalMode.remaining,58*60000);
+  now+=3600000;
+  d.local=async()=>({tasks:['one']});
+  const b=createGoalMode(d);
+  await b.run({op:'resume'});await settle(()=>d.load().goalMode.todo);
+  now+=59*60000;await b.tick();
+  assert.equal(d.load().goalMode.state,'time up');
+  assert.equal(d.messages.length,1);
+});
+test('Builder escapes model content, checks previews and stores functional apps in the existing library',async t=>{
+  const d=await rig(t),b=createBuilder(d);
+  const hostile='</title><script>throw 123</script>';
+  const html=renderBuild({...data,title:hostile,kind:'website',brief:'moss'});
+  assert.doesNotMatch(html,/<script>throw/);assert.match(html,/Content-Security-Policy/);
+  const signal=new AbortController().signal;
+  for(const kind of ['website','presentation','app']){
+    const p=await b.build({kind,brief:'garden'},signal);
+    const text=p.file?await fs.readFile(p.file,'utf8'):await d.apps.page(d.apps.list()[0]);
+    assert.deepEqual(checkPage(text),[]);
+    assert.match(text,kind==='app'?/jarvis.save/:kind==='website'?/href="#more"/:/ArrowRight/);
+  }
+  assert.equal(d.apps.list().length,1);
+  assert.deepEqual(d.apps.list()[0].asks,[]);
+  const blocked=createBuilder({...d,checkWrite:()=>({level:'block'})});
+  await assert.rejects(blocked.build({kind:'website',brief:'test'},signal),/Protected/);
+  const ctl=new AbortController();ctl.abort();
+  await assert.rejects(b.build({kind:'website',brief:'test'},ctl.signal),/aborted/);
+});
+const view={lines:[{text:'Preferences',x:.02,y:.04,w:.3,h:.12}],tags:[]};
+const steps=[{action:'Open Preferences.',target:'Preferences',evidence:'Appearance'},{action:'Choose a color.'}];
+test('Live Guide reacts to a safe screen, waits for Next and stops with the normal coach',async()=>{
+  let f={app:'Finder'},captures=0;
+  const d={coach:createCoach({capture:async()=>assert.fail(),front:async()=>f}),front:async()=>f,isPrivate:()=>false,may:()=>true,
+    local:async m=>m==='guide'?{steps}:view,capture:async()=>{captures++;return 'image';},changed(){},hint(){}};
+  const g=createLiveGuide(d);
+  assert.match(await g.said('live guide, choose a color'),/Step 1 of 2.*Preferences/);
+  assert.match(await g.said('check it'),/Step 1/);
+  assert.match(await g.said('next'),/Step 2/);
+  assert.match(await g.said('back'),/Step 1/);
+  d.coach.stop();assert.equal(g.said('next'),null);
+  f={app:'Passwords'};const n=captures;
+  assert.match(await g.said('live guide, choose a color'),/non-private/);
+  assert.equal(captures,n);assert.equal(d.coach.on,false);
+});
+test('local camera walkthrough uses fresh frames, with no Gemini key, no guesses and no private content',async()=>{
+  const frames=[];
+  const lens=createArLens({key:()=>assert.fail(),local:async (m,img)=>{
+    if(m==='guide')return {steps};
+    frames.push(img);return frames.length===3?{lines:[{text:'Password'}]}:view;
+  }});
+  const g=await lens.run({do:'localGuide',q:'choose a color'},Buffer.from('one'));
+  assert.ok(g.guide.local);
+  const r=await lens.run({do:'localCheck',part:'Preferences'},Buffer.from('two'));
+  assert.equal(r.marks[0].label,'Preferences');assert.equal(r.ok,'cannot tell');
+  assert.notEqual(frames[0],frames[1]);
+  await assert.rejects(lens.run({do:'localCheck'},Buffer.from('private')),/private/);
+  assert.equal((await lens.run({do:'localGuide',q:'repair gas line'},Buffer.from('x'))).guide,undefined);
+  new Function(LENS_JS);
+});
+
+import { createDesk, savings } from '../localdesk.mjs';
+import { createLocalChat } from '../localchat.mjs';
+import { chatMessages } from '../chatfeed.mjs';
+import { backgroundRead } from '../blood.mjs';
+import { DrawArgs } from '../draw.mjs';
+test('local chat stays separate, and each build has its own Open action',async()=>{
+  const messages=[],chat=createLocalChat({changed(){},messages:()=>messages});
+  assert.equal(chat.receive('hi',()=>null),false);
+  chat.receive('Test',()=>Promise.resolve('OK'));
+  await new Promise(r=>setImmediate(r));
+  chat.note({title:'Your website is ready',body:'A',ref:'12345678'});
+  chat.note({title:'Your presentation is ready',body:'B',ref:'23456789'});
+  assert.deepEqual(chat.view(chatMessages).map(m=>m.open).filter(Boolean),['build-12345678','build-23456789']);
+  assert.deepEqual(messages,[]);
+});
+test('Watch and act fires just once on an app transition or two confirmed observations',async()=>{
+  let app='Notes',state={},text='waiting';const heard=[];
+  const desk=createDesk({file:()=>({load:()=>state,save:async s=>{state=s;}}),front:async()=>({app}),may:()=>true,changed(){},isPrivate:()=>false,secret:()=>false,
+    capture:async()=>'frame',local:async()=>({lines:[{text}]}),tell:m=>heard.push(m.body)});
+  await desk.said('Watch and act, when I open Calculator, tell me to check totals');
+  await desk.tick();assert.deepEqual(heard,[]);
+  app='Calculator';await desk.tick();await desk.tick();assert.deepEqual(heard,['check totals']);
+  await desk.said('Watch and act, when Ready appears, tell me to start');
+  await desk.tick();text='Ready';await desk.tick();assert.equal(heard.length,1);
+  await desk.tick();assert.equal(heard.length,2);assert.ok(!desk.watching);
+  await desk.said('Watch and act, when I open Mail, send a message');assert.ok(!desk.watching);
+  await desk.said('One-word routine Orbit: tell me hello, then tell me bye');assert.equal(await desk.said('Orbit'),'hello\nbye');
+  await desk.said('Teach once Morning: tell me good morning');assert.equal(await desk.said('Morning'),'good morning');
+  assert.match(await desk.said('Teach once Test: buy an apple'),/Use a reminder/);
+});
+test('public URLs only, annual expense conversion, and numeric drawing IDs',async()=>{
+  for(const url of ['https://127.0.0.1','file:///etc/hosts','https://example.org/?secret=token','https://user@example.org/'])await assert.rejects(backgroundRead(url,new AbortController().signal));
+  assert.match(savings('Tea $10 monthly, Coffee $24 yearly'),/144.00/);
+  assert.match(savings('Tea $10 monthly, Coffee €24 yearly'),/currency/);
+  const r=DrawArgs.parse({beats:[{say:'Two stages',marks:[{kind:'flow',nodes:[{id:0,text:'Start'},{id:1,text:'End'}],links:[{from:0,to:1}]}]}]});
+  assert.equal(r.beats[0].marks[0].nodes[0].id,'0');
+});

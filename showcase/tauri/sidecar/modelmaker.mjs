@@ -3,8 +3,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createArLens } from './arlens.mjs';
-import { modelSubject } from './armodels.mjs';
+import { createArLens, readItem } from './arlens.mjs';
+import { modelSubject, instantModel } from './armodels.mjs';
 import { createItems } from './aritems.mjs';
 
 export function createModelMaker(d) {
@@ -16,7 +16,9 @@ export function createModelMaker(d) {
     return true;
   }
   async function make(subject, signal) {
-    const result = await lens.run({ do: 'item', q: subject }, null, signal);
+    const result = d.local ? {thing:instantModel(subject) || readItem({
+      ...await d.local('sculpture','Create a simple stylized 3D object from primitive solids. Unit height, center on origin, Y up. Subject: '+subject,signal),name:subject,real_size:false
+    }),say:'I could not shape that. Try a simpler description.'} : await lens.run({ do: 'item', q: subject }, null, signal);
     signal.throwIfAborted();
     if (!result.thing) return d.tell({title:'3D model', body: result.say});
     const name = result.thing.name.replace(/[^\p{L}\p{N} -]/gu,'').trim() || 'Model';
@@ -26,6 +28,8 @@ export function createModelMaker(d) {
     await fs.mkdir(dir, {recursive:true});
     signal.throwIfAborted();
     await fs.writeFile(file, data, {flag:'wx'});
+    signal.throwIfAborted();
+    await d.modelFiles?.save({file});
     signal.throwIfAborted();
     d.open(file);
     d.tell({title:'Your 3D model is ready', body:name+' is in Roamies → Models.'});

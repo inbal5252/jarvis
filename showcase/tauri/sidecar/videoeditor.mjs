@@ -164,7 +164,7 @@ export function createVideoEditor(d) {
         step('Writing the titles', .05);
         const count = Math.min(6, Math.max(2, Math.floor(plan.seconds/2.5)));
         try {
-          const j = await ai([{ text: `Write a short kinetic typography sequence about the topic below. Exactly ${count} scenes that tell a coherent story in the topic’s language. Write only words that belong on screen. At most 6 words and 42 characters per scene. No unsupported claims, instructions, links or stage directions. JSON {"titles":["...","..."]}. Topic: ${JSON.stringify(plan.lines[0])}` }], { timeout: 5500 });
+          const j = d.local ? {titles:(await d.local('write','Write exactly '+count+' short motion graphics titles, one per line, under 6 words each. Only the titles, no headings or numbering. Topic: '+plan.lines[0],signal)).text.split(/\n/).map(t=>t.replace(/^[\s*#0-9.-]+/,'').trim()).filter(Boolean).slice(0,count)} : await ai([{ text: `Write a short kinetic typography sequence about the topic below. Exactly ${count} scenes that tell a coherent story in the topic’s language. Write only words that belong on screen. At most 6 words and 42 characters per scene. No unsupported claims, instructions, links or stage directions. JSON {"titles":["...","..."]}. Topic: ${JSON.stringify(plan.lines[0])}` }], { timeout: 5500 });
           if (!Array.isArray(j.titles) || j.titles.length !== count || !j.titles.every(x => typeof x === 'string' && x.trim() && x.length <= 52)) throw new Error('Invalid titles');
           plan.lines = j.titles;
         } catch { signal.throwIfAborted(); fallback = true; }

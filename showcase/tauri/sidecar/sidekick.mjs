@@ -155,6 +155,8 @@ import { createMcp, createMcpTools } from './mcp.mjs';
 import { createMessageSender, createMessageTools, defaultRegion, mergeSame, myself, pickAddress, spokenNumber } from './messages.mjs';
 import { bareText, createInboxReader, createPhone, parsePhoneCommand, wrapAppText } from './phone.mjs';
 import { createHealthLink, parseHealthLink } from './healthlink.mjs';
+import { createLocalChat } from './localchat.mjs';
+import { onDevice } from './ondevice.mjs';
 import { createHelpers } from './helpers.mjs';
 import { pcm as soundOf } from './videotools.mjs';
 import { createHearing, wavOf, createMobile, parseMobile } from './mobile.mjs';
@@ -1477,6 +1479,13 @@ function jobRoute(text, opts = {}) {
 }
 function everydayRoute(text, opts = {}) {
   try {
+    if (MAC && !pending.size && !missions.awaitingApproval() && !phoneGate.origin() && !String(text).startsWith('(')) {
+      const direct = helpers?.direct(text);
+      if (direct) {
+        void direct.then(line => { if (line) deliverLocal(text,line,opts); }, () => sorry(opts,'I couldn’t finish that on this Mac.'));
+        return 'quiet';
+      }
+    }
     { const line = recall?.said(text); if (line) { void line.then((r) => { if (!r) return; if (opts.textOnly) say(r, 'happy'); else speakLine(r, 'happy'); localTurn(String(text), r); }, () => sorry(opts, 'That did not work. Try again.')); return 'quiet'; } } // “watch me”, “forget today”… (recallwire.mjs)
     if (sendRoute(text, opts)) return 'quiet';
     if (lifeRoute(text, opts)) return 'quiet';
@@ -2007,7 +2016,7 @@ const interpreter = createInterpreter({
 // His iPhone as a trackpad and keyboard for this Mac, only after he allowed it here once.
 const macPad = createMacPad({ allowed: () => config.mobileControl === true, front: () => frontFn(), isPrivate: (f) => frontIsPrivate(f), locked: () => macLocked(), log: (k, d) => logLine(k, d) });
 const mobile = createMobile({
-  eyes: phoneEyes, arlens: createArLens({ key: async () => (await voiceKey('gemini').catch(() => [null]))[0] ?? await geminiBackupKey(), keep: (name, jpg, signal) => studio.lens.keep(name, '', jpg, signal), log: (k, d) => logLine(k, d) }), interp: interpreter, marks: () => studio?.marks() ?? { n: 0, list: [] },
+  eyes: phoneEyes, arlens: createArLens({ local: onDevice, key: async () => (await voiceKey('gemini').catch(() => [null]))[0] ?? await geminiBackupKey(), keep: (name, jpg, signal) => studio.lens.keep(name, '', jpg, signal), log: (k, d) => logLine(k, d) }), interp: interpreter, marks: () => studio?.marks() ?? { n: 0, list: [] },
   products: { serve: async (req, res, p, ok) => await studio?.serve(req, res, p, ok) || serveReport(req, res, p, ok, overnight.view().report?.jobs) },
   health: healthLink, hey, place: (away) => presence.set(away, 'location'), home: { wanted: () => presence.away(), seen: () => presence.seen('network') }, more: { view: (a) => moreView(a), run: (a, what, text) => moreRun(a, what, text, 'phone') }, calls: { view: () => callMe.settings(), set: (m) => callMe.set(m) }, phoneLine: { view: () => phoneLine.view(), set: (m) => phoneLine.set(m), off: () => phoneLine.off(), hangUp: () => phoneLine.hangUp() },
   getConfig: () => config, setConfig: (p) => { Object.assign(config, p); saveConfig(); }, pages: { ...MOBILE_PAGES, ...CALLOUT_PAGES }, callout: { http: (...a) => callout.http(...a) },
@@ -2166,7 +2175,7 @@ const readTasks = async () => { recentTasks = (await listTasks({ limit: 60, even
 const moreData = (from = 'mac') => ({
   memory: life.memory.view(),
   calls: { ...callMe.settings(), direct: config.ringDirect === true }, line: phoneLine.view(), presence: presence.view(), ring: ringer.view(), phoneOn: mobile.view().state === 'on' && mobile.view().phones > 0, people: { via: config.sendVia ?? {}, def: config.sendDefault ?? 'imessage' }, mail: jarvisMail.view(),
-  extraCalls: [...callout.cards(), ...announce.cards()], extraConnect: [announce.guide()], extraPeople: finds.cards(), extraBrain: [...(helpers?.cards('brain') ?? []), safe(() => mapCard(mapData()), null)].filter(Boolean), extraCommand: helpers?.cards('command'), extraStudio: helpers?.cards('studio', from), recall: recall?.view(), prepared: assistant?.chief.cards(), brain: assistant?.brain.cards(), command: workshop?.cards(), studio: studio?.cards(from), instinct: MAC ? instinctLink.view() : null, job: bigJobs.view(), agents: agents.list().filter((a) => a.state === 'working' || a.state === 'waiting').slice(0, 6).map((a) => ({ title: String(a.title).slice(0, 80), waiting: a.state === 'waiting' })), overnight: overnight.view(), tasks: recentTasks, checkup: checkup.view(),
+  extraCalls: [...callout.cards(), ...announce.cards()], extraConnect: [announce.guide()], extraPeople: finds.cards(), extraBrain: [...(helpers?.cards('brain') ?? []), safe(() => mapCard(mapData()), null)].filter(Boolean), extraCommand: helpers?.cards('command', from), extraStudio: helpers?.cards('studio', from), recall: recall?.view(), prepared: assistant?.chief.cards(), brain: assistant?.brain.cards(), command: workshop?.cards(), studio: studio?.cards(from), instinct: MAC ? instinctLink.view() : null, job: bigJobs.view(), agents: agents.list().filter((a) => a.state === 'working' || a.state === 'waiting').slice(0, 6).map((a) => ({ title: String(a.title).slice(0, 80), waiting: a.state === 'waiting' })), overnight: overnight.view(), tasks: recentTasks, checkup: checkup.view(),
 });
 function moreNow(area) { return moreCards(area, moreData()); }
 async function moreView(area) { return { cards: MORE.includes(area) ? moreCards(area, moreData('phone')) : [] }; }
@@ -2647,7 +2656,7 @@ if (MAC) tools.push({ ...chromeDirect.tool, execute: (a, ctx) => browsers.execut
 }
 const obscuraLine = (c) => { if (!obscura.installed) return 'Obscura is not in this build yet. Quit me and open me again, and I fetch it while building.'; if (c.on != null) { config.obscura = c.on; saveConfig(); panel(); if (!c.on) obscura.stop(); return c.on ? 'I use Obscura for websites now, and your Chrome for your own accounts.' : 'I use only your Chrome for websites now.'; } return config.obscura === false ? 'I have Obscura, but it is off. Say “use Obscura” to turn it on.' : 'Obscura has no window, so there is nothing to open. I already use it to read websites. Ask me to look something up.'; };
 // Screen memory and teaching by showing (recallwire.mjs). Data stays in his Jarvis data folder.
-var recall = MAC ? createRecall({ dir: DATA_DIR, tool: (n) => tools.find((x) => x.name === n), chromeDirect, ask: (o, s) => ask(o, s), model: askSide, allowActions: () => !!config.allowActions, log: (k, d) => logLine(k, d), changed: () => panel(), jobsChanged: () => { scheduleJobs(); panel(); },
+var recall = MAC ? createRecall({ dir: DATA_DIR, tool: (n) => tools.find((x) => x.name === n), chromeDirect, ask: (o, s) => ask(o, s), model: async (prompt, steps) => (await onDevice('write',prompt+'\n'+steps.slice(0,2200))).text, allowActions: () => !!config.allowActions, log: (k, d) => logLine(k, d), changed: () => panel(), jobsChanged: () => { scheduleJobs(); panel(); },
   note: (t) => { if (liveSay || !(panelOpen && panelNote(t))) say(t, 'happy'); } }) : null;
 if (recall) tools.push(...recall.tools);
 // Contacts (read-only) and messages: find_contact, message_contact (iMessage; WhatsApp Desktop is checked on screen before it sends).
@@ -4785,6 +4794,7 @@ function startJarvisUpdate() {
 // state when it opens and gets it again after each change, at most once per tick, only while it's open.
 // The Chat tab's streamed reply refreshes the panel at most every 150 ms (the state holds the whole conversation).
 let chatTimer = null;
+const localChat=createLocalChat({messages:()=>session?.messages??[],changed:()=>panel()});
 const chatPush = () => { if (chatTimer) return; chatTimer = setTimeout(() => { chatTimer = null; panel(); }, 150); };
 let chatTyped = ''; // what was typed in the Chat tab for the turn running (system-looking text starting with "(" is not blanked there)
 let panelOpen = false, panelQueued = false, panelAt = 0, chatWatch = false; // chatWatch: the Chat tab is showing, so the state carries its messages
@@ -4810,7 +4820,7 @@ function panelState() {
     workspace: wsInfo(),
     status: busy ? { state: 'busy', text: doing ?? 'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
     busy, canNew: !busy && !!session?.messages.length,
-    ...(chatWatch ? { chat: { messages: chatMessages(session?.messages, { pending: busy ? { user: turnWords || turnHeard || chatTyped, reply: lastReply } : null }) } } : {}),
+    ...(chatWatch ? { chat: { messages: localChat.view(chatMessages, busy ? { user: turnWords || turnHeard || chatTyped, reply: lastReply } : null) } } : {}),
     // The type-to-ask shortcut, for the Ask button's tooltip (none on Wayland).
     askKeys: HOTKEYS_OK ? writeSymbols() || null : null,
     // The Shortcuts page: the talk pairs, and the other shortcuts as people on this computer say them.
@@ -5140,6 +5150,11 @@ function panelAsk({ id, text, chat = false }) {
   if (typeof text !== 'string' || !text.trim() || text.length > 2000) return reply('Enter a question of up to 2,000 characters.');
   if (voiceAsks.answer(text)) { logLine('asked_answer', { by: 'typed' }); return reply(null); } // "yes" typed under the question it belongs to
   if (busy || queued || loggingIn || onboarding || barAsk) return reply('Still busy. Try again in a moment.');
+  if (chat === true && typeof localChat !== 'undefined' && MAC && !pending.size && !missions.awaitingApproval()) {
+    const handled=localChat.receive(text.trim(),t=>helpers?.direct(t) ??
+      (recall?.teach.recording() || recall?.teach.drafting() || /^(?:run|do) /i.test(t) ? recall?.said(t) : null));
+    if (handled) return reply(null);
+  }
   if (!ensureModel()) { openPanel('model'); return reply('Sign in to an AI provider, then try again.'); }
   frontSoon = { at: Date.now(), p: whereNow() };
   if (chat === true) enqueue(text.trim(), { textOnly: true }); else enqueue(text.trim());
@@ -5176,8 +5191,8 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'openline') { const line = openLineDo(!openLine.on); if (line && !openLine.on && line !== 'I stopped listening.') panelNote(line, true); } else if (id === 'openheadphones') { config.openHeadphones = !config.openHeadphones; saveConfig(); menu(); }
-  else if (id === 'stop') { openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
-  else if (id === 'new') {
+  else if (id === 'stop') { helpers?.stopLocal(); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'new') { localChat.clear();
     endIntro();
     freshSession('new'); menu();
     say('Fresh start. What are we doing?', 'happy');
@@ -5952,6 +5967,9 @@ if (MAC) { void studio.start().catch((e) => logLine('studio', { error: String(e?
 const hearLesson = createHearing({ keys: async () => [(await voiceKey('gemini').catch(() => [null]))[0], await geminiBackupKey()], timeout: 60_000, hedgeMs: 20_000, most: 8000, log: (k, d) => logLine(k, d) });
 const inFinder = async () => { const r = await runTool('osascript', ['-e', 'tell application "Finder"', '-e', 'set out to ""', '-e', 'repeat with f in (get selection)', '-e', 'set out to out & POSIX path of (f as alias) & linefeed', '-e', 'end repeat', '-e', 'return out', '-e', 'end tell'], { timeout: 6000 }); return r.ok ? r.out.split('\n').map((p) => p.trim().replace(/(.)\/$/, '$1')).filter(Boolean) : []; };
 var helpers = createHelpers({
+  teach:recall?.teach, timer:t=>everyday.handle(t)?.now, launch:async app=>(await runTool('/usr/bin/open',['-a',app])).ok,
+  localTell:x=>{localChat.note(x); if(!chatWatch) say(x.title+'. '+x.body,'happy');},
+  local: onDevice, apps: studio.apps, coach, capture: width => coachShotFn(String(width)), hint: text => {if(chatWatch)localChat.note({title:'Live Guide',body:text});else say(text,'happy');},
   tasks: () => listTasks({ limit: 700 }), act: (words) => { logLine('routine_words', { chars: words.length }); enqueue(words); }, here: async () => !presence.away() && await macIdle() < 5 * 60_000, limit: ownHelpers,
   /** The Mac's own window to choose files. The dashboard steps aside, or it would lie on top of it, and comes back after. */
   choose: async (kind) => { const was = panelOpen; if (was) send({ type: 'panel', msg: { kind: 'close' } }); const song = kind === 'song', r = await runTool('osascript', ['-e', 'tell application "System Events"', '-e', 'activate', '-e', `set l to choose file with prompt "${song ? 'Choose a song' : 'Choose your clips. Hold Command to choose more than one.'}" of type {${song ? '"public.audio"' : '"public.movie", "public.image"'}}${song ? '' : ' with multiple selections allowed'}`, '-e', 'end tell', '-e', 'if class of l is not list then set l to {l}', '-e', 'set out to ""', '-e', 'repeat with f in l', '-e', 'set out to out & POSIX path of f & linefeed', '-e', 'end repeat', '-e', 'return out'], { timeout: 10 * 60_000 }); if (was) openDashboard('studio'); if (!r.ok && !/-128|cancel/i.test(r.err)) { logLine('choose_file', { error: r.err.slice(0, 160) }); throw new Error('the window to choose files did not open'); } return r.out.split('\n').filter(Boolean); },
@@ -5971,6 +5989,7 @@ var helpers = createHelpers({
   front: () => frontFn(), isPrivate: frontIsPrivate, names: () => Object.keys(config.sendVia ?? {}).slice(0, 40), undoTyping: ({ app }) => everyday.undo.push('changed the text you selected', async () => { await hands('act', JSON.stringify({ app, steps: [{ do: 'key', key: 'cmd+z' }] })); return 'Your old text is back.'; }),
   waiting: async () => finds.waitingNow()?.waiting ?? await finds.look('waiting'), packages: async () => (gmailThere() ? finds.waitingNow()?.packages ?? await finds.look('packages') : []), rises: () => finds.rises(), risesSaid: (l) => finds.risesSaid(l), diskFree: async () => { const s = await fs.statfs(HOME).catch(() => null); return s ? s.bavail * s.bsize / 1e9 : null; },
 });
+if (MAC) setInterval(()=>{void helpers.watchTick().catch(()=>{});},4000).unref?.();
 if (MAC) setInterval(() => { if (config.onboarded && !onboarding) void agents.loaded.then(() => helpers.tick()).catch((e) => logLine('helpers', { error: String(e?.message ?? e).slice(0, 120) })); }, 60_000).unref?.();
 assistant.start({ ready: () => !!config.onboarded && !onboarding && [...signedIn.values()].some(Boolean) });
 // The timed morning briefing (brief.mjs): at briefTime, once a day, spoken unprompted as a system turn of its own (the

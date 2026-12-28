@@ -2,6 +2,7 @@
 // painting, a word in a book), taps it or asks, and Jarvis outlines it and explains it next to it. He can also put 3D things into the picture ("add the solar
 // system"), pin notes, have writing translated where it stands, and be guided step by step. One picture is looked at per question and forgotten; only
 // "remember this as …" keeps one (lens.mjs). How sure he is, is always shown, and "I can't tell" is an answer.
+import { cameraGuide } from './liveguide.mjs';
 import { instantModel, modelSubject } from './armodels.mjs';
 import { clip, tidy } from './phrases.mjs';
 import { lookAt, readMarks } from './lens.mjs';
@@ -68,6 +69,12 @@ export function createArLens(d) {
   async function run(o, jpg, signal) {
     const ask = request.bind(null, signal);
     if (now() - last > REST) { talk = []; thing = null; } last = now(); const p = jpg?.toString('base64'), q = clip(o.q ?? '', 400);
+    if (o.do === 'localGuide' || o.do === 'localCheck') {
+      if (!d.local) throw new Error('Local guide is unavailable.');
+      if (NO_STEPS.test(q) || NO_STEPS.test(o.title ?? '')) return {say:'That needs a professional. I can’t walk you through it.', marks:[]};
+      spend();
+      return cameraGuide(d.local, o, p, signal ?? new AbortController().signal);
+    }
     if (o.do === 'keep') return { say: await d.keep(q, p, signal), marks: [] };
     // Looking for a thing again after he turned away: only the place, and an empty answer is fine.
     if (o.do === 'find') { const got = await ask(p, `Find in this picture: ${q}. Answer with JSON: {"marks":${BOX}}. Mark only that, tightly around the visible thing itself. An empty list when it is not visible or you are not sure it is the same thing. ${RULE}`); return { marks: readAnswer(got).marks.filter((m) => m.sure !== 'low').slice(0, 4), quiet: true }; }

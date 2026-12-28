@@ -376,10 +376,10 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
     if (arlens && req.method === 'POST' && p === '/api/lens') {
       const jpg = await body(req, LENS_MAX); if (jpg.length < 500 || jpg[0] !== 0xff || jpg[1] !== 0xd8) return send(res, 400, { error: 'That is not a picture I can read.' });
       let o = null; try { o = JSON.parse(decodeURIComponent(String(req.headers['x-text'] ?? ''))); } catch { /* not ours */ } if (!o || typeof o !== 'object') return send(res, 400, { error: 'I did not get your question. Ask again.' });
-      const c = o.do === 'said' ? parseAsk(o.q, { guiding: !!o.step, has: o.has === true }) : ['ask', 'more', 'all', 'find', 'guide', 'check', 'keep', 'read', 'item', 'change'].includes(o.do) ? { do: o.do, q: o.q, to: o.to } : null; if (!c) return send(res, 400, { error: 'I did not get your question. Ask again.' });
+      const c = o.do === 'said' ? parseAsk(o.q, { guiding: !!o.step, has: o.has === true }) : ['ask', 'more', 'all', 'find', 'guide', 'localGuide', 'localCheck', 'check', 'keep', 'read', 'item', 'change'].includes(o.do) ? { do: o.do, q: o.q, to: o.to } : null; if (!c) return send(res, 400, { error: 'I did not get your question. Ask again.' });
       if (['clear', 'next', 'back', 'repeat', 'end'].includes(c.do)) return send(res, 200, { do: c.do, say: '', marks: [] }); if (c.do === 'note') return send(res, 200, { do: 'note', note: c.q, say: '', marks: [] });
       const ctl = new AbortController(); res.once('close', () => ctl.abort());
-      try { return send(res, 200, { do: c.do, ...(await arlens.run({ preset: o.preset, x: o.x, y: o.y, area: o.area, title: o.title, step: o.step, done: o.done, ...c }, jpg, ctl.signal)) }); } catch (e) { return send(res, e?.status === 429 ? 429 : e?.status === 409 ? 409 : 502, { error: /[/\\]/.test(e?.message ?? '/') ? 'I could not look at that just now.' : String(e.message).slice(0, 200) }); }
+      try { return send(res, 200, { do: c.do, ...(await arlens.run({ preset: o.preset, x: o.x, y: o.y, area: o.area, title: o.title, part: o.part, step: o.step, done: o.done, ...c }, jpg, ctl.signal)) }); } catch (e) { return send(res, e?.status === 429 ? 429 : e?.status === 409 ? 409 : 502, { error: /[/\\]/.test(e?.message ?? '/') ? 'I could not look at that just now.' : String(e.message).slice(0, 200) }); }
     }
     // The interpreter (interpreter.mjs).
     if (interp && p.startsWith('/api/interp/')) {

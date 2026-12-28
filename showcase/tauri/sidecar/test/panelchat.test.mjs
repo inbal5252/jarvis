@@ -128,6 +128,13 @@ input.value = '   ';
 $('.chat-box').dispatchEvent(new window.Event('submit', { cancelable: true }));
 assert.equal(mine('panel_ask').length, 2);
 
+// Generated files open using the exact reference, never a path from message text.
+chat([{role:'assistant',text:'Ready',open:'build-bad01234'}],{status:{state:'off'}});
+input.value='';
+$('#chat-list button').click();
+assert.equal(mine('panel_ask').at(-1).text,'Open build bad01234');
+window.__panel({kind:'asked',id:mine('panel_ask').at(-1).id,error:null});
+
 // Leaving the tab stops the feed.
 $('#nav-home').click();
 assert.deepEqual(mine('chat_watch').at(-1), { type: 'chat_watch', on: false });
