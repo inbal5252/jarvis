@@ -5,12 +5,12 @@ import { createHearing, createMobile, createTailscale, parseMobile } from '../mo
 import { PAGES } from '../mobilepage.mjs';
 import { createPhone, wrapAppText } from '../phone.mjs';
 
-async function rig({ turn = async (t) => ({ reply: `You said: ${t.split('\n').at(-1)}` }), hear = async () => 'what is next', ts = {}, t0 = null } = {}) {
+async function rig({ arlens = null, turn = async (t) => ({ reply: `You said: ${t.split('\n').at(-1)}` }), hear = async () => 'what is next', ts = {}, t0 = null } = {}) {
   const config = {}, clock = { t: t0 }, turns = [], acted = [];
   const m = createMobile({
     getConfig: () => config, setConfig: (p) => Object.assign(config, p), pages: PAGES, port: 0, now: () => clock.t ?? Date.now(),
     channel: (o) => createPhone({ ...o, runTurn: async (t, ctx) => { turns.push(t); return turn(t, ctx); }, minPollMs: 0, chunk: [1500, 6], wrap: (x) => wrapAppText(x), echoes: false, rateIn: 240, rateOut: 480 }),
-    hear, today: async () => ({ calendar: [], todo: [], habits: [], goals: [], life: [] }), act: async (x) => { acted.push(x); },
+    arlens, hear, today: async () => ({ calendar: [], todo: [], habits: [], goals: [], life: [] }), act: async (x) => { acted.push(x); },
     tailscale: { host: async () => ({ state: 'ok', name: 'mac.tail1.ts.net' }), serve: async () => ({ ok: true, https: 443 }), stop: async () => ({ ok: true }), ...ts },
   });
   const call = (path, { method = 'GET', body, headers = {}, cookie } = {}) => new Promise((res, rej) => {
@@ -139,4 +139,31 @@ test('controlling the Mac: a paired phone, its own switch, and the page is there
   const r = await rig(); t.after(() => r.m.stop()); await r.m.start(); const send = (cookie, headers) => r.call('/api/pad', { method: 'POST', cookie, headers, body: JSON.stringify({ list: [{ m: 'click' }] }) });
   assert.equal((await send()).status, 401); const cookie = await r.pair(); r.config.mobileScreen = true; const no = await send(cookie); assert.equal(no.status, 403); assert.match(no.json.error, /Let my phone control this Mac/); assert.equal(r.m.view().control, false);
   assert.notEqual((await send(cookie, { 'x-jarvis': '' })).status, 200); assert.match(PAGES['/'][1], /id="pad"/); new Function(PAGES['/pad.js'][1]);
+});
+
+test('closing a camera question stops the Mac look and makes room for the next question', {timeout:5000}, async t => {
+  const started = Promise.withResolvers(), cancelled = Promise.withResolvers();
+  const r = await rig({arlens:{
+    async run(o, jpg, signal) {
+      if (o.q === 'second') return {say:'Ready',marks:[]};
+      started.resolve();
+      return new Promise((_,reject) => signal.addEventListener('abort',()=>{
+        cancelled.resolve();
+        reject(signal.reason);
+      }));
+    },
+  }});
+  t.after(()=>r.m.stop());
+  await r.m.start();
+  const cookie = await r.pair(), body = Buffer.concat([Buffer.from([255,216]),Buffer.alloc(600)]);
+  const headers = q => ({cookie,'x-jarvis':'1','x-text':encodeURIComponent(JSON.stringify({do:'said',q}))});
+  const c = new AbortController();
+  const pending = fetch(`http://127.0.0.1:${r.m.port}/api/lens`,{method:'POST',headers:headers('first'),body,signal:c.signal});
+  await started.promise;
+  c.abort();
+  await assert.rejects(pending,{name:'AbortError'});
+  await cancelled.promise;
+  const reply = await r.call('/api/lens',{method:'POST',headers:headers('second'),body});
+  assert.equal(reply.json.say,'Ready');
+  assert.deepEqual(r.turns,[]);
 });

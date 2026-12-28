@@ -90,5 +90,5 @@ export function createItems(canvas) {
     w4(0x04034b50); w2(20); w2(0); w2(0); w2(0); w2(0x5c21); w4(c); w4(body.length); w4(body.length); w2(name.length); w2(pad); all.set(name, o); o += name.length; w2(0x1986); w2(pad - 4); o = at; all.set(body, o); o += body.length; var dir = o;
     w4(0x02014b50); w2(20); w2(20); w2(0); w2(0); w2(0); w2(0x5c21); w4(c); w4(body.length); w4(body.length); w2(name.length); w2(0); w2(0); w2(0); w2(0); w4(0); w4(0); all.set(name, o); o += name.length; var size = o - dir; w4(0x06054b50); w2(0); w2(0); w2(1); w2(1); w4(size); w4(dir); w2(0); return all;
   }
-  return { up: function () { return app(view(0), [0, 1, 0]); }, add: add, remove: remove, draw: draw, pick: pick, feel: feel, toRoom: toRoom, fromRoom: fromRoom, usdz: usdz, usda: usda, get list() { return items; }, get senses() { return !!sense; }, clear: function () { items = []; } };
+  return { available: function () { return start() && !gl.isContextLost(); }, up: function () { return app(view(0), [0, 1, 0]); }, add: add, remove: remove, draw: draw, pick: pick, feel: feel, toRoom: toRoom, fromRoom: fromRoom, usdz: usdz, usda: usda, get list() { return items; }, get senses() { return !!sense; }, clear: function () { items = []; } };
 }

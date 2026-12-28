@@ -2,6 +2,7 @@
 // it word by word while he says it. 3D things, notes and translations can be laid into the picture. Also over a photo or a screenshot he opens.
 // arlens.mjs on the Mac answers, artrack.mjs keeps things in place, aritems.mjs draws the 3D. Served as /lens.js. The camera is on only while this screen is
 // open; a picture leaves the phone only with a question, or while it looks for a thing he asked for.
+import { instantModel, modelSubject } from './armodels.mjs';
 import { createItems } from './aritems.mjs';
 import { createTracker, greyOf } from './artrack.mjs';
 const I = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -9,11 +10,12 @@ export const LENS_SCREEN = `<div id="lens" role="dialog" aria-modal="true" aria-
   <video id="lens-video" playsinline muted autoplay></video><canvas id="lens-still" hidden></canvas>
   <div id="lens-tap" role="button" tabindex="0" aria-label="The camera picture. Draw around a thing or tap it to ask about it"></div><svg id="lens-ink" aria-hidden="true"></svg><canvas id="lens-3d" aria-hidden="true"></canvas><div id="lens-marks"></div>
   <section id="lens-bub" hidden><h2 id="lens-name"></h2><div id="lens-tell"></div><div id="lens-acts"></div></section>
-  <div id="lens-top"><button type="button" id="lens-close" class="glass">Done</button><p id="lens-state" role="status"></p><button type="button" id="lens-light" class="glass round" aria-pressed="false" aria-label="Light" hidden>${I('M9 3h6v4l-1.500 3v10h-3V10L9 7ZM12 12.500v2')}</button><button type="button" id="lens-sound" class="glass round" aria-pressed="true" aria-label="Read answers out loud">${I('M5 9.500v5h3.500L13 18.500v-13L8.500 9.500ZM16 9a4.200 4.200 0 010 6M18.500 6.500a8 8 0 010 11')}</button></div>
+  <div id="lens-top"><button type="button" id="lens-close" class="glass">Done</button><p id="lens-state" role="status"></p><button type="button" id="lens-stop" class="glass" hidden>Stop</button><button type="button" id="lens-light" class="glass round" aria-pressed="false" aria-label="Light" hidden>${I('M9 3h6v4l-1.500 3v10h-3V10L9 7ZM12 12.500v2')}</button><button type="button" id="lens-sound" class="glass round" aria-pressed="true" aria-label="Read answers out loud">${I('M5 9.500v5h3.500L13 18.500v-13L8.500 9.500ZM16 9a4.200 4.200 0 010 6M18.500 6.500a8 8 0 010 11')}</button></div>
   <div id="lens-foot">
     <section id="lens-card" hidden><div id="lens-head" hidden><h2 id="lens-step"></h2><button type="button" id="lens-end">End</button></div><div id="lens-text"><p id="lens-say" aria-live="polite"></p><p id="lens-warn" hidden></p></div>
       <div id="lens-steps" hidden><button type="button" id="lens-back" class="btn">Back</button><button type="button" id="lens-check" class="btn">Check it</button><button type="button" id="lens-next" class="main">Next</button></div></section>
-<div id="lens-tools"><button type="button" id="lens-all" class="btn">What’s here?</button><button type="button" id="lens-add" class="btn">Add 3D</button><button type="button" id="lens-freeze" class="btn" aria-pressed="false">Freeze</button><button type="button" id="lens-pic" class="btn">Picture</button><button type="button" id="lens-live" class="btn">Talk live</button></div><input type="file" id="lens-file" accept="image/*" hidden>
+<div id="lens-models" hidden><button type="button" class="btn" id="lens-custom">Custom…</button>${['Rocket','Robot','Solar system','Saturn','Water molecule','Sofa','Cube','Sphere','Cone','Cylinder'].map(x => `<button type="button" class="btn" data-model="${x}">${x}</button>`).join('')}</div>
+<div id="lens-tools"><button type="button" id="lens-auto" class="btn" aria-pressed="false">Hands-free</button><button type="button" id="lens-all" class="btn">What’s here?</button><button type="button" id="lens-add" class="btn" aria-expanded="false" aria-controls="lens-models">Add 3D</button><button type="button" id="lens-freeze" class="btn" aria-pressed="false">Freeze</button><button type="button" id="lens-pic" class="btn">Picture</button><button type="button" id="lens-live" class="btn">Talk live</button></div><input type="file" id="lens-file" accept="image/*" hidden>
     <form id="lens-form"><button type="button" id="lens-mic" class="main round" aria-pressed="false" aria-label="Ask by voice">${I('M12 15a3 3 0 003-3V6a3 3 0 00-6 0v6a3 3 0 003 3ZM6 11.500a6 6 0 0012 0M12 17.500V21')}</button><input id="lens-in" placeholder="Ask about what you see" aria-label="Ask about what you see" maxlength="400" enterkeyhint="send" autocomplete="off"><button id="lens-go" class="round" aria-label="Ask">${I('M12 19V5.500M6 11.500l6-6 6 6')}</button></form>
   </div>
 </div>`;
@@ -22,13 +24,13 @@ export const LENS_CSS = String.raw`
 #lens { position: fixed; inset: 0; z-index: 8; background: #000; color: var(--ink); overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 16px) calc(var(--sb) + 8px) calc(env(safe-area-inset-left) + 16px); }
 #lens > :is(video, canvas), #lens-tap, #lens-marks, #lens-ink { position: absolute; inset: 0; width: 100%; height: 100%; } #lens > :is(video, canvas) { object-fit: cover; } #lens-marks { pointer-events: none; overflow: hidden; } #lens-still.whole { object-fit: contain; } #lens-ink, #lens-3d { pointer-events: none; } #lens-tap { outline: none; touch-action: none; }
 #lens-top, #lens-foot { position: relative; z-index: 1; } #lens-foot { display: flex; flex-direction: column; gap: 8px; }
-#lens :is(#lens-top button, #lens-card, #lens-bub, #lens-tools .btn, #lens-form, #lens-state) { background: rgba(10,13,17,.78); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18); }
+#lens :is(#lens-top button, #lens-card, #lens-bub, #lens-tools .btn, #lens-models .btn, #lens-form, #lens-state) { background: rgba(10,13,17,.78); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18); }
 #lens-top { display: flex; align-items: center; gap: 8px; } #lens-top button { min-height: 48px; padding: 8px 16px; border-radius: 24px; font-weight: 500; } #lens .round { width: 48px; height: 48px; min-height: 48px; padding: 0; flex: none; border-radius: 24px; display: grid; place-items: center; } #lens .round svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #lens-top button[aria-pressed=true] { color: var(--accent-hi); } #lens-sound[aria-pressed=false] { color: var(--ink-3); }
 #lens-state { flex: 1; min-width: 0; margin: 0; padding: 8px 16px; border-radius: 24px; text-align: center; font-size: 15px; line-height: 20px; } #lens-state:empty { visibility: hidden; }
 #lens-card { border-radius: 24px; padding: 16px; max-height: 44vh; display: flex; flex-direction: column; } #lens-text { min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; } #lens-card p { margin: 0; font-size: 17px; line-height: 24px; overflow-wrap: anywhere; } #lens-card #lens-warn { margin-top: 8px; color: var(--warn); }
 #lens-head, #lens-steps { flex: none; } #lens-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -8px 0 8px; } #lens-head h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--accent-hi); min-width: 0; overflow-wrap: anywhere; } #lens-end { min-height: 48px; min-width: 48px; margin-right: -8px; padding: 0 8px; color: var(--ink-2); font-size: 15px; }
-#lens-steps { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 16px; } #lens-steps button, #lens-tools button { padding: 8px; min-width: 0; font-size: 15px; } #lens-tools { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; touch-action: pan-x; } #lens-tools::-webkit-scrollbar { display: none; } #lens #lens-tools button { flex: 1 0 auto; padding: 8px 16px; } #lens #lens-tools .btn[aria-pressed=true] { color: var(--accent-hi); }
+#lens-steps { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 16px; } #lens-steps button, #lens-tools button { padding: 8px; min-width: 0; font-size: 15px; } #lens-tools, #lens-models { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; touch-action: pan-x; } #lens-tools::-webkit-scrollbar { display: none; } #lens #lens-tools button, #lens #lens-models button { flex: 1 0 auto; padding: 8px 16px; } #lens #lens-tools .btn[aria-pressed=true] { color: var(--accent-hi); }
 #lens-form { display: flex; align-items: center; gap: 8px; padding: 4px; border-radius: 28px; margin: 0; } #lens-in { flex: 1; min-width: 0; min-height: 48px; border: 0; background: none; outline: none; font-size: 17px; padding: 0 8px; } #lens-form:focus-within { box-shadow: 0 0 0 2px var(--accent); }
 #lens-mic[aria-pressed=true] { background: #c0362c; color: #fff; }
 #lens.typing { bottom: var(--kb, 0px); padding-bottom: 8px; } #lens.typing #lens-tools { display: none; }
@@ -49,25 +51,67 @@ export const LENS_CSS = String.raw`
 @media (orientation: landscape) { #lens-foot { width: min(440px, 52vw); align-self: flex-end; } #lens-card { max-height: calc(100vh - 88px); } }
 html:has(#lens:not([hidden])) { background: #000; }
 `;
-export const LENS_JS = `(function () { var createTracker = ${createTracker.toString()}; var greyOf = ${greyOf.toString()}; var createItems = ${createItems.toString()};${String.raw`
+export const LENS_JS = `(function () { var instantModel = ${instantModel.toString()}, modelSubject = ${modelSubject.toString()}; var createTracker = ${createTracker.toString()}; var greyOf = ${greyOf.toString()}; var createItems = ${createItems.toString()};${String.raw`
   var $ = function (i) { return document.getElementById(i); }, el = function (t, c, x) { var n = document.createElement(t); if (c) n.className = c; if (x) n.textContent = x; return n; }, NS = 'http://www.w3.org/2000/svg', svg = function (t, a) { var n = document.createElementNS(NS, t); for (var k in a) n.setAttribute(k, a[k]); return n; };
   var A = null, on = false, stream = null, track = null, T = null, I = null, raf = 0, drawn = 0, tiny = document.createElement('canvas'), shot = document.createElement('canvas'), held = null, marks = [], ways = [], pins = [], frozen = false, pic = false, turn = 0, busy = false, loud = true, lock = null, opened = 0, leaving = false;
   var G = null, hunt = null, calm = 0, lostAt = 0, again = 0, HINT = 'Draw around a thing, tap it, or ask';
-  function state(t) { $('lens-state').textContent = t || ''; }
+  var continuous = false, pending = null, listenAgain = null;
+  function auto(v) {
+    continuous = v;
+    $('lens-auto').setAttribute('aria-pressed', v);
+    $('lens-auto').textContent = v ? 'Hands-free on' : 'Hands-free';
+    if (!v) clearTimeout(listenAgain);
+    controls();
+  }
+  var speaking = false;
+  function controls() { $('lens-stop').hidden = !(continuous || M || busy || hunt || pending || speaking); }
+  function interrupt() {
+    turn++; busy = false; hunt = null; clearTimeout(listenAgain);
+    if (pending) pending.abort();
+    pending = null; quietMic(); hush(); controls();
+  }
+  function stop() { auto(false); interrupt(); clear(); }
+  function resume() {
+    if (!continuous || !on) return;
+    clearTimeout(listenAgain);
+    listenAgain = setTimeout(function again() {
+      if (!continuous || !on || M || busy || document.hidden) return;
+      if (hunt || (window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending))) {
+        listenAgain = setTimeout(again, 250); return;
+      }
+      mic();
+    }, 500);
+  }
+  // Abort both the upload and the response. A new question always wins over a background search.
+  function api(path, options, ms) {
+    if (pending) pending.abort();
+    var c = pending = new AbortController(), expired = false;
+    var timer = setTimeout(function () { expired = true; c.abort(); }, ms);
+    controls(); options.signal = c.signal;
+    return A.api(path, options).then(function (r) {
+      if (c.signal.aborted) throw new Error('Stopped');
+      return r;
+    }).catch(function (e) {
+      if (expired) throw new Error('That took too long. Tap to try again.');
+      throw e;
+    }).finally(function () { clearTimeout(timer); if (pending === c) pending = null; controls(); });
+  }
+  function models(show) { $('lens-models').hidden = !show; $('lens-add').setAttribute('aria-expanded', show); }
+  function state(t) { controls(); $('lens-state').textContent = t || ''; }
   function card(t, warn) { saying++; $('lens-card').hidden = !t && !G; $('lens-say').textContent = t || ''; $('lens-warn').textContent = warn || ''; $('lens-warn').hidden = !warn; $('lens-text').scrollTop = 0; }
 
   // ---- his voice, and the words on the screen as he says them
-  var saying = 0; function hush() { saying++; if (window.speechSynthesis) speechSynthesis.cancel(); }
+  var saying = 0; function hush() { saying++; speaking = false; controls(); if (window.speechSynthesis) speechSynthesis.cancel(); }
   /** t appears word by word in host, in step with the voice (or at a calm pace when it is silent). say: what is spoken when it differs. */
   function talk(t, host, say) {
-    hush(); if (!t || !on) return; var n = saying, he = /[\u0590-\u05FF]/.test(t), list = [], at = 0, up = 0, tick = null, box = host && host.parentNode && host.id !== 'lens-tell' ? $('lens-text') : host;
+    if (M) quietMic(); hush(); if (!t || !on) return; resume(); var n = saying, he = /[\u0590-\u05FF]/.test(t), list = [], at = 0, up = 0, tick = null, box = host && host.parentNode && host.id !== 'lens-tell' ? $('lens-text') : host;
     if (host) { host.textContent = ''; host.setAttribute('dir', 'auto'); var all = el('span', 'sr', t); host.append(all); t.split(/(\s+)/).forEach(function (w) { if (!w) return; if (/^\s+$/.test(w)) { host.append(' '); at += w.length; return; } var s = el('span', 'lw', w); s.setAttribute('aria-hidden', 'true'); host.append(s); list.push({ s: s, at: at }); at += w.length; }); if (box) box.scrollTop = 0; }
-    var open = function (c) { while (up < list.length && list[up].at <= c) { var s = list[up++].s; s.classList.add('on'); if (box && box.scrollHeight > box.clientHeight + 4) { var y = s.getBoundingClientRect(), b = box.getBoundingClientRect(); if (y.bottom > b.bottom) box.scrollTop += y.bottom - b.bottom + 24; } } }, end = function () { clearInterval(tick); if (n === saying) open(1e9); };
+    var open = function (c) { while (up < list.length && list[up].at <= c) { var s = list[up++].s; s.classList.add('on'); if (box && box.scrollHeight > box.clientHeight + 4) { var y = s.getBoundingClientRect(), b = box.getBoundingClientRect(); if (y.bottom > b.bottom) box.scrollTop += y.bottom - b.bottom + 24; } } }, end = function () { clearInterval(tick); if (n === saying) { speaking = false; controls(); open(1e9); } };
     // from: the last word the voice told us about. The words run on from there by themselves, but not far ahead, unless the voice tells nothing for three seconds.
     var from = 0, since = 0, pace = function (ms) { since = Date.now(); clearInterval(tick); tick = setInterval(function () { if (n !== saying || !on) return clearInterval(tick); var gone = Date.now() - since, c = gone / ms; open(from + (from && gone < 3000 ? Math.min(c, 22) : c)); if (up >= list.length) clearInterval(tick); }, 50); };
-    if (!loud || !window.speechSynthesis) return pace(34); var u = new SpeechSynthesisUtterance(say || t), began = false, skip = say ? Math.max(0, say.indexOf(t)) : 0; u.voice = A.voice(he); u.lang = he ? 'he-IL' : 'en-GB'; u.rate = 1.04;
-    u.onstart = function () { began = true; if (n === saying) setTimeout(function () { if (n === saying && !up) pace(62); }, skip ? skip * 62 : 250); }; u.onboundary = function (e) { if (n !== saying || e.name === 'sentence') return; if (e.charIndex >= skip) { from = Math.max(from, e.charIndex - skip); open(from); pace(66); } }; u.onend = end; u.onerror = function () { if (n === saying && !up) pace(34); };
-    setTimeout(function () { if (n === saying && !began) pace(50); }, 1800); speechSynthesis.speak(u); // an iPhone sometimes stays silent: the words come anyway
+    if (!loud || !window.speechSynthesis || t.length < 200) open(1e9); if (!loud || !window.speechSynthesis) return; var u = new SpeechSynthesisUtterance(say || t), began = false, skip = say ? Math.max(0, say.indexOf(t)) : 0; u.voice = A.voice(he); u.lang = he ? 'he-IL' : 'en-GB'; u.rate = 1.04;
+    u.onstart = function () { began = true; if (n === saying) setTimeout(function () { if (n === saying && !up) pace(62); }, skip ? skip * 62 : 250); }; u.onboundary = function (e) { if (n !== saying || e.name === 'sentence') return; if (e.charIndex >= skip) { from = Math.max(from, e.charIndex - skip); open(from); pace(66); } }; u.onend = end; u.onerror = end; speaking = true; controls();
+    setTimeout(function () { if (n === saying && !began) { speaking = false; controls(); pace(50); } }, 1800); speechSynthesis.speak(u); // an iPhone sometimes stays silent: the words come anyway
   }
 
   // ---- the card beside the thing
@@ -138,32 +182,41 @@ export const LENS_JS = `(function () { var createTracker = ${createTracker.toStr
 
   // ---- a question: the present picture and his words go to the Mac
   /** The present picture, and a hold on it: what is found in it is followed from this very moment. line: what he drew, painted into it. */
-  function snap(quiet, line) {
-    var v = src(); if (!v.w) return null; if (!frozen) step(); var a = T.hold(), k = Math.min(1, (quiet ? 1024 : 1440) / Math.max(v.w, v.h)); shot.width = Math.round(v.w * k); shot.height = Math.round(v.h * k); var g = shot.getContext('2d'); g.drawImage(v.e, 0, 0, shot.width, shot.height);
+  function snap(quiet, line, detail) {
+    var v = src(); if (!v.w) return null; if (!frozen) step(); var a = T.hold(), k = Math.min(1, (detail ? 1440 : quiet ? 640 : 768) / Math.max(v.w, v.h)); shot.width = Math.round(v.w * k); shot.height = Math.round(v.h * k); var g = shot.getContext('2d'); g.drawImage(v.e, 0, 0, shot.width, shot.height);
     if (line) { g.strokeStyle = '#28f0d8'; g.lineWidth = Math.max(4, Math.max(shot.width, shot.height) / 160); g.lineJoin = g.lineCap = 'round'; g.beginPath(); line.forEach(function (p, i) { g[i ? 'lineTo' : 'moveTo'](p[0] * shot.width, p[1] * shot.height); }); g.stroke(); }
-    return { a: a, jpg: new Promise(function (ok) { shot.toBlob(ok, 'image/jpeg', quiet ? .72 : .8); }) };
+    return { a: a, jpg: new Promise(function (ok) { shot.toBlob(ok, 'image/jpeg', detail ? .8 : .72); }) };
   }
   function send(o, quiet, line) {
-    var s = snap(quiet, line); if (!s) return Promise.reject(new Error('The camera is not ready yet.')); if (G) { o.title = G.title; o.step = G.steps[G.i].do; o.done = G.steps[G.i].done; } if (I.list.length) o.has = true; if (line) put(s.a, [stroke(line)]);
-    return s.jpg.then(function (b) { if (!b) throw new Error('I could not take the picture.'); return A.api('/api/lens', { method: 'POST', body: b, words: JSON.stringify(o) }); }).then(function (r) { r.a = s.a; return r; }, function (e) { if (held === s.a) wipe(); else T.release(s.a); throw e; });
+    var detail = /^(read|check|guide|keep|more)$/.test(o.do) || /\b(read|translate|text|label|sign|menu|serial|remember|writing|says?|written|page|small print)\b/i.test(o.q || '') || /[א-ת]/.test(o.q || '');
+    var id = turn, s = snap(quiet, line, detail); if (!s) return Promise.reject(new Error('The camera is not ready yet.')); if (G) { o.title = G.title; o.step = G.steps[G.i].do; o.done = G.steps[G.i].done; } if (I.list.length) { o.has = true; o.preset = I.list[I.list.length - 1].thing.preset; } if (line) put(s.a, [stroke(line)]);
+    return s.jpg.then(function (b) { if (id !== turn || !on) throw new Error('Stopped');
+      if (!b) throw new Error('I could not take the picture.');
+      return api('/api/lens', { method: 'POST', body: b, words: JSON.stringify(o) }, /^(ask|all)$/.test(o.do) ? 10000 : 22500); }).then(function (r) { r.a = s.a; return r; }, function (e) { if (held === s.a) wipe(); else T.release(s.a); throw e; });
   }
   /** What he drew, as a highlight that waits for its answer. */
   function box(l) { var x = l.map(function (p) { return p[0]; }), y = l.map(function (p) { return p[1]; }), a = Math.min.apply(null, x), b = Math.min.apply(null, y); return { x: a, y: b, w: Math.max(.03, Math.max.apply(null, x) - a), h: Math.max(.03, Math.max.apply(null, y) - b) }; }
   function stroke(l) { var b = box(l), n = l.length, s = view(), gap = Math.hypot((l[0][0] - l[n - 1][0]) * s.w, (l[0][1] - l[n - 1][1]) * s.h), k = Math.max(1, Math.floor(n / 40)); b.outline = l.filter(function (_, i) { return i % k === 0; }); b.open = gap > Math.max(b.w * s.w, b.h * s.h) * .5; b.wait = true; b.label = ''; b.sure = 'high'; return b; }
   function ask(o, line) {
-    if (busy && o.do !== 'said') return; var n = ++turn; busy = true; hunt = null; hush(); if (o.do !== 'more') { unbubble(); if (!G) card(''); } state(o.do === 'item' || o.do === 'change' ? 'Building it…' : 'Looking…');
-    send(o, false, line).then(function (r) { if (n !== turn || !on) return held === r.a ? wipe() : T.release(r.a); busy = false; state(''); r.line = line; answer(r, o); }, function (e) { if (n !== turn || !on) return; busy = false; state(''); card(e.status === undefined || e.status ? e.message : 'I can’t reach your Mac.'); });
+    interrupt(); models(false);
+    var local = o.do === 'item' && instantModel(o.q);
+    if (local) {
+      if (!src().w || (!frozen && !step())) return state('Wait for the camera');
+      return stand({ do: 'item', thing: local, a: T.hold(), say: local.say }, o);
+    }
+    var n = ++turn; busy = true; hunt = null; hush(); if (o.do !== 'more') { unbubble(); if (!G) card(''); } state(o.do === 'item' || o.do === 'change' ? 'Building it…' : 'Looking…');
+    send(o, false, line).then(function (r) { if (n !== turn || !on) return held === r.a ? wipe() : T.release(r.a); busy = false; state(''); r.line = line; answer(r, o); resume(); }, function (e) { if (n !== turn || !on) return; busy = false; auto(false); state(''); card(e.status === undefined || e.status ? e.message : 'I can’t reach your Mac.'); });
   }
   function drop(a) { if (held === a) wipe(); else T.release(a); }
   function answer(r, o) {
-    if (r.do === 'clear') { drop(r.a); return clear(); } if (r.do === 'end') { drop(r.a); return end(); } if (r.do === 'next' || r.do === 'back') { drop(r.a); return go(r.do === 'next' ? 1 : -1); } if (r.do === 'repeat') { drop(r.a); return tell(); }
+    if (r.do === 'clear') { drop(r.a); return stop(); } if (r.do === 'end') { drop(r.a); return end(); } if (r.do === 'next' || r.do === 'back') { drop(r.a); return go(r.do === 'next' ? 1 : -1); } if (r.do === 'repeat') { drop(r.a); return tell(); }
     if (r.note) return pin(r.a, r.note); if (r.thing) return stand(r, o); if (r.guide) { drop(r.a); G = r.guide; G.i = 0; G.fresh = r.say; return tell(); }
     if (r.do === 'more') { drop(r.a); if (B) { $('lens-acts').replaceChildren(); return talk(r.say, $('lens-tell')); } card(' '); return talk(r.say, $('lens-say')); }
     var got = r.marks, loop = r.line && stroke(r.line); if (loop && got.length === 1 && !got[0].outline && !loop.open) got[0].outline = loop.outline; // his own line is a better outline than a square
     if (loop && !got.length && !r.find && !r.texts) got = [{ x: loop.x, y: loop.y, w: loop.w, h: loop.h, outline: loop.outline, open: loop.open, label: '', sure: 'high' }];
     if (got.length || r.texts || r.arrows) { put(r.a, got, r); if (navigator.vibrate) navigator.vibrate(12); } else { drop(r.a); if (!G || r.find) wipe(); }
     var m = marks.find(function (x) { return x.box; }), full = r.say + (r.warn ? ' ' + r.warn : '');
-    if (m && !G) { var acts = [['Tell me more', function () { ask({ do: 'more', q: (m.d.label ? m.d.label + '. ' : '') + 'Tell me more.' }); }]]; if (r.item) acts.push(['Show it in 3D', function () { feelIt(); ask({ do: 'item', q: r.item }); }]); bubble(marks.length === 1 && m.d.label ? m.d.label + (m.d.sure === 'low' ? '?' : '') : '', function () { return m.at; }, acts); B.mark = marks.length === 1 ? m : null; talk(full, $('lens-tell')); }
+    if (m && !G) { var acts = [['Tell me more', function () { ask({ do: 'more', q: (m.d.label ? m.d.label + '. ' : '') + 'Tell me more.' }); }]]; if (r.item || (m.d.label && marks.length === 1 && m.d.sure !== 'low')) acts.push(['Show in 3D', function () { feelIt(); ask({ do: 'item', q: r.item || m.d.label }); }]); bubble(marks.length === 1 && m.d.label ? m.d.label + (m.d.sure === 'low' ? '?' : '') : '', function () { return m.at; }, acts); B.mark = marks.length === 1 ? m : null; talk(full, $('lens-tell')); }
     else { card(' '); talk(full, $('lens-say')); if (r.warn) { $('lens-warn').textContent = r.warn; $('lens-warn').hidden = false; talk(r.say, $('lens-say'), full); } } if (!r.marks.length && r.find) seek(r.find, r.turn);
   }
 
@@ -179,12 +232,16 @@ export const LENS_JS = `(function () { var createTracker = ${createTracker.toStr
   function tall(t) { return Math.max.apply(null, t.parts.map(function (p) { return p.at[1] + p.size[1] / 2; })); }
   function lift(i) { T.release(i.a); I.remove(i); if (B && B.item === i) unbubble(); }
   function show3(i, say) {
-    var acts = []; if (canRoom()) acts.push([i.thing.real ? 'Real size in the room' : 'Put it in the room', function () { room(i); }, true]); acts.push(['Remove', function () { lift(i); hush(); state(HINT); }]);
-    bubble(i.thing.name, function () { var w = i.px * .8, h = tall(i.thing) * i.px; return { x: i.x - w / 2, y: i.y - h - w * .16, w: w, h: h + w * .32 }; }, acts); B.item = i; talk(say || i.thing.say || i.thing.name, $('lens-tell')); state('Drag, pinch or turn it');
+    var visible = I.available();
+    if (!visible) say = canRoom() ? 'The camera can’t draw 3D here. Open it in the room viewer.' : 'The camera can’t draw 3D here. Use Save 3D to open the model.';
+    var acts = []; if (canRoom()) acts.push([i.thing.real ? 'Real size in the room' : 'Put it in the room', function () { room(i); }, true]); acts.push(['Save 3D', function () { room(i, true); }], ['Remove', function () { lift(i); hush(); state(HINT); }]);
+    bubble(i.thing.name, function () { var w = i.px * .8, h = tall(i.thing) * i.px; return { x: i.x - w / 2, y: i.y - h - w * .16, w: w, h: h + w * .32 }; }, acts); B.item = i; talk(say || i.thing.say || i.thing.name, $('lens-tell')); state(visible ? 'Drag, pinch or turn it' : 'Model ready');
   }
   function canRoom() { var a = document.createElement('a'); return !!(a.relList && a.relList.supports && a.relList.supports('ar')); }
   /** Apple's own AR viewer: the thing on the real floor, in its real size. The camera is lent to it until he comes back. */
-  function room(i) { var u = URL.createObjectURL(new Blob([I.usdz(i.thing)], { type: 'model/vnd.usdz+zip' })), a = document.createElement('a'); a.rel = 'ar'; a.href = u; a.download = i.thing.name.replace(/[^\w -]+/g, '') + '.usdz'; a.append(document.createElement('img')); leaving = true; hush(); closeCam(); a.click(); setTimeout(function () { if (leaving && !document.hidden) { leaving = false; openCam(); } }, 2500); setTimeout(function () { URL.revokeObjectURL(u); }, 120000); }
+  function room(i, save) { var u = URL.createObjectURL(new Blob([I.usdz(i.thing)], { type: 'model/vnd.usdz+zip' })), a = document.createElement('a'); a.href = u; a.download = (i.thing.name.replace(/[^\w -]+/g, '') || 'Model') + '.usdz';
+    if (save) { a.click(); setTimeout(function () { URL.revokeObjectURL(u); }, 60000); return; }
+    auto(false); interrupt(); a.rel = 'ar'; a.append(document.createElement('img')); leaving = true; hush(); closeCam(); a.click(); setTimeout(function () { if (leaving && !document.hidden) { leaving = false; openCam(); } }, 2500); setTimeout(function () { URL.revokeObjectURL(u); }, 120000); }
   function pin(a, text) { drop(a); if (pins.length > 4) unpin(pins[0]); var s = view(), n = { el: el('div', 'lp', text) }, x = el('button', '', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Remove this note'); x.addEventListener('click', function () { unpin(n); }); n.el.dir = 'auto'; n.el.append(x); $('lens-marks').append(n.el); bind(n, s.W * .4, s.H * .38); pins.push(n); state('Your note stays there'); }
   function unpin(n) { T.release(n.a); n.el.remove(); pins = pins.filter(function (x) { return x !== n; }); }
 
@@ -209,29 +266,41 @@ export const LENS_JS = `(function () { var createTracker = ${createTracker.toStr
     card(s.do, first && G.warn ? G.warn + (s.warn ? ' ' + s.warn : '') : s.warn); if (quiet) return; wipe(); hunt = null; again = 0; talk(s.do, $('lens-say'), (first ? G.fresh + ' First: ' : 'Step ' + (G.i + 1) + '. ') + s.do + (s.warn ? ' Careful: ' + s.warn : '')); G.fresh = ''; if (s.part) { seek(s.part); if (hunt) { state('Looking for the ' + s.part.replace(/^the /i, '').slice(0, 40) + '…'); hunt.t = Date.now(); } } else state('');
   }
   function go(d) { if (!G) return; var i = G.i + d; if (i < 0) return; if (i >= G.steps.length) { var t = G.title; end(); card(t + ' is done.'); return talk('That was the last step. Well done.'); } G.i = i; tell(); }
-  function end() { G = null; turn++; busy = false; $('lens-head').hidden = $('lens-steps').hidden = true; clear(); A.api('/api/lens/forget', { method: 'POST' }).catch(function () { /* it forgets by itself */ }); }
+  function end() { auto(false); interrupt(); G = null; $('lens-head').hidden = $('lens-steps').hidden = true; clear(); A.api('/api/lens/forget', { method: 'POST' }).catch(function () { /* it forgets by itself */ }); }
 
-  // ---- asking by voice: press, talk; it stops when he stops. The microphone stays allowed while this screen is open, but only listens after a press.
+  // ---- asking by voice: press, talk; it stops when he stops. The microphone stays allowed while this screen is open, and reopens after speech only if Hands-free is on.
   var M = null, mctx = null, mnode = null, mstream = null;
   function mic() {
-    if (M) return heard(M.any); hush(); var m = M = { chunks: [], any: 0, quiet: 0, ms: 0, floor: .004, talking: null }; $('lens-mic').setAttribute('aria-pressed', true); state('Listening…');
+    if (M) return heard(M.any); interrupt(); var m = M = { chunks: [], any: 0, quiet: 0, ms: 0, floor: .004, talking: null }; $('lens-mic').setAttribute('aria-pressed', true); state('Listening…');
     if (!mctx) { mctx = new (window.AudioContext || window.webkitAudioContext)(); } mctx.resume();
-    var ready = mnode ? Promise.resolve() : navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (s) { if (!on) { s.getTracks().forEach(function (t) { t.stop(); }); throw new Error('closed'); } mstream = s; return mctx.audioWorklet.addModule('/mic.js').then(function () { if (!on || !mctx) throw new Error('closed'); mnode = new AudioWorkletNode(mctx, 'p'); mnode.port.onmessage = function (e) { sound(e.data); }; mctx.createMediaStreamSource(s).connect(mnode); $('lens-video').play().catch(function () {}); }); });
-    ready.then(function () { if (mstream) mstream.getTracks().forEach(function (t) { t.enabled = !!M; }); }).catch(function (e) { if (M !== m) return; quietMic(); state(''); if (on) card(e && e.name === 'NotAllowedError' ? 'Allow the microphone for Jarvis, or type your question below.' : 'The microphone did not start. Type your question below.'); });
+    var ready = mnode ? Promise.resolve() : navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (s) { if (!on || M !== m) { s.getTracks().forEach(function (t) { t.stop(); }); throw new Error('closed'); } mstream = s; return mctx.audioWorklet.addModule('/mic.js').then(function () { if (!on || !mctx || mstream !== s) throw new Error('closed'); mnode = new AudioWorkletNode(mctx, 'p'); mnode.port.onmessage = function (e) { sound(e.data); }; mctx.createMediaStreamSource(s).connect(mnode); $('lens-video').play().catch(function () {}); }); });
+    ready.then(function () { if (mstream) mstream.getTracks().forEach(function (t) { t.enabled = !!M; }); }).catch(function (e) { if (M !== m) return; auto(false); quietMic(); state(''); if (on) card(e && e.name === 'NotAllowedError' ? 'Allow the microphone for Jarvis, or type your question below.' : 'The microphone did not start. Type your question below.'); });
   }
   function sound(d) {
     var m = M; if (!m) return; var s = 0; for (var i = 0; i < d.length; i++) s += d[i] * d[i]; s = Math.sqrt(s / d.length); var ms = d.length / mctx.sampleRate * 1000; m.ms += ms; m.chunks.push(d); if (!m.talking) m.talking = A.listen(mctx); var yes = m.talking ? m.talking(d) : s > Math.max(.012, m.floor * 3); if (!yes) m.floor = m.floor * .9 + Math.min(s, .02) * .1;
-    if (yes) { m.any += ms; m.quiet = 0; } else m.quiet += ms; if ((m.any > 200 && m.quiet > 1000) || m.ms > 15000) heard(m.any); else if (!m.any && m.ms > 7000) heard(0);
+    if (yes) { m.any += ms; m.quiet = 0; } else m.quiet += ms; if ((m.any > 150 && m.quiet > 520) || m.ms > 15000) heard(m.any); else if (m.any <= 150 && m.ms > (continuous ? 14000 : 7000)) heard(0);
   }
   function quietMic() { M = null; $('lens-mic').setAttribute('aria-pressed', false); if (mstream) mstream.getTracks().forEach(function (t) { t.enabled = false; }); }
   function heard(any) {
-    var m = M; if (!m) return; var w = any > 150 && m.chunks.length ? A.wav(m.chunks, mctx.sampleRate) : null; quietMic(); if (!w) { state(HINT); return; } var n = ++turn; busy = true; state('One moment…');
-    A.api('/api/lens/hear', { method: 'POST', body: w }).then(function (r) { if (n !== turn || !on) return; busy = false; if (!r.text) return state('I heard no words'); $('lens-in').value = ''; said(r.text); }, function (e) { if (n !== turn || !on) return; busy = false; state(''); card(e.status ? e.message : 'I can’t reach your Mac.'); });
+    var m = M; if (!m) return; var w = any > 150 && m.chunks.length ? A.wav(m.chunks, mctx.sampleRate) : null; quietMic(); if (!w) { auto(false); state(HINT); return; } var n = ++turn; busy = true; state('One moment…');
+    api('/api/lens/hear', { method: 'POST', body: w }, 7500).then(function (r) { if (n !== turn || !on) return; busy = false; if (!r.text) { auto(false); return state('I heard no words'); } $('lens-in').value = ''; said(r.text); resume(); }, function (e) { if (n !== turn || !on) return; busy = false; auto(false); state(''); card(e.status !== 0 ? e.message : 'I can’t reach your Mac.'); });
   }
   // What needs no look is done here at once.
   function said(t) {
-    var w = t.toLowerCase().replace(/^(?:(?:hey|ok|okay|jarvis)[, ]+)+/, '').replace(/[.!?]+$/, '').trim(), i = I.list[I.list.length - 1], m; if (/^(?:stop|cancel|clear|enough|quiet|never ?mind)$/.test(w)) { turn++; busy = false; return clear(); }
+    var w = t.toLowerCase().replace(/^(?:(?:hey|ok|okay|jarvis)[, ]+)+/, '').replace(/[.!?]+$/, '').trim(), i = I.list[I.list.length - 1], m; if (/^(?:stop|cancel|clear|enough|quiet|never ?mind|עצור|די|stop listening|hands[- ]free off)$/.test(w)) return stop();
+    var subject = modelSubject(t);
+    if (/^model(?: of)?$/i.test(subject || '')) { models(true); return state('Pick one or say its name'); }
+    if (!$('lens-models').hidden && instantModel(w)) return ask({ do: 'item', q: w });
+    if (i && /^(?:save|download) (?:it|this|the (?:3d )?model)$/.test(w)) { room(i, true); return state('Saving the model…'); }
+    if (subject || (/^(add|place|put|make|create|build|show me) /.test(w) && instantModel(w))) return ask({ do: 'item', q: subject || w });
+    if (/^(?:more|tell me more|explain more)$/.test(w)) return ask({ do: 'more', q: t });
     if (G && /^(?:next|next step|done|continue|go on)$/.test(w)) return go(1); if (G && /^(?:back|go back|previous step)$/.test(w)) return go(-1); if (G && /^(?:repeat|again|say that again)$/.test(w)) return tell();
+    if (i && (m = /^(?:make|paint|colou?r|turn|change) (?:it|that)(?: to)? (red|blue|green|yellow|pink|purple|white|orange|black)$/.exec(w))) {
+      var colors = { red: '#eb4141', blue: '#237bff', green: '#25bd79', yellow: '#ffcd20', pink: '#ff77b2', purple: '#9658ff', white: '#fafaff', orange: '#ff761e', black: '#242738' };
+      var main = i.thing.parts.reduce(function (a,b) { var volume = function (p) { return p.size[0]*p.size[1]*p.size[2]; }; return volume(b)>volume(a) ? b : a; }).color;
+      i.thing.parts.forEach(function (p) { if (p.color === main) p.color = colors[m[1]]; });
+      return show3(i, 'Here it is in ' + m[1] + '.');
+    }
     if (i && (m = /^(?:make (?:it|that) )?(?:(much|a lot|a little|a bit) )?(bigger|larger|smaller|tinier)$/.exec(w))) { var f = /much|lot/.test(m[1] || '') ? 1.9 : /little|bit/.test(m[1] || '') ? 1.2 : 1.45; i.base *= /big|larg/.test(m[2]) ? f : 1 / f; return; } if (i && /^(?:turn|rotate|spin) (?:it|that)(?: around)?$/.test(w)) { i.yaw += Math.PI / 2; return; }
     if (i && /^(?:remove|delete|take away|hide) (?:it|that|the .+|everything)$/.test(w)) { if (/everything/.test(w)) I.list.slice().forEach(lift); else lift(i); hush(); return state(HINT); } if (!G) card('“' + t + '”'); state('Looking…'); ask({ do: 'said', q: t });
   }
@@ -241,7 +310,7 @@ export const LENS_JS = `(function () { var createTracker = ${createTracker.toStr
     var c = $('lens-still'), s = $('lens-video'); if (v === frozen || (v && !s.videoWidth)) return; if (v) { step(); c.width = s.videoWidth; c.height = s.videoHeight; c.getContext('2d').drawImage(s, 0, 0); } else if (pic) { pic = false; c.className = ''; fresh(); openCam(); } frozen = v; c.hidden = !v; if (quiet) return; $('lens-freeze').setAttribute('aria-pressed', v); $('lens-freeze').textContent = v ? 'Go on' : 'Freeze';
   }
   /** Nothing of the last picture is left. */
-  function fresh() { hunt = null; hush(); unbubble(); wipe(); I.list.slice().forEach(lift); pins.slice().forEach(unpin); T = createTracker(); }
+  function fresh() { auto(false); interrupt(); models(false); unbubble(); wipe(); I.list.slice().forEach(lift); pins.slice().forEach(unpin); T = createTracker(); }
   /** A photo or a screenshot of his instead of the camera. */
   function open(file) {
     var u = URL.createObjectURL(file), i = new Image(); i.onerror = function () { URL.revokeObjectURL(u); card('I can’t open that picture.'); };
@@ -283,15 +352,18 @@ export const LENS_JS = `(function () { var createTracker = ${createTracker.toStr
   }
   function edges(l) { var b = box(l); return [b.x, b.y, b.x + b.w, b.y + b.h]; }
   function tapped(e) {
-    if (busy) return; var x = e.clientX, y = e.clientY, p = share(e), m = marks.find(function (q) { return q.at && q.d.note && !q.told && marks.length > 1 && x >= q.at.x && x <= q.at.x + q.at.w && y >= q.at.y && y <= q.at.y + q.at.h; });
+    var x = e.clientX, y = e.clientY, p = share(e), m = marks.find(function (q) { return q.at && q.d.note && !q.told && marks.length > 1 && x >= q.at.x && x <= q.at.x + q.at.w && y >= q.at.y && y <= q.at.y + q.at.h; });
     if (m) { m.told = true; bubble(m.d.label, function () { return m.at; }, [['Tell me more', function () { ask({ do: 'more', q: m.d.label + '. Tell me more.' }); }]]); return talk(m.d.note, $('lens-tell'), m.d.label + '. ' + m.d.note); } ask({ do: 'ask', q: '', x: p[0], y: p[1] });
   }
   function fit() { var v = window.visualViewport; if (v) $('lens').style.setProperty('--kb', Math.max(0, innerHeight - v.height - v.offsetTop) + 'px'); }
   function init(a) {
-    A = a; var click = function (i, f) { $(i).addEventListener('click', f); }, tap = $('lens-tap'); click('lens-close', hide); tap.addEventListener('pointerdown', down); tap.addEventListener('pointermove', move); ['pointerup', 'pointercancel'].forEach(function (n) { tap.addEventListener(n, up); }); click('lens-mic', mic); click('lens-end', end); click('lens-back', function () { go(-1); }); click('lens-next', function () { go(1); }); click('lens-check', function () { ask({ do: 'check' }); });
-    click('lens-all', function () { ask({ do: 'all' }); }); click('lens-add', function () { feelIt(); var i = $('lens-in'); i.value = 'Add '; i.focus(); i.setSelectionRange(4, 4); }); click('lens-freeze', function () { freeze(!frozen); }); click('lens-pic', function () { $('lens-file').click(); }); $('lens-file').addEventListener('change', function () { var f = this.files[0]; this.value = ''; if (f) open(f); }); click('lens-live', function () { hide(); A.live(); }); click('lens-sound', function () { loud = !loud; this.setAttribute('aria-pressed', loud); if (!loud && window.speechSynthesis) speechSynthesis.cancel(); });
+    A = a; var click = function (i, f) { $(i).addEventListener('click', f); }, tap = $('lens-tap'); click('lens-close', hide); click('lens-stop', stop);
+    click('lens-auto', function () { if (continuous) return stop(); interrupt(); auto(true); mic(); }); tap.addEventListener('pointerdown', down); tap.addEventListener('pointermove', move); ['pointerup', 'pointercancel'].forEach(function (n) { tap.addEventListener(n, up); }); click('lens-mic', mic); click('lens-end', end); click('lens-back', function () { go(-1); }); click('lens-next', function () { go(1); }); click('lens-check', function () { ask({ do: 'check' }); });
+    click('lens-all', function () { ask({ do: 'all' }); }); click('lens-add', function () { models($('lens-models').hidden); });
+    $('lens-models').addEventListener('click', function (e) { var name = e.target.getAttribute('data-model'); if (name) { feelIt(); ask({ do: 'item', q: name }); } });
+    click('lens-custom', function () { models(false); feelIt(); var i = $('lens-in'); i.value = 'Make a 3D model of '; i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); click('lens-freeze', function () { freeze(!frozen); }); click('lens-pic', function () { $('lens-file').click(); }); $('lens-file').addEventListener('change', function () { var f = this.files[0]; this.value = ''; if (f) open(f); }); click('lens-live', function () { hide(); A.live(); }); click('lens-sound', function () { loud = !loud; this.setAttribute('aria-pressed', loud); if (!loud && window.speechSynthesis) speechSynthesis.cancel(); });
     click('lens-light', function () { var b = this, v = b.getAttribute('aria-pressed') !== 'true'; if (track) track.applyConstraints({ advanced: [{ torch: v }] }).then(function () { b.setAttribute('aria-pressed', v); }, function () { state('The light does not turn on'); }); });
-    $('lens-form').addEventListener('submit', function (e) { e.preventDefault(); var i = $('lens-in'), t = i.value.trim(); if (!t || t === 'Add') return i.focus(); i.value = ''; i.blur(); if (/\b(?:add|put|place|3 ?d|visuali[sz]e|how (?:big|tall))\b/i.test(t)) feelIt(); said(t); }); $('lens-in').addEventListener('focus', function () { $('lens').classList.add('typing'); fit(); }); $('lens-in').addEventListener('blur', function () { $('lens').classList.remove('typing'); });
+    $('lens-form').addEventListener('submit', function (e) { e.preventDefault(); var i = $('lens-in'), t = i.value.trim(); if (!t || t === 'Add') return i.focus(); i.value = ''; i.blur(); if (/\b(?:add|put|place|3 ?d|visuali[sz]e|how (?:big|tall))\b/i.test(t)) feelIt(); said(t); }); $('lens-in').addEventListener('focus', function () { if (M || continuous) { auto(false); interrupt(); state(HINT); } $('lens').classList.add('typing'); fit(); }); $('lens-in').addEventListener('blur', function () { $('lens').classList.remove('typing'); });
     if (window.visualViewport) { visualViewport.addEventListener('resize', fit); visualViewport.addEventListener('scroll', fit); } document.addEventListener('visibilitychange', function () { if (document.hidden) { if (!leaving) hide(); } else if (leaving) { leaving = false; if (on) openCam(); } }); addEventListener('keydown', function (e) { if (on && e.key === 'Escape') hide(); });
   }
   window.JLens = { init: init, show: show, hide: hide, get on() { return on; } };
