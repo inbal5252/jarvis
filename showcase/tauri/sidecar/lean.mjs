@@ -6,7 +6,8 @@ import { z } from 'zod';
 
 const NOISE = new Set(['$schema', 'minLength', 'maxLength', 'additionalProperties']); // item counts stay: models overran them (9 labels for 8)
 // Zod repeats JS safe-integer bounds on every integer. Keep narrower ranges and runtime validation.
-const useful = ([k, v]) => !NOISE.has(k) && !(k === 'minimum' && v === Number.MIN_SAFE_INTEGER) && !(k === 'maximum' && v === Number.MAX_SAFE_INTEGER);
+// A record needs its value schema. Stripping it leaves a bare object that strict providers reject.
+const useful = ([k, v]) => (k === 'additionalProperties' && typeof v === 'object') || !NOISE.has(k) && !(k === 'minimum' && v === Number.MIN_SAFE_INTEGER) && !(k === 'maximum' && v === Number.MAX_SAFE_INTEGER);
 const quiet = (v) => (Array.isArray(v) ? v.map(quiet) : v && typeof v === 'object'
   ? Object.fromEntries(Object.entries(v).filter(useful).map(([k, x]) => [k, quiet(x)])) : v);
 

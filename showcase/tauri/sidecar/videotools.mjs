@@ -5,8 +5,11 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const own = (n) => fileURLToPath(new URL(`./ffmpeg/${n}`, import.meta.url));
+// Tests run from source before the bundle is made. Prefer the build script's checked
+// cache to a system FFmpeg that may lack libass (needed by titles and captions).
+const cached = (n) => fileURLToPath(new URL(`./vendor/ffmpeg-b6.1.1/${n}`, import.meta.url));
 /** Jarvis's own ffmpeg (fetch-ffmpeg.sh), else one that is installed. */
-export const toolPath = (n) => [own(n), `/opt/homebrew/bin/${n}`, `/usr/local/bin/${n}`, `/usr/bin/${n}`].find((p) => existsSync(p)) ?? null;
+export const toolPath = (n) => [own(n), cached(n), `/opt/homebrew/bin/${n}`, `/usr/local/bin/${n}`, `/usr/bin/${n}`].find((p) => existsSync(p)) ?? null;
 export const hasTools = () => !!toolPath('ffmpeg') && !!toolPath('ffprobe');
 
 let live = new Set();

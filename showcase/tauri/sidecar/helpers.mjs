@@ -11,6 +11,7 @@ import { createQuietCheck } from './quietcheck.mjs';
 import { createShelf } from './dropshelf.mjs';
 import { createTimeUse } from './timeuse.mjs';
 import { createRoutines } from './routines.mjs';
+import { createModelMaker } from './modelmaker.mjs';
 import { createVideoEditor } from './videoeditor.mjs';
 import { createCleaner, createRewriter, createSnippets, parseRewrite } from './voicewrite.mjs';
 
@@ -29,7 +30,8 @@ export function createFinder({ run, home, read }) {
 export function createHelpers(d) {
   const store = (n) => d.file(n), changed = d.changed, log = d.log, base = { changed, log }, shelf = createShelf({ ...base, home: d.home, checkRead: d.checkRead, checkWrite: d.checkWrite, exists: existsSync, move: d.move, open: d.open, undo: d.undo });
   const picked = async () => { const l = shelf.files(); return l.length ? l : d.selection(); };
-  const video = createVideoEditor({ ...base, dir: path.join(d.dir, 'Videos'), ...store('video-edits'), key: d.key, find: createFinder({ run: d.run, home: d.home, read: d.read }), picked, checkRead: d.checkRead, open: d.open, show: d.show, sips: d.sips, watch: d.watch, tell: d.tell, choose: d.choose, openApp: d.openApp, capcut: createCapCut({ home: d.home, log }) });
+  const models = createModelMaker(d);
+  const video = createVideoEditor({ ...base, dir: path.join(d.dir, 'Videos'), ...store('video-edits'), key: d.key, find: createFinder({ run: d.run, home: d.home, read: d.read }), picked, checkRead: d.checkRead, checkWrite: d.checkWrite, open: d.open, show: d.show, sips: d.sips, watch: d.watch, tell: d.tell, choose: d.choose, openApp: d.openApp, capcut: createCapCut({ home: d.home, log }) });
   const cards = createFlashcards({ ...base, ...store('flashcards'), write: d.writeQuiz, quiz: d.quiz, tell: d.tell, material: async (from) => { const [f] = from === 'this' ? shelf.files() : []; if (f) return d.material({ source: 'file', target: f }); if (/^this(?: page| article| screen)?$/i.test(from)) return d.material({ source: 'page' }); if (/^this (?:file|pdf|document)$/i.test(from)) { const [g] = await picked(); return g ? d.material({ source: 'file', target: g }) : { ok: false, say: 'Which file? Drop it on me, or select it in Finder.' }; } return { ok: true, text: `Topic: ${from}`, title: from }; } });
   const notes = createLessonNotes({ ...base, dir: path.join(d.dir, 'Lessons'), ...store('lessons'), hear: d.hear, ask: d.ask, tell: d.tell, open: d.open, cards: (t, title) => cards.make(t, title), ...(d.start ? { start: d.start } : {}) });
   const goals = createKeepWorking({ ...base, ...store('keep-working'), ...d.agent, ready: d.ready, tell: d.tell, who: d.who, show: d.show, lastJob: d.lastJob });
@@ -52,18 +54,18 @@ export function createHelpers(d) {
     /** His words → a promise of a line, or null. */
     said(text, { phone = false } = {}) {
       const t = String(text ?? '').trim(), o = { phone }; if (!t || t.startsWith('(')) return null; const how = phone ? null : parseRewrite(t); if (how) return rewrite.run(how);
-      return notes.said(t, o) ?? cards.said(t) ?? (d.may() ? video.said(t, o) : null) ?? (phone ? null : shelf.said(t)) ?? goals.said(t) ?? time.said(t) ?? finds.said(t) ?? check.said(t) ?? routine.said(t) ?? d.limit?.said(t) ?? snippets.said(t, o);
+      return notes.said(t, o) ?? cards.said(t) ?? (d.may() ? video.said(t, o) ?? models.said(t, o) : null) ?? (phone ? null : shelf.said(t)) ?? goals.said(t) ?? time.said(t) ?? finds.said(t) ?? check.said(t) ?? routine.said(t) ?? d.limit?.said(t) ?? snippets.said(t, o);
     },
     /** The same from the model's own tool, in his meaning: nothing that types, moves files or changes a text of his. */
-    asked: (t, o = {}) => (d.may() ? video.said(t, o) : null) ?? notes.said(t, { phone: true }) ?? cards.said(t) ?? goals.said(t) ?? time.said(t) ?? finds.said(t) ?? null,
+    asked: (t, o = {}) => (d.may() ? video.said(t, o) ?? models.said(t, o) : null) ?? notes.said(t, { phone: true }) ?? cards.said(t) ?? goals.said(t) ?? time.said(t) ?? finds.said(t) ?? null,
     /** What is cut off at the end of a word he dictates: a snippet by its name, else his words made clean. */
     dictate: async (text) => snippets.expand(text) ?? await clean(text),
     /** The video editor is for the Mac only (his wish, 27 December). */
-    cards: (area, from = 'mac') => (area === 'studio' ? [...(from === 'phone' ? [] : video.cards()), finds.card()] : area === 'brain' ? [notes.card(), cards.card()] : area === 'command' ? [goals.card(), time.card(), routine.card(), check.card()] : []),
+    cards: (area, from = 'mac') => (area === 'studio' ? [...(from === 'phone' ? [] : [...video.cards(), models.card()]), finds.card()] : area === 'brain' ? [notes.card(), cards.card()] : area === 'command' ? [goals.card(), time.card(), routine.card(), check.card()] : []),
     /** A button of those cards. → { line } or null when it is not one of them */
     async button(what, from = 'mac') { const [k, rest] = String(what).split(/:(.*)/s); if (k === 'routine') return { line: await routine.button(rest) }; if (k === 'time') { if (rest === 'wipe') await time.wipe(); else { d.config.timeUse = d.config.timeUse === false; d.saveConfig(); changed(); } return { line: null }; } if (k === 'keep') return { line: await goals.button(rest) }; if (k === 'video' && from === 'phone') return { line: 'The video editor is on your Mac only.' }; if (k === 'notes' && from === 'phone' && rest === 'start') return { line: 'Say that to me on your Mac: it listens with the Mac’s microphone.' }; if (!Object.hasOwn(ALL, k)) return null; return { line: await ALL[k].button(rest) ?? null }; },
-    lights() { const l = [], v = video.busy; if (notes.on) l.push({ id: 'notes', at: notes.on.at, soon: true, label: 'Taking notes' }); if (v) l.push({ id: 'video', label: `${v.say} · ${Math.round(v.part * 100)}%` }); return l; },
-    stop(id) { if (id === 'notes') void notes.stop(); else if (id === 'video') video.stop(); else return false; return true; },
+    lights() { const l = [], v = video.busy; if (notes.on) l.push({ id: 'notes', at: notes.on.at, soon: true, label: 'Taking notes' }); if (models.busy) l.push({ id: 'model3d', label:'Making a 3D model' }); if (v) l.push({ id: 'video', label: `${v.say} · ${Math.round(v.part * 100)}%` }); return l; },
+    stop(id) { if (id === 'notes') void notes.stop(); else if (id === 'video') video.stop(); else if (id === 'model3d') models.stop(); else return false; return true; },
     async tick() { await goals.tick().catch((e) => log('keep_working', { error: String(e?.message ?? e).slice(0, 100) })); await check.tick(); await routine.tick(); },
     look: (f) => time.look(f, { priv: !!f && d.isPrivate(f) }), dropped(l) { const line = shelf.drop(l), f = shelf.files(); if (f.length) void video.add(f).catch(() => {}); return line; }, context: (t) => shelf.context(t), /** For a Live model, which hears him itself. */ liveNote: () => shelf.context('this'),
     async brief() { const f = await finds.brief().catch(() => ''); return [cards.line(), goals.brief() && `Goals I work on every day: ${goals.brief()}`, f].filter(Boolean).join('. '); },

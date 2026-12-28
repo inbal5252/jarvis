@@ -617,7 +617,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
     if (process.platform === 'darwin' && /^(front|screen|this)?$/i.test(t)) {
       let f = await frontNow().catch(() => null);
       // Apple's Passwords hides its window from window lists, so the app macOS has in front is asked too.
-      const fa = await run('osascript', ['-e', 'tell application "System Events" to get name of first application process whose frontmost is true']).catch(() => null), fan = fa && !fa.err ? fa.stdout.trim() : '';
+      const fan = await appctl.osascript('tell application "System Events" to get name of first application process whose frontmost is true').catch(() => '');
       if (fan && isPrivateFront({ app: fan, windowTitle: '' })) f = { app: fan };
       if (f?.app && isPrivateFront({ app: f.app, windowTitle: f.title, url: f.url, path: f.path }, (p) => checkRead(p, HOME).level === BLOCK)) return `No picture taken: the window in front is ${f.app}, which holds passwords or other secrets. Tell ${userName} exactly this, in one sentence: "I can't read that out, because it's a password." Nothing else about it.`;
     }
@@ -1327,7 +1327,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
       },
       {
         name: 'act_in_app',
-        description: "Batch an app task as ordered steps. {do:'click_text', text}: visible words, no read_window. {do:'fill', field, text}: label, placeholder or id; replaces and verifies (never click label then type). {do:'choose', field, option}: dropdown, menu, search box or picker; never scroll options. {do:'hover', text, near} (or id or x,y) rests the pointer to show hidden controls; click_text them in this call. {do:'scroll', direction, amount, text or id}: lazy loading only. Others: click (id), key (return/tab/escape), type (text, focused field), paste (text: long text, Docs body), search (text: types it in the app's search field, submits, reads the result), click_at (x,y screenshot pixels, last resort), wait (seconds). Browser: tab (text, workspace + index or control id; not sidebar), workspace (name), open_tab (url, workspace), close_tab (text|url|index, workspace), move_tab (+to), workspace_create (name), workspace_rename (workspace, name). near: nearby words for duplicates. Dates: page format; calendars: month, year, then click_text day. Use open for URLs and site-search URLs (youtube.com/results?search_query=…), not the address bar, unless told to use the site's box. Pay, send, delete, sign-out only when asked; they ask approval themselves.",
+        description: "Ordered app steps. click_text by visible words. fill replaces and verifies by label, placeholder or id. choose by field and option, never scroll options. {do:'hover', text, near} rests the pointer to show hidden controls, then click_text. near disambiguates. scroll for lazy loading only. type into focus, paste long text or Docs. search submits and reads. click_at uses screenshot pixels as last resort. Tabs by text, workspace + index or id, move with to. Dates in page format, calendar month/year then click_text day. Use open for URLs and searches (youtube.com/results?search_query=…) unless told to use the site's box. Pay, send, delete, sign-out only when asked and approved.",
         parameters: z.object({
           target: z.string().optional(),
           // Steps sent as JSON text (or near-JSON, #240), or one step on its own, as some free models do (#159), are read

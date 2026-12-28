@@ -455,7 +455,7 @@ export function createChromeDirect({ engine = null, run = kept, realClick = null
   const inLine = (f) => { const p = queue.then(f); queue = p.catch(() => {}); return p; };
   const tool = {
     name: 'web_page', executionMode: 'sequential', timeoutMs: 3 * 60_000,
-    description: `Work on a website, in Obscura (no window) or his own Chrome (his sign-ins, or to show him), chosen for you: open (a NEW tab), read, click, type, choose, scroll, back, skip_ad (YouTube's Skip, waits for it). All steps in one call. After the steps you get a short view of the page; a read step gives all of it. on: the visible words, label or ref. enter:true searches or sends. current:true works on the tab he is looking at. same_tab only if he asked to reuse a tab. Only reading: web_fetch.`,
+    description: `Batch website steps in Obscura or Chrome (auto). open uses a new tab. same_tab only on request. current uses his tab. on takes visible words, label or ref. enter submits. skip_ad waits for YouTube Skip. read returns the full view. For reading only use web_fetch.`,
     parameters: z.object({ steps: z.array(z.object({ do: z.enum(ACTS), url: z.string().max(2000).optional(), on: z.string().max(200).optional(), text: z.string().max(4000).optional().describe('to type or choose; key; up/down/top/bottom; seconds or words to wait for; tab number'), seconds: z.number().optional(), enter: z.boolean().optional(), twice: z.boolean().optional(), same_tab: z.boolean().optional() })).min(1).max(15), find: z.string().max(80).optional().describe('show only lines with it'), current: z.boolean().optional() }),
     execute: (a, ctx) => inLine(() => go(a, ctx)),
   };

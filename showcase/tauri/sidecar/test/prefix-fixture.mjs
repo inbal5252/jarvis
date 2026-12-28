@@ -1,3 +1,4 @@
+import { createRecall } from '../recallwire.mjs';
 import { isUserRequest } from '../store.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -8,6 +9,8 @@ import { z } from 'zod';
 import { createMissionTools, createTools } from '../tools.mjs';
 import { createAgents, holdAfterLaunch } from '../agents.mjs';
 import { createMcpTools } from '../mcp.mjs';
+import { handsClicker } from '../skipad.mjs';
+import { createSeen } from '../seenclick.mjs';
 import { createChromeDirect } from '../chromedirect.mjs';
 import { createAvoid, createBrowsers, createObscura } from '../obscura.mjs';
 import { createIntegrationTools, explainError as explainIntegrationError } from '../integrations.mjs';
@@ -31,7 +34,7 @@ const { tools } = createTools({ userName, workdir: '/Users/alex/Roamies', allowA
 const agents = createAgents({ root: '/fixture/Roamies', userName, config: {}, ui: noop });
 const MAC = process.platform === 'darwin', LINUX = process.platform === 'linux';
 runInNewContext(section('// The app\'s own manual', '// Background agents (agents.mjs)') + section('tools.push(...agents.tools)', '// Connections (mcp.mjs)') +
-  section('tools.push(...createMcpTools', '// The step trail:'), { tools, z, agents, phoneGate: { skip: (f) => f, trust: (f) => f, origin: () => null, ctx: () => null, suspicious: () => false, guard: (t) => t }, createMcpTools, createChromeDirect, createAvoid, createBrowsers, createObscura, DATA_DIR: '/fixture', readJson: () => null, writeJson: noop, ask: noop, isYes: () => false, config: {}, userName, AUTOMATION_HELP: 'System Settings', logLine: () => {}, path: { join: (...a) => a.join('/') }, dataFile: () => ({}), turnWords: '', dashArea: 'home', panel: () => {}, bigJobs: { view: () => null }, playwrightCli: () => new URL('../webpages.mjs', import.meta.url).pathname, DATA_DIR: '/fixture/Data', createIntegrationTools, createMessageTools, isYes: () => false, turnByApp: false, explainIntegrationError, secrets: {}, capabilities: { recordInstalled: noop }, fingerprintOf: String, openUrl: noop, createMissionTools, missions: {}, config: {}, crewNow: () => [], wsId: () => 'everyday', mcp: {}, ask: noop, isYes: noop, userName, checkMcpCall: noop,
+  section('tools.push(...createMcpTools', '// The step trail:'), { tools, z, agents, phoneGate: { skip: (f) => f, trust: (f) => f, origin: () => null, ctx: () => null, suspicious: () => false, guard: (t) => t }, createMcpTools, handsClicker, createSeen, createRecall, askSide: noop, createChromeDirect, createAvoid, createBrowsers, createObscura, DATA_DIR: '/fixture', readJson: () => null, writeJson: noop, ask: noop, isYes: () => false, config: {}, userName, AUTOMATION_HELP: 'System Settings', logLine: () => {}, path: { join: (...a) => a.join('/') }, dataFile: () => ({}), turnWords: '', dashArea: 'home', panel: () => {}, bigJobs: { view: () => null }, playwrightCli: () => new URL('../webpages.mjs', import.meta.url).pathname, DATA_DIR: '/fixture/Data', createIntegrationTools, createMessageTools, isYes: () => false, turnByApp: false, explainIntegrationError, secrets: {}, capabilities: { recordInstalled: noop }, fingerprintOf: String, openUrl: noop, createMissionTools, missions: {}, config: {}, crewNow: () => [], wsId: () => 'everyday', mcp: {}, ask: noop, isYes: noop, userName, checkMcpCall: noop,
   process: { platform: process.platform }, MAC, LINUX, HANDS_OK, holdAfterLaunch, leanTools });
 export { tools };
 

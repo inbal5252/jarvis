@@ -29,3 +29,23 @@ Studied: a phone advert with 32 million views.
 - Clicks and pops 12 to 18 dB under the voice, a hit only on a key line, the music goes down under the voice.
 
 Everything ends at -14 LUFS, the loudness the video sites play at.
+
+## Motion graphics without clips
+
+In Studio on the Mac, choose Motion graphics or try `Make a 9 second motion graphics video saying "Ready" then "Set" then "Go"`. Put exact titles in double quotes or separate them with “then”. The animation uses the words you give it. A request like “Make a vertical motion graphics video about ocean tides” asks the configured Gemini model for short titles. If it cannot write them, Jarvis animates the topic and tells you.
+
+- Choose Orbit for blue and mint rings, Pulse for warm moving bars, or Minimal for type on cream.
+- Choose wide, vertical or square and a duration from 4 to 45 seconds. Say “silent” to leave out the chimes.
+- Use up to eight titles of 90 characters each. Short titles work best.
+- The Mac renders a finished 30 fps MP4 in Roamies → Videos. Find it under Your edits. The CapCut switch applies to clip edits.
+- Say “stop the animation” or use Stop to cancel.
+
+The renderer in `motion.mjs` draws the shapes and text locally using the editor’s bundled fonts and FFmpeg. The title-only mode needs no AI key.
+
+## 3D models
+
+Say “Make a 3D model of Saturn” in Studio or the iPhone camera. On the Mac, Jarvis opens a new USDZ file in Roamies → Models. On the phone, choose Add 3D, tap a model, then drag, turn or resize it. Save 3D exports a static copy. The camera can animate parts such as the orbiting planets.
+
+The ten choices in the phone picker work locally. Custom models use Gemini to assemble simple shapes. These are visual approximations. Measurements and fine details can be inaccurate.
+
+Hands-free listens for another question after the spoken answer. It stops on silence, Stop or leaving the camera. Voice transcription and visual questions still use the Mac and Gemini. For a longer explanation after a quick answer, say “Tell me more.”

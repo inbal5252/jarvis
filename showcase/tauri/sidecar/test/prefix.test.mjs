@@ -76,7 +76,7 @@ const full = [
   'remember_commitment', 'update_commitment', 'remember_fact', 'search_memory', 'search_conversations', 'index_folder', 'switch_workspace', 'list_workspaces', 'forget_fact', 'plan_steps', 'show_list', 'snooze_reminder', 'list_commitments',
   'schedule_job', 'update_job', 'list_jobs', 'use_skill', 'install_skill', 'save_skill', 'forget_skill',
   ...(hands ? ['start_focus', 'stop_focus'] : []), 'about_roamies', 'send_agent', 'tell_agent', 'stop_agent', 'answer_agent', 'agent_report', 'start_mission', 'stop_mission', 'mission_status', 'check_health',
-  'add_connection', 'remove_connection', 'connection_tools', 'use_connection', 'connect_app', 'play_music', 'read_clipboard', 'notify', ...(process.platform === 'darwin' ? ['web_page', 'ring_iphone'] : []), 'find_contact', 'message_contact', 'read_messages', ...(linux ? ['desktop_snapshot'] : []),
+  'add_connection', 'remove_connection', 'connection_tools', 'use_connection', 'connect_app', 'play_music', 'read_clipboard', 'notify', ...(process.platform === 'darwin' ? ['web_page', 'screen_memory_search', 'screen_memory', 'taught_task', 'ring_iphone', 'call_for_him'] : []), 'find_contact', 'message_contact', 'read_messages', ...(linux ? ['desktop_snapshot'] : []),
 ];
 const lite = ['web_search', 'open', 'remember_commitment', 'update_commitment', 'remember_fact', 'forget_fact', 'show_list', 'snooze_reminder', 'list_commitments', 'about_roamies'];
 // Optional: point PYTHON at an interpreter with tiktoken installed.
