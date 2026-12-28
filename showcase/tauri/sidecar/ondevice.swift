@@ -2,6 +2,59 @@
 // stdin and stdout carry JSON. Recognition uses Apple Vision on in-memory pixels.
 import Foundation
 import Vision
+#if canImport(Speech)
+import Speech
+import AVFoundation
+@available(macOS 26, *)
+func hearClip(_ wav: Data) async throws {
+    guard let locale = await SpeechTranscriber.installedLocales.first(where:{ $0.identifier.hasPrefix("en") }) else {
+        try emit(["error":"speech"]);return
+    }
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".wav")
+    try wav.write(to:url,options:.withoutOverwriting)
+    defer { try? FileManager.default.removeItem(at:url) }
+    let file = try AVAudioFile(forReading:url)
+    let module = SpeechTranscriber(locale:locale,preset:.transcription)
+    let analyzer = SpeechAnalyzer(modules:[module])
+    let reading = Task { () throws -> String in
+        var text = ""
+        for try await result in module.results where result.isFinal {
+            text += String(result.text.characters)
+        }
+        return text
+    }
+    _ = try await analyzer.analyzeSequence(from:file)
+    try await analyzer.finalizeAndFinishThroughEndOfInput()
+    try emit(["text":String(try await reading.value.prefix(240))])
+}
+#endif
+import NaturalLanguage
+#if canImport(Translation)
+import Translation
+@available(macOS 26, *)
+func translate(_ data: Data, _ target: String) async throws {
+    let view = try see(data, camera: false)
+    let lines = Array(((view["lines"] as? [[String:Any]]) ?? []).prefix(12))
+    let raw = lines.compactMap { $0["text"] as? String }
+    let text = raw.joined(separator: " ")
+    guard !raw.isEmpty, let code = NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue else {
+        try emit(["lines":[]]); return
+    }
+    if code == target { try emit(["lines":lines]); return }
+    let src = Locale.Language(identifier:code), dst = Locale.Language(identifier:target)
+    guard await LanguageAvailability().status(from:src,to:dst) == .installed else {
+        try emit(["error":"language"]); return
+    }
+    let session = TranslationSession(installedSource:src,target:dst)
+    var out = [[String:Any]]()
+    for (i,entry) in raw.enumerated() {
+        var item = lines[i]
+        item["text"] = try await session.translate(entry).targetText
+        out.append(item)
+    }
+    try emit(["lines":out])
+}
+#endif
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -124,7 +177,21 @@ do {
     let input = FileHandle.standardInput.readDataToEndOfFile()
     if let request = try JSONSerialization.jsonObject(with: input) as? [String: String],
        let mode = request["mode"] {
-        if mode == "camera" || mode == "screen", let image = Data(base64Encoded: request["image"] ?? "") {
+        if mode == "hearLocal", let wav = Data(base64Encoded: request["image"] ?? "") {
+            #if canImport(Speech)
+            if #available(macOS 26, *) { try await hearClip(wav) }
+            else { try emit(["error":"speech"]) }
+            #else
+            try emit(["error":"speech"])
+            #endif
+        } else if mode.hasPrefix("translate-"), let image = Data(base64Encoded: request["image"] ?? "") {
+            #if canImport(Translation)
+            if #available(macOS 26, *) { try await translate(image,String(mode.dropFirst(10))) }
+            else { try emit(["error":"language"]) }
+            #else
+            try emit(["error":"language"])
+            #endif
+        } else if mode == "camera" || mode == "screen", let image = Data(base64Encoded: request["image"] ?? "") {
             try await Task.detached { try emit(see(image, camera: mode == "camera")) }.value
         } else {
             #if canImport(FoundationModels)

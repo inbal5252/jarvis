@@ -59,6 +59,7 @@ bash fetch-ffmpeg.sh dist/ffmpeg || true
 
 # Local Goal mode, Builder and Live Guide. Only the Mac needs Apple Vision and Foundation Models.
 if [ "$(uname)" = Darwin ]; then
+  swiftc -O -swift-version 5 photomesh.swift -o dist/jarvis-mesh
   swiftc -O -swift-version 5 ondevice.swift -o dist/jarvis-local
 fi
 # Optional, pre-verified Apple Silicon Blood Browser. No installer or updater.

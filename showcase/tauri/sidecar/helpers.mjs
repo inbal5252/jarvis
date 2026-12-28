@@ -94,7 +94,7 @@ export function createHelpers(d) {
   const routine = createRoutines({ ...base, ...store('routines'), tasks: d.tasks ?? (async () => []), act: d.act ?? (() => {}), here: d.here ?? (() => false), busy: d.busy, tell: d.tell });
   const ALL = { video, notes, cards, picks: finds, check };
   return {
-    direct, watchTick:desk.tick, video, notes, routine, flash: cards, goals, time, finds, snippets, check, shelf, today,
+    direct, watchTick:desk.tick, video, notes, routine, flash: cards, goals, time, finds, snippets, check, shelf, builder, today,
     /** His words → a promise of a line, or null. */
     said(text, { phone = false } = {}) {
       const t = String(text ?? '').trim(), o = { phone }; if (!t || t.startsWith('(')) return null; const how = phone ? null : parseRewrite(t); if (how) return rewrite.run(how);
