@@ -150,7 +150,7 @@ function score(seconds, count) {
   return pcm;
 }
 
-export async function renderMotion(plan, { dir, checkWrite, signal, progress }) {
+export async function renderMotion(plan, { dir, checkWrite, signal, progress, narration=[] }) {
   const { lines, seconds, theme, shape, sound } = plan;
   if (!Number.isInteger(seconds) || seconds<4 || seconds>45 || !Object.hasOwn(themes,theme) || !Object.hasOwn(SHAPES,shape)
     || !Array.isArray(lines) || !lines.length || lines.length>8 || lines.some(x => !safeText(x) || x.length>90)) throw new Error('Use up to eight short titles, each under 90 characters.');
@@ -166,11 +166,16 @@ export async function renderMotion(plan, { dir, checkWrite, signal, progress }) 
     await fs.writeFile(path.join(work,'art.ass'),art);
     await fs.cp(fonts,path.join(work,'fonts'),{recursive:true});
     if (sound) await fs.writeFile(path.join(work,'score.raw'),score(seconds,lines.length));
+    const audio=narration.length?['-filter_complex',[
+      '[1:a]volume=0.18[score]',
+      ...narration.map((_,i)=>'['+(i+2)+':a]adelay='+Math.round(1000*i*seconds/lines.length+140)+':all=1[voice'+i+']'),
+      '[score]'+narration.map((_,i)=>'[voice'+i+']').join('')+'amix=inputs='+(1+narration.length)+':duration=first:normalize=0,alimiter=limit=0.95[mix]'
+    ].join(';'),'-map','0:v','-map','[mix]']:[];
     progress(.18);
     signal.throwIfAborted();
     await run('ffmpeg',['-hide_banner','-nostdin','-loglevel','error','-progress','pipe:2',
       '-f','lavfi','-i',`color=c=0x${themes[theme][0]}:s=${w}x${h}:r=${FPS}:d=${seconds}`,
-      ...(sound ? ['-f','s16le','-ar','44100','-ac','1','-i','score.raw','-c:a','aac','-b:a','160k'] : []),
+      ...(sound ? ['-f','s16le','-ar','44100','-ac','1','-i','score.raw',...narration.flatMap(f=>['-i',f]),...audio,'-c:a','aac','-b:a','160k'] : []),
       '-vf','ass=art.ass:fontsdir=fonts','-c:v','libx264','-preset','veryfast','-crf','17','-pix_fmt','yuv420p',
       '-movflags','+faststart','-n','out.mp4'],{cwd:work, signal, onLine: s => {
         const f = /frame=(\d+)/.exec(s); if (f) progress(.18+.75*(+f[1]/(FPS*seconds)));

@@ -1,10 +1,10 @@
 // Panel-only history for local operations. Never appended to model sessions.
 export function createLocalChat({changed, messages}) {
   let rows=[];
-  const push=(role,text,open)=>{
+  const push=(role,text,open,preview)=>{
     if (!text) return;
     if (open) for (const r of rows) if(r.open===open) delete r.open;
-    rows.push({role,text:String(text).slice(0,3000),open,at:messages().length});
+    rows.push({role,text:String(text).slice(0,3000),open,...(preview?{preview}:{}),at:messages().length});
     rows=rows.slice(-30);changed();
   };
   function receive(t,run){
@@ -17,9 +17,9 @@ export function createLocalChat({changed, messages}) {
   }
   return {
     receive,
-    note({title,body,ref}) {
-      const open=/^Your (website|app|presentation) is ready$/.test(title)?('build-'+ref):title==='Your motion graphics video is ready'?'video':title==='Your 3D model is ready'?'model':/^Goal (report ready|mode stopped)$/.test(title)?'report':undefined;
-      push('assistant',title+'\n'+body,open);
+    note({title,body,ref,preview,report}) {
+      const open=report?'result-'+report:/^Your (website|app|presentation) is ready$/.test(title)?('build-'+ref):title==='Your motion graphics video is ready'?'video':title==='Your 3D model is ready'?'model':/^Goal (report ready|mode stopped)$/.test(title)?'report':undefined;
+      push('assistant',title+'\n'+body,open,preview);
     },
     clear(){rows=[];},
     view(format,pending){

@@ -156,6 +156,9 @@ import { createMessageSender, createMessageTools, defaultRegion, mergeSame, myse
 import { bareText, createInboxReader, createPhone, parsePhoneCommand, wrapAppText } from './phone.mjs';
 import { createHealthLink, parseHealthLink } from './healthlink.mjs';
 import { createLocalChat } from './localchat.mjs';
+import { createAtelier } from './atelier.mjs';
+import { issueTracker } from './continuity.mjs';
+import { secondLocal } from './localdesk.mjs';
 import { onDevice } from './ondevice.mjs';
 import { createHelpers } from './helpers.mjs';
 import { pcm as soundOf } from './videotools.mjs';
@@ -5152,7 +5155,9 @@ function panelAsk({ id, text, chat = false }) {
   if (busy || queued || loggingIn || onboarding || barAsk) return reply('Still busy. Try again in a moment.');
   if (chat === true && typeof localChat !== 'undefined' && MAC && !pending.size && !missions.awaitingApproval()) {
     const handled=localChat.receive(text.trim(),t=>helpers?.direct(t) ??
-      (recall?.teach.recording() || recall?.teach.drafting() || /^(?:run|do) /i.test(t) ? recall?.said(t) : null));
+      atelier?.said(t) ??
+      (recall?.teach.recording() || recall?.teach.drafting() || /^(?:run|do) /i.test(t) ? recall?.said(t) : null) ??
+      (atelier?.offline ? atelier.localAnswer(t) : null));
     if (handled) return reply(null);
   }
   if (!ensureModel()) { openPanel('model'); return reply('Sign in to an AI provider, then try again.'); }
@@ -5191,8 +5196,8 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'openline') { const line = openLineDo(!openLine.on); if (line && !openLine.on && line !== 'I stopped listening.') panelNote(line, true); } else if (id === 'openheadphones') { config.openHeadphones = !config.openHeadphones; saveConfig(); menu(); }
-  else if (id === 'stop') { helpers?.stopLocal(); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
-  else if (id === 'new') { localChat.clear();
+  else if (id === 'stop') { helpers?.stopLocal(); atelier?.stop(); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'new') { localChat.clear(); atelier?.clear();
     endIntro();
     freshSession('new'); menu();
     say('Fresh start. What are we doing?', 'happy');
@@ -5990,6 +5995,20 @@ var helpers = createHelpers({
   waiting: async () => finds.waitingNow()?.waiting ?? await finds.look('waiting'), packages: async () => (gmailThere() ? finds.waitingNow()?.packages ?? await finds.look('packages') : []), rises: () => finds.rises(), risesSaid: (l) => finds.risesSaid(l), diskFree: async () => { const s = await fs.statfs(HOME).catch(() => null); return s ? s.bavail * s.bsize / 1e9 : null; },
 });
 if (MAC) setInterval(()=>{void helpers.watchTick().catch(()=>{});},4000).unref?.();
+// The local Chat workshop (atelier.mjs): online research, offline brain, local reports and previews, Money Scout.
+const issues = issueTracker();
+var atelier = MAC ? createAtelier({
+  file: shopFile, now: Date.now, issues, qwen: secondLocal, secret: secretText,
+  log: (k, v) => { logLine(k, v); issues.observe(k, v); },
+  tell: x => { localChat.note(x); if (!chatWatch) say(x.title + '. ' + (x.report || x.preview ? clipWords(x.preview ? x.preview.intro : x.body, 140) : x.body), 'happy'); },
+  local: onDevice, builder: helpers.builder, may: () => config.allowActions,
+  confirm: async q => { const v = await ask({ placeholder: q, choices: ['Yes', 'No'], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
+  front: () => frontFn(), isPrivate: f => frontIsPrivate(f), capture: width => coachShotFn(String(width)),
+  changed: () => panel(), selection: inFinder, tabs: () => workshop.tabs(), teach: recall?.teach,
+  dir: jarvisDir, home: HOME, checkRead: p => checkRead(p, HOME), checkWrite: p => checkWrite(p, HOME),
+  open: f => void runTool('open', [f]), openUrl: async u => { const v = await checkFetch(u); if (v.level === 'block') throw new Error(v.reason); return runTool('open', [u]); },
+}) : null;
+if (atelier) setInterval(() => { void atelier.tick().catch(() => {}); }, 10 * 60_000).unref?.();
 if (MAC) setInterval(() => { if (config.onboarded && !onboarding) void agents.loaded.then(() => helpers.tick()).catch((e) => logLine('helpers', { error: String(e?.message ?? e).slice(0, 120) })); }, 60_000).unref?.();
 assistant.start({ ready: () => !!config.onboarded && !onboarding && [...signedIn.values()].some(Boolean) });
 // The timed morning briefing (brief.mjs): at briefTime, once a day, spoken unprompted as a system turn of its own (the

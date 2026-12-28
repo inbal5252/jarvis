@@ -1,11 +1,12 @@
+import { extras,inspectBuild,checkBuild,previewOf } from './workbench.mjs';
 // Private Builder. The local model supplies copy only. Code and layout come from this file.
 import { clip, tidy } from './phrases.mjs';
-import { checkPage } from './applibrary.mjs';
 import { sealPage } from './playbooks.mjs';
 import { openOutput, saveOutput, suffix } from './ondevice.mjs';
 
 export function parseBuild(text) {
   const t = tidy(text);
+  if (/^(?:test|check|fix|repair|preview) (?:my |the )?last build$/i.test(t))return {op:/^preview/i.test(t)?'preview':/^(?:fix|repair)/i.test(t)?'repair':'test'};
   if (/^(?:show|list)(?: me)? (?:my )?builds$/i.test(t)) return {op:'list'};
   const ref=/^open build ([a-f0-9]{8})$/i.exec(t);
   if (ref) return {op:'open',ref:ref[1]};
@@ -23,7 +24,7 @@ export function parseBuild(text) {
 }
 const esc = t => String(t).replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
 const pad = i => String(i).padStart(2,'0');
-const theme = t => /pink|berry|rose/i.test(t) ? ['#471d36','#ffbaca','#fff6f4'] :
+const theme = t => /dark|night|black/i.test(t)?['#e3f7ee','#479b7d','#162824'] : /pink|berry|rose/i.test(t) ? ['#471d36','#ffbaca','#fff6f4'] :
   /blue|ocean|space|tech|sea/i.test(t) ? ['#102953','#9be3fb','#f2f7ff'] :
   /green|garden|plant|nature|forest/i.test(t) ? ['#133d36','#c1ee8d','#fafbef'] : ['#391e18','#ffac6e','#fff8ea'];
 
@@ -47,6 +48,8 @@ function website(p) {
 }
 function app(p) {
   const start = `<body><main class="app"><h1>${esc(p.title)}</h1><p>${esc(p.intro)}</p>`;
+  const extra=extras(p.mode,p.sections,esc);
+  if(extra)return start+extra+'</main>';
   if (p.mode === 'cards') return start + `<output></output>${p.sections.map((s,i)=>`<section ${i?'hidden':''}><h2>${esc(s.title)}</h2><p hidden>${esc(s.body)}</p></section>`).join('')}<nav><button id="flip">Show answer</button><button id="advance" class="primary">Next card →</button></nav></main>
 <script>const cards=document.querySelectorAll('section'),flip=document.querySelector('#flip');let i=0;
 function show(){cards.forEach((c,j)=>{c.hidden=i!==j;c.querySelector('p').hidden=true});flip.textContent='Show answer';document.querySelector('output').value=(i+1)+' / '+cards.length}
@@ -64,15 +67,15 @@ jarvis.load().then(v=>{data=Array.isArray(v)?v:[];show();form.querySelector('but
 }
 export function renderBuild(p) {
   const html = layout(p) + (p.kind === 'app' ? app(p) : p.kind === 'presentation' ? slides(p) : website(p)) + '</body>';
-  if (checkPage(html).length) throw new Error('The preview did not pass its checks.');
+  if (inspectBuild(p,html).length) throw new Error('The preview did not pass its checks.');
   return p.kind === 'app' ? html : sealPage(html);
 }
 export async function composeBuild(d, c, signal) {
   const {brief,kind} = c;
-  const mode = /flash ?cards?|quiz|study cards/i.test(brief) ? 'cards' : /expense|budget|amount|calorie|cost|spent|spending|savings|miles|weight|sales|finance|money|income|revenue|quantity|water intake/i.test(brief) ? 'tracker' : 'list';
+  const mode = c.mode||(/kanban|project board|task board|pipeline|board app/i.test(brief)?'board':/pomodoro|focus timer|countdown/i.test(brief)?'timer':/practice|tutor|study lab/i.test(brief)?'practice':/flash ?cards?|quiz|study cards/i.test(brief) ? 'cards' : /expense|budget|amount|calorie|cost|spent|spending|savings|miles|weight|sales|finance|money|income|revenue|quantity|water intake/i.test(brief) ? 'tracker' : 'list');
   const role = kind !== 'app' ? kind === 'website' ? 'a one-page website. Write engaging copy for visitors. Give distinct sections with real detail, no invented testimonials or contact information' :
     'a slide presentation. Write a cover then one section per remaining slide. Give concrete examples and a conclusion' :
-    mode === 'cards' ? 'a study app. Each section title is one concise question. Each body is the correct answer' :
+    mode === 'timer'?'a focus timer. Provide focus habits':mode === 'board'?'a project board. Provide project milestones':mode === 'cards'||mode==='practice' ? 'a study app. Each section title is one concise question. Each body is the correct answer' :
     `a ${mode==='tracker'?'numeric tracker with a running total':'checklist with completion progress'}. Each section title is a short user-selectable category. No invented features`;
   const data = await d.local('project', `Write content for ${role}. Request: ${JSON.stringify(brief)}. Return 3 to 6 sections unless otherwise specified.`,signal);
   const sections = data.sections?.slice(0,11).map(s=>({title:clip(s.title,90),body:clip(s.body,350)})).filter(s=>s.title&&s.body);
@@ -85,7 +88,13 @@ export function createBuilder(d) {
   const last=()=>d.load().last;
   const stop=()=>{ controller?.abort(); };
   async function build(c, signal, {open=true}={}) {
-    const p=await composeBuild(d,c,signal);
+    let p=c.prepared??await composeBuild(d,c,signal);
+    if(!['app','website','presentation'].includes(p.kind))throw Error('Invalid type');
+    try{renderBuild(p)}catch(e){
+      if(c.prepared)throw e;
+      signal.throwIfAborted();
+      p=await composeBuild(d,{...c,brief:clip(c.brief,750)+' Use short concrete text without placeholders or code.'},signal);
+    }
     signal.throwIfAborted();
     const html=renderBuild(p);
     let result;
@@ -117,20 +126,37 @@ export function createBuilder(d) {
     if (c.op==='list') return history.map(p=>p.title+' · '+p.kind+' · Open build '+p.ref).join('\n')||'No builds yet.';
     if (c.op==='open') return show(c.ref?history.find(x=>x.ref===c.ref):last());
     if (controller) return 'I’m already building something. Say “stop builder” to cancel it.';
+    if (['test','repair','preview'].includes(c.op)){
+      const p=last();
+      if(!p)return 'No build yet.';
+      if(c.op==='preview'){
+        d.tell({ref:p.ref,preview:previewOf(p),title:'Your '+p.kind+' is ready',body:'Preview · '+p.title});
+        return '';
+      }
+      const issues=await checkBuild(d,p,renderBuild);
+      if(!issues.length)return 'Saved build passed structure, script and navigation checks. Use Open to try it.';
+      if(c.op==='test')return issues.join(' · ')+'. Try “Repair my last build”.';
+      c={kind:p.kind,brief:p.brief,prepared:p};
+    }
     if (c.op==='change') {
       const p=last(); if (!p) return 'No build to revise yet.';
-      c={kind:p.kind,id:p.id,brief:clip(p.brief,520)+' Requested change: '+clip(c.what,350)};
+      const what=clip(c.what,320);
+      c={kind:p.kind,id:p.id,brief:clip(p.brief,420)+' Current title '+p.title+'. Preserve these sections: '+clip(p.sections.map(s=>s.title).join(', '),220)+' Requested change: '+what};
+      const rename=/^(?:rename(?: it)?(?: to)?|title) (.+)$/i.exec(what);
+      if(rename)c.prepared={...p,title:clip(rename[1],75)};
+      if(/^(?:make it |use |change (?:the )?colou?r to )?(dark|blue|green|pink)(?: mode| theme)?$/i.test(what))
+        c.prepared={...p,brief:what+' '+p.brief.replace(/dark|night|black|pink|berry|rose|blue|ocean|space|tech|sea|green|garden|plant|nature|forest/gi,'')};
     }
     if (!c.brief) return 'What should the '+c.kind+' be about?';
     const ctl=controller=new AbortController();
     d.changed();
     void build(c,ctl.signal).then(p=>{
-      if (!ctl.signal.aborted) d.tell({ref:p.ref,title:'Your '+p.kind+' is ready',body:p.title+(p.file?' is in Roamies → Builder.':' is in Studio → Apps.')});
+      if (!ctl.signal.aborted) d.tell({ref:p.ref,preview:previewOf(p),title:'Your '+p.kind+' is ready',body:p.title+(p.file?' is in Roamies → Builder.':' is in Studio → Apps.')});
     }).catch(()=>{if (!ctl.signal.aborted) d.tell({title:'Builder stopped',body:'I couldn’t finish a checked preview. Try a shorter brief or check Apple Intelligence.'});})
       .finally(()=>{controller=null;d.changed();});
     return 'I’m building a private '+c.kind+' preview on this Mac.';
   }
-  return {run,build,stop,get busy(){return !!controller;},card:()=>({title:'Builder',zone:'main',aside:'On this Mac',
+  return {run,build,stop,last,show,get busy(){return !!controller;},card:()=>({title:'Builder',zone:'main',aside:'On this Mac',
     note:controller?'Making your preview…':'Create a private website, tracker, checklist, study app or slide deck.',
     starts:[{text:'Website',fill:'Build a website for '},{text:'App',fill:'Build an app to track '},{text:'Presentation',fill:'Make a presentation about '},...(last()?[{text:'Revise',fill:'Change my last build: '}]:[])],
     buttons:[...(controller?[{label:'Stop',do:'builder:stop',stop:true}]:[]),...(last()?[{label:'Open last build',do:'builder:open'}]:[])]})};

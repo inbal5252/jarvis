@@ -22,6 +22,21 @@ export function instantModel(subject) {
   const sphere = (x,y,z,d,c,o) => part('sphere', [x,y,z], [d,d,d], c, o);
   const box = (x,y,z,w,h,d,c,o) => part('box', [x,y,z], [w,h,d], c, o);
   const model = (name, cm, say, real = false) => ({ name, cm, parts, preset: key, real, say, where: null });
+  if (key==='desk'){
+    box(0,.62,0,1,.045,.48,'#b17c49');
+    for(const x of [-.44,.44])for(const z of [-.18,.18])box(x,.30,z,.038,.6,.038,dark);
+    return model('Desk',120,'A wooden desk, 120 centimeters wide.',true);
+  }
+  if (key==='lamp'){
+    part('cylinder',[0,.018,0],[.24,.036,.24],dark);part('cylinder',[0,.41,0],[.022,.8,.022],dark);
+    part('cylinder',[0,.87,0],[.36,.24,.36],'#f6d495');sphere(0,.78,0,.11,'#fff3bb',{glow:true});
+    return model('Floor lamp',150,'A warm lamp for the corner.',true);
+  }
+  if (key==='planter'){
+    part('cylinder',[0,.17,0],[.44,.34,.44],'#bf6449');
+    for(let j=0;j<8;j++)part('sphere',[.13*Math.cos(j),.52,.13*Math.sin(j)],[.08,.5,.16],j%2?'#387252':'#78aa55',{turn:[0,j*48,30*Math.cos(j)]});
+    return model('Planter',60,'A terracotta planter.',true);
+  }
   if (/^(?:solar system|planets|our solar system)$/.test(key)) {
     sphere(0,.13,0,.135,'#ffb436',{ glow: true, label: 'Sun' });
     const colors = ['#b9a090','#ffce87','#278df7','#ff6249','#e8a062','#f5cf8e','#62e7dd','#475bee'];

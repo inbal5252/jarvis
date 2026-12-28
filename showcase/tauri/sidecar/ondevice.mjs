@@ -8,13 +8,13 @@ import { randomUUID } from 'node:crypto';
 const binary = fileURLToPath(new URL('./jarvis-local', import.meta.url));
 export function onDevice(mode, value, signal, executable = binary) {
   signal?.throwIfAborted();
-  const payload = ['camera','screen'].includes(mode) ? {mode, image:value} : {mode, prompt:value};
+  const payload = (/^(hearLocal|camera|screen|translate-[a-z]{2})$/.test(mode)) ? {mode, image:value} : {mode, prompt:value};
   return new Promise((resolve, reject) => {
     const p = execFile(executable, [], { signal, timeout: payload.image ? 12000 : 100000, maxBuffer: 128 * 1024 }, (error, data) => {
       if (signal?.aborted) return reject(signal.reason);
       let r;
       try { if (!error) r = JSON.parse(data); } catch { /* no partial results */ }
-      if (!r || r.error) return reject(new Error(r?.error === 'declined' ? 'The on-device model could not complete this request. Try a shorter or different description.' : 'Local processing is unavailable. Check that Apple Intelligence is available on this Mac.'));
+      if (!r || r.error) return reject(new Error(r?.error === 'language' ? 'That language pair is unavailable on this Mac. No downloads were requested.' : r?.error === 'declined' ? 'The on-device model could not complete this request. Try a shorter or different description.' : 'Local processing is unavailable. Check that Apple Intelligence is available on this Mac.'));
       resolve(r);
     });
     p.stdin.on('error', () => {});

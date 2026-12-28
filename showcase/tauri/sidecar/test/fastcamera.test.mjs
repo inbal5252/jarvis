@@ -53,7 +53,7 @@ test('the entire camera picker works locally and produces Apple 3D files', async
   new Function(LENS_JS);
   const ar = createArLens({key:async()=>assert.fail('no model required')});
   const choices = Array.from(LENS_SCREEN.matchAll(/data-model="([^"]+)"/g),m=>m[1]);
-  assert.equal(choices.length,10);
+  assert.equal(choices.length,13);
   const items = createItems({ getContext: () => null });
   assert.equal(items.available(),false,'USDZ export still works without a WebGL preview');
   for (const q of choices) {
