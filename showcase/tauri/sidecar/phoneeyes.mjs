@@ -12,7 +12,7 @@ export const wantsLook = (text) => LOOK.test(String(text ?? '').replace(/[‘’
 const CAMERA = /^(?:(?:hey|ok|okay|so|and|but|jarvis)[, ]+)*(?:(?:how (?:do|can) i|can you|could you|please|i want to|let me)\s+)?(?:(?:turn on|open|start|use|switch on|show you) (?:the |my |your )?(?:iphone |phone )?camera|turn (?:the |my |your )?camera on|where(?:'s| is) (?:the |a )?camera(?: button| icon)?|i (?:don't|do not|can't|cannot) (?:see|find) (?:any |the |a )?camera(?: button| icon)?|how does the camera work)(?: (?:on|in) (?:the|my) (?:app|phone|iphone))?$/i;
 export const asksCamera = (text) => String(text ?? '').replace(/[‘’]/g, "'").split(/[.!?]+/).map((x) => x.trim()).filter(Boolean).slice(0, 4).some((x) => CAMERA.test(x));
 export const LOOK_SAY = 'Press “Open the camera” here in the app, then point your iPhone at it.';
-export const CAMERA_LINE = 'A Linphone call has no camera. Open the Jarvis app: I just put a button there, “Open the camera”. It ends this call and starts one where I can see.';
+export const CAMERA_LINE = 'Stay on the call and open the Jarvis app: press “Open the camera” there, or the camera at the top. The call goes on, and I see what your camera sees.';
 
 export function createPhoneEyes({ calling = () => true, changed = () => {}, log = () => {}, now = Date.now, every = 2000 } = {}) {
   let s = null, timer = null;

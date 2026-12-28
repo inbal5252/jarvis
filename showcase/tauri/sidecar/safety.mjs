@@ -61,6 +61,8 @@ const rel = (abs, home) => { const h = slash(home); return abs === h ? '' : abs.
 // harmless folder can point into ~/.ssh or a startup file.
 function realOf(abs, depth = 0) {
   if (depth > 8) return abs;
+  // A path that is not absolute here (a Windows path on the Mac) would be looked up inside the folder Jarvis runs from, and found to be his own code (28 December).
+  if (!path.isAbsolute(abs)) return abs;
   try { return slash(fs.realpathSync.native(abs)); } catch {}
   const rest = [];
   let at = abs;

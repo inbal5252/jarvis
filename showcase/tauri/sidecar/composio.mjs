@@ -197,7 +197,7 @@ const ISO_LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})?$
 /** The Composio tools a call may name; anything else does not exist there. */
 /** What COMPOSIO_SEARCH_TOOLS would have found, for when it is not offered: the usual actions, by the names Composio uses (checked 23 December 2026). */
 export const KNOWN_ACTIONS = `COMPOSIO_SEARCH_TOOLS is not offered on this connection. Do not call it again. Call COMPOSIO_MULTI_EXECUTE_TOOL with args {"tools":[{"tool_slug":"...","arguments":{...}}]} and one of these:
-- GOOGLECALENDAR_EVENTS_LIST {"calendarId":"primary","timeMin":"2026-12-24T00:00:00Z","timeMax":"...","singleEvents":true,"orderBy":"startTime"}
+- GOOGLECALENDAR_EVENTS_LIST {"calendarId":"primary","timeMin":"(start, ISO, in his time zone)","timeMax":"(end, ISO)","singleEvents":true,"orderBy":"startTime"}
 - GOOGLECALENDAR_UPDATE_EVENT {"event_id","start_datetime"}; GOOGLECALENDAR_DELETE_EVENT {"event_id"}. To add an event use the tool calendar_create with {title,start,end}.
 - GMAIL_FETCH_EMAILS {"query":"in:inbox newer_than:1d","max_results":10}; GMAIL_CREATE_EMAIL_DRAFT {"recipient_email","subject","body"}; GMAIL_SEND_EMAIL {"recipient_email","subject","body"}
 - GOOGLEDRIVE_FIND_FILE {"q":"name contains 'report'"}

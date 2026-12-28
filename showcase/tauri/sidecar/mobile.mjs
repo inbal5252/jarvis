@@ -21,6 +21,9 @@ import { PLACE_PATH, whereNow } from './presence.mjs';
 import { kindOf } from './ice.mjs';
 import { WHERE_PATH } from './whereabouts.mjs';
 import { askText, cleanReply } from './phone.mjs';
+import { dropNotes, looksLikeNotes } from './replyguard.mjs';
+// A line written by a job or helper, without the model's own notes in it (ids, "items: []", "Let's check…:"): those lines are taken out (28 December).
+const plainLine = (text) => { const t = cleanReply(text); return looksLikeNotes(t) ? cleanReply(dropNotes(t)) : t; };
 import { redactSensitive } from './sensitive.mjs';
 import { readSubscription } from './webpush.mjs';
 import { LENS_MAX, parseAsk } from './arlens.mjs';
@@ -115,12 +118,15 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
   /** A call on the phone line right now: the app shows this Mac and the words beside it, and leaves the talking to the phone. */
   const onLine = () => { const v = phoneLine?.view(); return v?.busy ? { s: Math.max(0, Math.round((Date.now() - (v.since ?? Date.now())) / 1000)) } : null; };
   const hangUpLine = () => phoneLine?.hangUp?.();
+  // He wants Jarvis to see something on a Linphone call: a button in the chat and a notification that opens the camera; the call goes on (28 December).
+  let lookTold = 0;
+  function lookOnLine() { if (now() - lookTold < 60_000) return; lookTold = now(); say('jarvis', CAMERA_LINE, { link: { label: 'Open the camera', href: '/?camera' } }); if (push) void notify({ title: 'Jarvis', body: 'Tap here to show me your camera. The call goes on.', url: '/?camera' }).catch(() => {}); }
   function attach(sink) {
     line = sink; try { dialed(); } catch { /* it connects with his first words */ } wake();
     // He is looking at the phone's own call screen: one press on this brings him to the Mac's picture and the words. The call goes on.
     setTimeout(() => { if (line === sink && !here() && push) void notify({ title: 'On a call with Jarvis', body: 'Press here to see your Mac and read along.' }).catch(() => {}); }, 1200).unref?.();
     return {
-      async hear(wav, o = {}) { if (line !== sink) return; let r; try { r = await heardIn(wav, o); } catch (e) { if (line === sink) sink.tell(e?.say ?? 'I could not make that out. Say it again, please.'); return; } const words = r.text.replace(/[^\p{L}\p{N}]/gu, '').length >= 2; if (line === sink && r.text && !r.stopped && HANG_UP.test(r.text.replace(/[‘’]/g, "'").replace(/[.!?]+$/, ''))) sink.hangUp(); return { words }; },
+      async hear(wav, o = {}) { if (line !== sink) return; let r; try { r = await heardIn(wav, o); } catch (e) { if (line === sink) sink.tell(e?.say ?? 'I could not make that out. Say it again, please.'); return; } const words = r.text.replace(/[^\p{L}\p{N}]/gu, '').length >= 2; if (line === sink && r.text && !r.stopped && HANG_UP.test(r.text.replace(/[‘’]/g, "'").replace(/[.!?]+$/, ''))) sink.hangUp(); else if (line === sink && r.text && eyes && !eyes.on() && (asksCamera(r.text) || wantsLook(r.text))) lookOnLine(); return { words }; },
       interrupt: () => (cur && !cur.stopped ? halt() : false), detach() { if (line === sink) { line = null; wake(); } },
     };
   }
@@ -188,9 +194,9 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
     void talk(greet).then(() => { const l = voice.filter((v) => v.turn === id && v.pcm), pcm = l.length ? Buffer.concat(l.map((v) => v.pcm)) : null; if (pcm && pcm.length < l[0].rate * 2 * 4) yes = { pcm, rate: l[0].rate, who: speaks() }; }).catch(() => {});
   }
   /** A line from him by itself (a job that is done): in the chat, and as a notification when the app is not open. */
-  function tell(text) { const t = cleanReply(text); if (!t) return; say('jarvis', t); if (!here() && push) void notify({ title: 'Jarvis', body: t }).catch(() => {}); }
+  function tell(text) { const t = plainLine(text); if (!t) return; say('jarvis', t); if (!here() && push) void notify({ title: 'Jarvis', body: t }).catch(() => {}); }
   /** A line in the chat only: he is being called about it. */
-  function note(text) { const t = cleanReply(text); if (t) say('jarvis', t, { silent: true }); }
+  function note(text) { const t = plainLine(text); if (t) say('jarvis', t, { silent: true }); }
   /** One button for him to press on the phone: { text, link: { label, href } }. */
   async function give({ text, link }) { say('jarvis', text, { ...(cur?.row ? { row: cur.row } : {}), ...(link ? { link: { label: String(link.label).slice(0, 60), href: String(link.href).slice(0, 2000) } } : {}) }); return here() ? true : (push ? await notify(link ? { title: link.label, body: 'Press here, then the button.' } : { title: 'Jarvis', body: String(text).slice(0, 160) }).catch(() => 0) : 0) > 0; }
   function halt() { if (!cur || cur.stopped) return false; cur.stopped = true; voice = []; try { cur.stop?.(); } catch { /* it ends by itself */ } log('mobile', { event: 'stop' }); return true; }

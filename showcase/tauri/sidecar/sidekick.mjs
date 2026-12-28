@@ -28,7 +28,8 @@ import { bad, createCheckup, off, ok, paneUrl, parseCheckup } from './checkup.mj
 import { MORE, isWork, moreCards, offered } from './moretabs.mjs';
 import { createHandMac } from './handmac.mjs'; import { SPOTS } from './layout.mjs';
 import { closeApps, dropOldRoamies, oldRoamies, openApps, parseCloseApps, WHICH, whichApps } from './closeapps.mjs'; import { createWorking } from './working.mjs'; import { createKeeper } from './keeper.mjs'; import { healthDayLine, healthSummary, parseHealthDay } from './healthday.mjs';
-import { calendarLine, parseCalendarAsk } from './calendarask.mjs';
+import { calendarLine, dayListLine, parseCalendarAsk } from './calendarask.mjs';
+import { looksLikeNotes, tidyReply } from './replyguard.mjs';
 import { sendFailures } from './messages.mjs';
 import { createCalCache, EVERY_MS } from './calcache.mjs'; import { holdLine, parseWeatherAsk, planAsks, runAsks, weatherLine, withHold } from './quickturn.mjs'; import { createFailLog } from './failures.mjs';
 import { createBigJobs, isBigJob, parseJobTalk } from './bigjob.mjs';
@@ -1539,7 +1540,14 @@ const calendarRead = (from, to, o) => keptCalendar.events(from, to, o);
 const calendarChanged = () => { keptCalendar.invalidate(); setTimeout(() => void keptCalendar.refresh(), 3000).unref?.(); };
 setTimeout(() => { if (config.onboarded) void keptCalendar.refresh(); }, 15_000).unref?.();
 setInterval(() => { if (config.onboarded && !onboarding) void keptCalendar.refresh(); }, EVERY_MS).unref?.();
-const calendarAnswer = (cal) => calendarRead(cal.from, cal.to, { allDay: true }).then((r) => (r.state === 'ok' ? calendarLine(r.events, cal) : r.state === 'none' ? 'Your calendar is not connected. Say “connect my calendar”.' : 'Your calendar did not answer just now. Try again in a minute.'));
+const calendarAnswer = (cal) => calendarRead(cal.from, cal.to, { allDay: true }).then((r) => (r.state === 'ok' ? calendarLine(r.events, cal) : r.state === 'none' ? 'Your calendar is not connected. Say “connect my calendar”.' : 'Your calendar did not answer just now. Try again in a minute.')).then((line) => (cal.name === 'today' ? `${line} ${todayList()}` : line));
+/** What is due today on his own list (reminders, deadlines), for "what's on today": the same as the Today screen, in words. */
+function todayList() {
+  try {
+    const end = startOfDay(Date.now()) + 864e5, L = listItems(), mine = L.today.filter((r) => r.kind !== 'fact' && !r.done), dl = wrapDeadlines().filter((d) => d.due < end);
+    return dayListLine([...dl.map((d) => d.title ?? d.text), ...mine.map((r) => r.text)], dl.filter((d) => d.due < Date.now()).length + mine.filter((r) => r.due && r.due < Date.now()).length);
+  } catch { return ''; }
+}
 const weatherAnswer = ({ day }) => todaysWeather(config.homeLocation, { day }).then((w) => weatherLine(w, day));
 // Several questions in one sentence (quickturn.mjs): only things that just read are answered here.
 function partAnswer(p) {
@@ -1957,6 +1965,8 @@ async function phoneRun(text, ctx) {
       while (phoneRetry && !ctx.stopped) { const r = phoneRetry; phoneRetry = null; retryInfo = r.info; await prompt(r.text, r.image, r.note, false, null, false, true); }
     });
     failed = lastFailed; if (before2) lastReply = `${before2} ${lastReply}`.trim();
+    // A written answer that is the model's own notes (ids, "items: []", "Let's check…:") is put in plain words first (replyguard.mjs, 28 December).
+    if (!ctx.stopped && looksLikeNotes(lastReply)) { const t = await tidyReply({ question: words, reply: lastReply, ask: (sys, q) => askQuick(sys, q, { limit: 4000 }), name: userName }); logLine('reply_tidy', { how: t.how, from: lastReply.length, to: t.text.length }); lastReply = t.text; }
     // He started talking at the Mac: that goes first. His iPhone is told, instead of getting half an answer or none.
     if (!ctx.stopped && stoppedBy && controller?.signal.aborted) { failed = false; lastReply = 'I stopped that, because you started talking to me on your Mac. Ask me again if you still need it.'; }
   } catch (e) { failed = true; logLine('phone_turn', { error: String(e?.message ?? e).slice(0, 160) }); } finally { first(); phoneRetry = null; if (routed?.slot === 'phone') routeBack(); }

@@ -112,7 +112,7 @@ export function parsePhoneCommand(text) {
 }
 
 /** The same for the phone app: he reads it on the app, or hears it on a call. */
-export const wrapAppText = (text, name = 'Inbal') => `[Message from ${name}'s own phone app, so he is not at the Mac: answer in plain words he can read or listen to on a phone, usually one to three sentences, no markdown and no links unless he asks. Include no screen or file content he did not ask for. Which window is open on the Mac has nothing to do with what he says unless he names it. If his words are cut off or make no sense, ask him in a few words to say it again.]\n${text}`;
+export const wrapAppText = (text, name = 'Inbal') => `[Message from ${name}'s own phone app, so he is not at the Mac: answer in plain words he can read or listen to on a phone, usually one to three sentences, no markdown and no links unless he asks. Write only the answer itself: never what you are checking or what a tool returned, and no ids, codes, field names or tool names. Include no screen or file content he did not ask for. Which window is open on the Mac has nothing to do with what he says unless he names it. If his words are cut off or make no sense, ask him in a few words to say it again.]\n${text}`;
 
 /** What the model is given for a phone text: where it came from and the rules for the reply. His words follow the last line. */
 export function wrapPhoneText(text, name = 'Inbal') {
