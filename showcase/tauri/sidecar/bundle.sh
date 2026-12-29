@@ -60,7 +60,15 @@ bash fetch-ffmpeg.sh dist/ffmpeg || true
 # Local Goal mode, Builder and Live Guide. Only the Mac needs Apple Vision and Foundation Models.
 if [ "$(uname)" = Darwin ]; then
   swiftc -O -swift-version 5 photomesh.swift -o dist/jarvis-mesh
-  swiftc -O -swift-version 5 ondevice.swift -o dist/jarvis-local
+  if [ -n "${JARVIS_PREBUILT_LOCAL:-}" ]; then
+    current_source=$(shasum -a 256 ondevice.swift | cut -d' ' -f1)
+    expected_source=$(cat "$JARVIS_PREBUILT_LOCAL/ondevice.sha256")
+    [ "$current_source" = "$expected_source" ] || { echo 'Cached local helper source does not match.' >&2; exit 1; }
+    cp -p "$JARVIS_PREBUILT_LOCAL/jarvis-local" dist/jarvis-local
+    echo 'Reused the previously built local helper for unchanged Swift source.'
+  else
+    swiftc -O -swift-version 5 ondevice.swift -o dist/jarvis-local
+  fi
 fi
 # Optional, pre-verified Apple Silicon Blood Browser. No installer or updater.
 if [ -f vendor/blood-browser ] && [ "$(shasum -a 256 vendor/blood-browser | cut -d' ' -f1)" = 99c524a7a932ea9b488ee0bec560ad8a389326d085e4774e954b72915f71bd84 ]; then
