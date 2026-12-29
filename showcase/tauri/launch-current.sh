@@ -8,4 +8,9 @@ if [ ! -x "$jarvis_debug/roamies" ]; then
 fi
 cd "$jarvis_debug"
 echo "== open current Jarvis $(date)" >> "$HOME/Developer/jarvis-run.log"
-exec ./roamies --panel >> "$HOME/Developer/jarvis-run.log" 2>&1
+if pgrep -x roamies >/dev/null 2>&1; then
+  exec ./roamies --panel >> "$HOME/Developer/jarvis-run.log" 2>&1
+fi
+# The current debug app already has its working permissions through Terminal. Keep that launch identity instead
+# of asking for a second set of Accessibility, screen and Automation grants for this shell wrapper.
+exec open "$HOME/Developer/jarvis-run.command"
