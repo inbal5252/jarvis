@@ -32,6 +32,6 @@ const routeTasks=createQuickTasks({hasApp,tool:()=>new Promise(r=>complete=r)});
 const shell={MAC:true,busy:false,queued:0,quickTasks:routeTasks,config:{allowActions:true},pending:new Set(),missions:{awaitingApproval:()=>false},phoneGate:{origin:()=>null},atelier:{offline:false},session:{},nextTurn:()=>{},bareText:t=>t,logLine:()=>{},turnWords:'',quickFacts:[],running:Promise.resolve(),quickSummary,deliverLocal:(...a)=>delivered.push(a),working:{tick:()=>{}},panel:()=>{}};
 const route=vm.runInNewContext(`(${routeSource})`,shell);
 assert.equal(route('Open Calculator'),true);assert.equal(shell.queued,1);assert.equal(route('Open Notes'),false,'a running action owns the queue');
-complete('Opened Calculator; it is running (checked).');await shell.running;assert.equal(shell.queued,0);assert.equal(delivered.length,1);assert.equal(shell.quickFacts[0].result,'Calculator is running.');
+complete('Opened Calculator; it is running (checked).');await shell.running;assert.equal(shell.queued,0);assert.equal(delivered.length,1);assert.equal(delivered[0][1],'Calculator is running.','verified confirmations use the same plain words in voice and Chat');assert.equal(shell.quickFacts[0].result,'Calculator is running.');
 shell.phoneGate.origin=()=> 'phone';assert.equal(route('Open Calculator'),false,'paired-phone text cannot gain a new local action path');
 console.log('direct route queue, phone boundary and conversation facts passed');
