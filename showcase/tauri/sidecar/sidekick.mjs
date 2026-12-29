@@ -1089,7 +1089,7 @@ const instinct = createInstinct({
   sendIMessage: createIMessageSender(), readMessages: createChatDbReader(), history: (type, data) => logCurrent(type, data),
   approve: async (_id, question) => { const v = await ask({ placeholder: `${question} Allow?`, choices: ['Allow', "Don't allow"], always: true }); return v === true || (typeof v === 'string' && isYes(v)); },
 });
-const { tools, hands, handsSig, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn, canReuseShot } = createTools({ log:logLine, pageHands: MAC ? (s, o) => chromeDirect.inPage(s, o) : null,
+const { tools, hands, handsSig, whereNow, frontNow: frontData, frontBounds, coachShot, ink, nextTurn, canReuseShot } = createTools({ log:(kind,data)=>logLine(kind,data), pageHands: MAC ? (s, o) => chromeDirect.inPage(s, o) : null,
   // web_search's Google answer (searchplus.mjs): his Gemini key, the area his iPhone last sent, the month's count in his Data folder.
   google: { key: async () => (await voiceKey('gemini').catch(() => [null]))[0], area: () => presence.where.spot().here?.area, dir: DATA_DIR, log: (k, d) => logLine(k, d) },
   words: () => turnWords || turnHeard,
@@ -1463,7 +1463,7 @@ const everyday = createEveryday({
 // The link with Instinct (instinctlink.mjs): its messages read as they come, simple jobs done here by fixed code, the rest asked; memory shared both ways.
 const localTime = (t) => { const x = new Date(t), p = (n) => String(n).padStart(2, '0'); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}T${p(x.getHours())}:${p(x.getMinutes())}:00`; };
 const toolRun = (name, args) => tools.find((x) => x.name === name)?.execute(args, {});
-const timedPath = createPathTiming({log:logLine});
+const timedPath = createPathTiming({log:(kind,data)=>logLine(kind,data)});
 const quickTasks = createQuickTasks({
   hasApp:name=>!/^jarvis|^roamies/i.test(name)&&['/Applications','/System/Applications','/System/Applications/Utilities','/Applications/Utilities'].some(dir=>existsSync(path.join(dir,name+'.app'))),
   tool:(name,args,ctx)=>tools.find(t=>t.name===name).execute(args,ctx),timed:timedPath,changed:()=>{working.tick();panel();},
