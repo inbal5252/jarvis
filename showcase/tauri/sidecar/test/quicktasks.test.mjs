@@ -35,3 +35,7 @@ assert.equal(route('Open Calculator'),true);assert.equal(shell.queued,1);assert.
 complete('Opened Calculator; it is running (checked).');await shell.running;assert.equal(shell.queued,0);assert.equal(delivered.length,1);assert.equal(delivered[0][1],'Calculator is running.','verified confirmations use the same plain words in voice and Chat');assert.equal(shell.quickFacts[0].result,'Calculator is running.');
 shell.phoneGate.origin=()=> 'phone';assert.equal(route('Open Calculator'),false,'paired-phone text cannot gain a new local action path');
 console.log('direct route queue, phone boundary and conversation facts passed');
+
+shell.phoneGate.origin=()=>null;
+assert.equal(route('In Calculator, press the 7 button.'),true);complete('In Calculator: clicked \"7\" (NOT verified: nothing in the window changed).\nNow showing: Calculator\n1 button Delete');await shell.running;
+assert.match(delivered.at(-1)[1],/NOT verified/);assert.doesNotMatch(delivered.at(-1)[1],/Now showing|button Delete/,'a quick confirmation never dumps the app control tree into the conversation');

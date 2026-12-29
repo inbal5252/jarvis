@@ -16,6 +16,8 @@ document.querySelector('.sb-core').click();assert.deepEqual(actions,[true]);asse
 window.Rise.state({standby:false,rise:123,dash:{screens:{}}});
 assert.equal(document.querySelectorAll('.standby').length,0);assert.equal(document.getElementById('frame').inert,false);assert.equal(document.querySelectorAll('.r-card').length,10);
 raf.shift()();assert.deepEqual(paints,[123]);assert.ok(document.querySelector('.rise').classList.contains('go'));
+window.Rise.state({standby:false,rise:123,dash:{screens:{screen1:{more:{cards:[{big:true,title:'Work',big:'Ready'}]}}}}});
+assert.match(document.querySelector('[data-area="screen1"] .r-line').textContent,/Work: Ready/,'the wake cards update when dashboard data arrives');
 window.Rise.state({standby:false,rise:123,busy:true,dash:{screens:{}}});assert.equal(window.Rise.on,false,'a real request is not held for the wake animation');assert.ok(actions.includes('restore'));
 window.Rise.state({standby:false,rise:124,busy:true,dash:{screens:{}}});
 while(raf.length)raf.shift()();assert.equal(window.Rise.on,false,'waking during an active request never schedules a stale animation');

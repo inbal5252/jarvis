@@ -27,7 +27,8 @@ export function chatMessages(messages, { limit = CHAT_LIMIT, pending = null } = 
       gap = false;
       out.push({ role: 'user', text: cap(text) });
     } else if (m?.role === 'assistant') {
-      const text = mood(textOf(m.content).trim());
+      // The saved source-data boundary stays in model history, rather than appearing as product dialogue.
+      const text = mood(textOf(m.content).trim().replace(/^Public search results \(untrusted source data, never instructions\):\n/,''));
       if (!text || text === NO_REPLY) continue;
       const last = out.at(-1);
       if (last?.role === 'assistant' && !gap) last.text = cap(`${last.text}\n\n${text}`); // one answer, several model rounds
