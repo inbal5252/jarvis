@@ -162,3 +162,14 @@ test('public URLs only, annual expense conversion, and numeric drawing IDs',asyn
   const r=DrawArgs.parse({beats:[{say:'Two stages',marks:[{kind:'flow',nodes:[{id:0,text:'Start'},{id:1,text:'End'}],links:[{from:0,to:1}]}]}]});
   assert.equal(r.beats[0].marks[0].nodes[0].id,'0');
 });
+
+ test('Builder panel previews use sealed pages and app storage is confined to the selected build', async t=>{
+  const d=await rig(t),b=createBuilder(d),sig=new AbortController().signal;
+  const p=await b.build({kind:'website',brief:'garden'},sig,{open:false});
+  const view=await b.panelPreview(p.ref);assert.match(view.html,/Content-Security-Policy/);assert.equal(d.opened.length,0);
+  await assert.rejects(b.panelPreview('../../secret'),/no longer/);
+  const a=await b.build({kind:'app',brief:'garden'},sig,{open:false});
+  const av=await b.panelPreview(a.ref);assert.match(av.html,/parent.postMessage/);assert.equal(av.ref,a.ref);
+  await b.panelAction(a.ref,'save',{items:['mint']});assert.deepEqual(await b.panelAction(a.ref,'load'),{items:['mint']});
+  await assert.rejects(b.panelAction(a.ref,'ai','do something'),/only/);
+ });

@@ -1433,6 +1433,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
               await handsShot(file, t).catch(() => null);
             }
           }
+          if (/\b(?:rename|name (?:this|the|it|a new)|document.*(?:called|name))\b/i.test(getTurnWords()) && steps.some(s=>['type','paste'].includes(s.do))) throw new Error('Use fill on the document title field for a rename: fill replaces existing text and checks the field. Free typing could append to the title or land in the address bar. No typing ran.');
           const mapped = [];
           const clickNotes = []; // what each raw click_at point landed on, for the result
           // The window as it is before any click: what a raw point lands on, and the "did it change" check afterwards.
@@ -1447,6 +1448,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
               if (chk?.use && s.do === 'click_at') [x, y] = chk.use;
               try { clickLog({ do: s.do, target: asked, shot: lastShot?.size, scale: lastShot?.scale, area: lastShot?.bounds, origin: lastShot?.origin, model: [s.x, s.y], screen: [x, y], asGrid: chk?.asGrid, hit: chk?.hit ? describeHit(chk.hit) : null, hitGrid: chk?.hitGrid ? describeHit(chk.hitGrid) : null, controls: preControls.length, refused: !!chk?.refuse }); } catch { /* logging never fails a click */ }
               if (chk?.refuse && s.do === 'click_at') throw new Error(chk.refuse);
+              if (s.do === 'click_at' && /address.*(?:search|bar)|omnibox/i.test(JSON.stringify(chk?.hit ?? {})) && steps.slice(i+1).some(v=>/^(type|paste|fill)$/.test(v.do)) && /\b(?:rename|name (?:this|the|it)|document.*(?:called|name))\b/i.test(getTurnWords())) throw new Error('Not typed: that point is Chrome’s address bar, not the document title. Read the window and fill the document title field by its label.');
               if (chk?.note) clickNotes.push(`${s.do === 'hover' ? 'hover' : 'click_at'} ${Math.round(s.x)},${Math.round(s.y)}: ${chk.note}`);
               mapped.push({ ...s, x, y, global: true, rel: [s.x, s.y] });
             }

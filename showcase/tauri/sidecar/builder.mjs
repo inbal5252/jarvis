@@ -1,7 +1,10 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { extras,inspectBuild,checkBuild,previewOf } from './workbench.mjs';
 // Private Builder. The local model supplies copy only. Code and layout come from this file.
 import { clip, tidy } from './phrases.mjs';
 import { sealPage } from './playbooks.mjs';
+import { inner } from './applibrary.mjs';
 import { openOutput, saveOutput, suffix } from './ondevice.mjs';
 
 export function parseBuild(text) {
@@ -119,6 +122,20 @@ export function createBuilder(d) {
     const a=(await d.apps.load()).find(a=>a.id===p.id);
     return a ? d.apps.open(a) : 'That app is no longer in your library.';
   }
+  /** A checked, local preview for the Mac panel. Never accepts a path or URL from the panel. */
+  async function panelPreview(ref) {
+    if (!d.may()) throw new Error('Actions are off on this Mac.');
+    const p = (d.load().history ?? []).find(x => x.ref === ref);
+    if (!p) throw new Error('That build is no longer in your library.');
+    if (p.kind === 'app') {
+      const a = (await d.apps.load()).find(x => x.id === p.id);
+      if (!a) throw new Error('That app is no longer in your library.');
+      return {kind:'app',title:a.name,ref,html:inner(await d.apps.page(a))};
+    }
+    if (!p.file || path.dirname(p.file)!==path.join(d.dir,'Builder') || !p.file.endsWith('.html') || d.checkRead(p.file).level !== 'safe') throw new Error('That saved preview is unavailable.');
+    const info=await fs.lstat(p.file);if(info.isSymbolicLink()||info.size>2000000)throw new Error('That saved preview cannot be opened here.');
+    return {kind:p.kind,title:p.title,html:sealPage(await fs.readFile(p.file,'utf8'))};
+  }
   async function run(c) {
     if (c.op==='stop') {stop(); return 'Builder stopped.';}
     if (!d.may()) return 'Actions are off on this Mac.';
@@ -156,7 +173,7 @@ export function createBuilder(d) {
       .finally(()=>{controller=null;d.changed();});
     return 'I’m building a private '+c.kind+' preview on this Mac.';
   }
-  return {run,build,stop,last,show,get busy(){return !!controller;},card:()=>({title:'Builder',zone:'main',aside:'On this Mac',
+  return {run,build,stop,last,show,panelPreview,async panelAction(ref,k,v) { if(!d.may())throw new Error('Actions are off.'); const p=(d.load().history??[]).find(x=>x.ref===ref&&x.kind==='app'); const a=p&&(await d.apps.load()).find(x=>x.id===p.id); if(!a)throw new Error('Unknown build.'); return d.apps.panelAction(a,k,v); },get busy(){return !!controller;},card:()=>({title:'Builder',zone:'main',aside:'On this Mac',
     note:controller?'Making your preview…':'Create a private website, tracker, checklist, study app or slide deck.',
     starts:[{text:'Website',fill:'Build a website for '},{text:'App',fill:'Build an app to track '},{text:'Presentation',fill:'Make a presentation about '},...(last()?[{text:'Revise',fill:'Change my last build: '}]:[])],
     buttons:[...(controller?[{label:'Stop',do:'builder:stop',stop:true}]:[]),...(last()?[{label:'Open last build',do:'builder:open'}]:[])]})};

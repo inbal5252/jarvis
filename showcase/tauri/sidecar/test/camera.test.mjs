@@ -125,7 +125,7 @@ const base = { allowActions: () => false, ui: noop, ask: async () => false, open
   assert.match(cam, /R\.cameraHit = over/); assert.match(cam, /inRect\(pvRect\(\), x, y\)/, 'close button is a hit rect');
   assert.match(cam, /const show = on && !!stream && pvCfg\.on && !pvHidden/, 'only while the camera is on and holds a stream');
   assert.match(cam, /stream\?\.getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\);[\s\S]*paintPreview\(\);\s*\};/, 'stop releases tracks then hides');
-  assert.doesNotMatch(cam.slice(cam.indexOf('const paintPreview'), cam.indexOf('const stop')), /send\(|invoke|fetch|toDataURL/, 'the preview code sends nothing');
+  assert.doesNotMatch(cam.slice(cam.indexOf('const paintPreview'), cam.indexOf('const stop')), /invoke|fetch|toDataURL/, 'the preview never transmits camera frames');
   assert.match(host, /m\.kind === 'camera_preview'[^\n]*camera\?\.preview/); assert.match(host, /cameraPreviewRect/, 'Linux hit rects include the close button');
   assert.match(side, /kind: 'camera_preview', \.\.\.previewSettings\(config\)/); assert.match(side, /id === 'campreview'/);
   assert.match(panel, /act\('campreview'\)/); assert.match(panel, /campreviewcorner/);

@@ -5,6 +5,8 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const hasApp=name=>['Calculator','Notes','Google Chrome'].includes(name);
 assert.equal(parseQuickTask('Open Calculator',hasApp).tool,'open');
+assert.equal(parseQuickTask('Find me a cheap Mac Mini',hasApp).args.query,'cheap Mac Mini');
+assert.equal(parseQuickTask('Find me a cheap Mac Mini and buy it',hasApp),null);
 assert.deepEqual(parseQuickTask('In Calculator, press the 7 button.',hasApp).args.steps,[{do:'click_text',text:'7'}]);
 assert.equal(parseQuickTask('In Notes, press "New note"',hasApp).kind,'screen');
 assert.equal(parseQuickTask('Search the web for MDN JavaScript documentation',hasApp).kind,'search');

@@ -66,7 +66,7 @@ export function createApps(d) {
     if (k === 'ai') { await allowed(a, 'ai'); const day = new Date(now()).toDateString(); if (a.ai?.day !== day) a.ai = { day, n: 0 }; if (++a.ai.n > AI_PER_DAY) throw new Error('This app asked enough for today.'); await save(); return clip(await d.ai(clip(v, 2000)), 4000); }
     if (k === 'error') { a.errors = [...new Set([...(a.errors ?? []), clip(v, 300)])].slice(-5); await save(); d.log?.('app_error', { app: a.id }); return true; } throw new Error('An app can’t do that.');
   }
-  return { put, find, list: () => list ?? [], load: all, serve, page,
+  return { put, find, panelAction: async (a,k,v) => { if (!['load','save'].includes(k)) throw new Error('Preview supports only its own saved data.'); return act(a,k,v); }, list: () => list ?? [], load: all, serve, page,
     url: async (a) => `http://127.0.0.1:${await start()}/${secret}/app/${encodeURIComponent(a.id)}`, async open(a) { await d.open(await this.url(a)); return `${a.name} is open.`; },
     async back(a) { const i = a.versions.findIndex((x) => x.v === a.v); if (i < 1) return `${a.name} has no earlier version.`; a.v = a.versions[i - 1].v; a.errors = []; a.asks = wants(await page(a)); await save(); return `${a.name} is back to version ${a.v}. What you saved in it stayed.`; },
     async rename(a, n) { a.name = clip(n, 60); await save(); return `It is called ${a.name} now.`; }, async allow(a, what, on) { a.may[what] = on; await save(); },

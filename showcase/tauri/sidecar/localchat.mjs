@@ -19,7 +19,7 @@ export function createLocalChat({changed, messages}) {
     receive,
     note({title,body,ref,preview,report}) {
       const open=report?'result-'+report:/^Your (website|app|presentation) is ready$/.test(title)?('build-'+ref):title==='Your motion graphics video is ready'?'video':title==='Your 3D model is ready'?'model':/^Goal (report ready|mode stopped)$/.test(title)?'report':undefined;
-      push('assistant',title+'\n'+body,open,preview);
+      push('assistant',(title && title !== 'Progress' ? title+'\n' : '')+body,open,preview);
     },
     clear(){rows=[];},
     view(format,pending){

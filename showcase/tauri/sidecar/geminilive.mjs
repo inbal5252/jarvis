@@ -186,7 +186,7 @@ const ACTION_VERBS = new RegExp(`\\b${WHO} (just |quickly |first )?(search|look 
 /** True when the model says it will do something (not look at the screen). */
 export function announcesAction(transcript) { const t = norm(transcript); return !!t && !announcesLook(t) && ACTION_VERBS.test(t); }
 // "I am checking your calendar now" with no tool called: nothing is being checked (seen 22 Dec, followed by a made-up result).
-export const saysChecking = (t) => /\bi(?:'m| am) (?:now |just )?checking (?:your |the )?(calendar|e-?mails?|inbox|channel|youtube|files|messages)\b/.test(norm(t));
+export const saysChecking = (t) => /\bi(?:'m| am) (?:now |just )?checking (?:your |the )?(?:current )?(calendar|e-?mails?|inbox|channel|youtube|files|messages|prices|pricing|availability|status)\b/.test(norm(t));
 const CONDITIONAL = /\b(if you|once you|when you|whenever you|after you|should you|want me to|would you like|shall i|do you want)\b/;
 // A line about later ("when the job finishes", "at five", "tomorrow") is a commitment already set up or a plan, not an action owed right now.
 const LATER = /\b(when|whenever|once|as soon as|after (it|that|the|this)|at (\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)|tomorrow|tonight|later|this (morning|afternoon|evening)|in (a|an|\d+) (minute|hour|moment|day)s?)\b/;
@@ -603,12 +603,15 @@ export class GeminiLive {
       let taskVoice = null, opening = true, openingAudio = [], openingText = '', stockRetries = 0;
       const releaseOpening = function* () {
         for (const a of openingAudio) yield { type: 'audio', pcm: a.pcm, rate: a.rate };
-        openingAudio = []; opening = true; // pair every following audio segment with its transcript too
+        openingAudio = []; opening = /[.!?]\s*$/.test(openingText); // check sentence openings, stream the rest without waiting on each text fragment
         if (openingText) { transcript += openingText; yield { type: 'text', text: openingText }; openingText = ''; }
       };
       let got = false, transcript = '', modelText = '', heard = '', held = '', retry = false;
       const calls = new Map(); // id → { ctl, name, started, group }
       const called = new Set(); // names of the tools called this turn
+      const openedOnce = new Set();
+      let screenLane=Promise.resolve();
+      const callTool=(c,signal)=>{const run=()=>runTool({id:c.id,name:c.name,args:c.args??{}},signal);if(!effectTool(c.name)&&!SCREEN_TOOLS.has(c.name))return run();const result=screenLane.then(()=>{signal.throwIfAborted();return run();});screenLane=result.catch(()=>{});return result;};
       const worked = new Set(); // … and the ones that worked
       const self = this;
       let tguard = null; // built from this turn's words at the first call
@@ -677,12 +680,15 @@ export class GeminiLive {
         if (tguard) tguard.update(words); else tguard = new TurnGuard(words); setTurnWords(words);
         const scope = bad || stale ? null : tguard.check(c);
         if (scope) { entry.blocked = true; self.log('live_guard', { kind: 'scope', name: c.name }); }
-        const run = bad ? Promise.resolve({ text: bad, isError: true, images: [] })
+        const openKey = c.name === 'open' ? String(c.args?.target ?? '').trim() : null;
+        const repeatedOpen = openKey && openedOnce.has(openKey);
+        if (openKey) openedOnce.add(openKey);
+        const run = repeatedOpen ? Promise.resolve({text:'This exact target was already opened in this request. No second tab was created. Read the existing window and continue the remaining work.',isError:true,images:[]}) : bad ? Promise.resolve({ text: bad, isError: true, images: [] })
           : scope ? Promise.resolve({ text: scope, isError: true, images: [] })
           : stale ? Promise.resolve({ text: `Not typed: "${String(stale).slice(0, 60)}" is the text of an earlier request that failed, and he did not say it this turn (he said: "${words.slice(-120)}"). Ask him what exactly to type; do not reuse the old phrase.`, isError: true, images: [] })
           : needsPicture(c.name, c.args) && refusedPts && samePoints(refusedPts, pointsOf(c.args)) ? Promise.resolve({ text: SAME_NUMBERS, isError: true, images: [] })
           : needsPicture(c.name, c.args) && !shotDone && !reuse() ? autoShot(c, entry)
-          : runTool ? runTool({ id: c.id, name: c.name, args: c.args ?? {} }, entry.ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
+          : runTool ? callTool(c,entry.ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
         run.catch((e) => ({ text: String(e?.message ?? e), isError: true, images: [] })).then((r) => inbox.push({ t: 'toolDone', id: c.id, r }));
       };
       // A group's steps that were waiting for its screenshot go when it is done; the group's results go when every call has answered.
@@ -783,7 +789,7 @@ export class GeminiLive {
               if (audio && !heard.trim() && !called.size) continue;
               if (holding()) { held += openingText; openingText = ''; openingAudio = []; opening = false; }
               else yield* releaseOpening();
-            } else if(audio&&!heard.trim()&&!called.size)earlyText+=it.text;else if (holding()) held += it.text; else { transcript += it.text; yield { type: 'text', text: it.text }; }
+            } else if(audio&&!heard.trim()&&!called.size)earlyText+=it.text;else if (holding()) held += it.text; else { transcript += it.text; yield { type: 'text', text: it.text }; if (/[.!?]\s*$/.test(it.text)) opening=true; }
           }
           else if (it.t === 'modelText') { if (holding()) held += it.text; else modelText += it.text; } // only used when there's no transcript
           else if (it.t === 'heard') {

@@ -8,7 +8,7 @@
   // running ahead over Bluetooth) restarts it behind a cushion that doubles each time, so the rest join up. Longer
   // pauses (a tool running) don't count; it eases back after a reply with none late. Elsewhere it stays LEAD.
   const ADAPT = true, MAX_LEAD = window.ROAMIE_LINUX ? 1 : 0.75, JITTER = 0.5;
-  let lead = LEAD, late = false;
+  let lead = LEAD, late = false, smoothReplies = 0;
   let ac = null, out = null, meter = null, buf = null, id = null, endAt = 0, lv = 0;
   const live = new Set();
   let localVoice=null;
@@ -93,7 +93,7 @@
 
   const play = (m) => {
     const a = ctx();
-    if (m.id !== id) { stop(); id = m.id; secs = cursor = heard = 0; sched = []; captions=[]; captionChars=captionEnd=0; if (!late) lead = Math.max(LEAD, lead * 0.75); late = false; }
+    if (m.id !== id) { stop(); id = m.id; secs = cursor = heard = 0; sched = []; captions=[]; captionChars=captionEnd=0; if (!late && (++smoothReplies >= (window.ROAMIE_LINUX ? 1 : 6))) { lead = Math.max(LEAD, lead * 0.75); smoothReplies = 0; } if (late) smoothReplies = 0; late = false; }
     const b = pcm(m.pcm, m.rate || 44100), s = a.createBufferSource();
     s.buffer = b; s.connect(out);
     const now = a.currentTime;

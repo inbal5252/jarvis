@@ -94,7 +94,7 @@ assert.equal(A.clipboardIsText('«class PNGf», 5000'), false);
   const m = make();
   const ac = new AbortController();
   const first = live(m, { target: 'Notes', steps: [{ do: 'type', text: 'hello world' }] }, ac.signal);
-  await new Promise((r) => setTimeout(r, 800)); // the helper has typed and is lingering
+  for (const deadline=Date.now()+2500; !readState().field && Date.now()<deadline;) await new Promise(r=>setTimeout(r,20)); // wait for the actual write before interrupting the lingering helper
   ac.abort();
   const r1 = await first;
   assert.equal(r1.isError, true);

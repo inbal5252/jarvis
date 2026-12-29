@@ -142,7 +142,7 @@ assert.equal(mine('panel_ask').length, 3);
 chat([{role:'assistant',text:'Ready',open:'build-bad01234'}],{status:{state:'off'}});
 input.value='';
 $('#chat-list button').click();
-assert.equal(mine('panel_ask').at(-1).text,'Open build bad01234');
+assert.equal(mine('panel_preview').at(-1).ref,'bad01234');
 window.__panel({kind:'asked',id:mine('panel_ask').at(-1).id,error:null});
 
 // Leaving the tab stops the feed.

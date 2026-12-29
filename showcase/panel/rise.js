@@ -25,10 +25,16 @@
     const frame=document.getElementById('frame');if(frame)frame.inert=true;
     bed=el('section','standby');bed.setAttribute('aria-label','Jarvis standby');
     const orb=el('button','sb-core');orb.type='button';orb.setAttribute('aria-label','Wake Jarvis');
-    orb.append(el('span','sb-glow'),el('span','sb-light'));orb.addEventListener('click',()=>api.standby(true));
+    orb.append(el('span','sb-glow'),el('span','sb-light'));
+    const weave=el('span','sb-weave');for(let i=0;i<12;i++){const loop=el('i','sb-loop');loop.style.setProperty('--ring',i);weave.append(loop);}orb.append(weave);
+    let drag=null,moved=false,rx=0,ry=0;
+    orb.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};moved=false;orb.setPointerCapture?.(e.pointerId);});
+    orb.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)moved=true;rx+=dy*.5;ry+=dx*.5;weave.style.transform='rotateX('+rx+'deg) rotateY('+ry+'deg)';drag={x:e.clientX,y:e.clientY};});
+    orb.addEventListener('pointerup',()=>{drag=null;});orb.addEventListener('click',()=>{if(!moved)api.standby(true);});
     const hint=s.standbyWake?'Clap twice or say “Hey '+s.standbyWake+'”':'Clap twice to wake';
-    const exit=el('button','sb-exit','Leave standby');exit.type='button';exit.addEventListener('click',()=>api.standby(false));
-    bed.append(orb,el('h2','','Standby'),el('p','',hint),exit);document.body.append(bed);orb.focus({preventScroll:true});
+    const exit=el('button','sb-exit','Stop listening');exit.type='button';exit.addEventListener('click',()=>api.standby(false));
+    const open=el('button','sb-open','Open Jarvis');open.type='button';open.addEventListener('click',()=>api.standby(true));
+    bed.append(open,orb,el('h2','','Standby'),el('p','',hint),exit);document.body.append(bed);orb.focus({preventScroll:true});
   }
   function end(area = null) {
     if (!box) return; const was = box; box = null; if (area) api.go(area);api.restore?.(); was.classList.add('out');setTimeout(()=>was.remove(),220);

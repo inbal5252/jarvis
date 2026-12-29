@@ -556,3 +556,5 @@ body .px::before { clip-path: none; border-radius: calc(var(--radius) - 1px); co
 .mob-url, .mob-code { margin: 0; }
 .mob-url { user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; font-weight: 600; }
 .mob-code { font-size: 28px; font-weight: 700; letter-spacing: .12em; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
+
+#builder-view{position:fixed;inset:20px;z-index:80;display:flex;flex-direction:column;background:#09131f;border-radius:24px;overflow:hidden;box-shadow:0 20px 80px #0009;color:white}#builder-view header{display:flex;align-items:center;justify-content:space-between;padding:12px 20px;gap:16px}#builder-view iframe{flex:1;border:0;width:100%;background:white}

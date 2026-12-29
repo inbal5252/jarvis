@@ -11,7 +11,7 @@ body.in-hands > .frame { visibility: hidden; }
 .hands button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hands svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .h-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
-.h-shade { position: absolute; inset: 0; background: linear-gradient(rgba(11, 15, 19, .62), rgba(11, 15, 19, .3) 26%, rgba(11, 15, 19, .3) 70%, rgba(11, 15, 19, .74)); }
+.h-shade { pointer-events: none; position: absolute; inset: 0; background: linear-gradient(rgba(11, 15, 19, .62), rgba(11, 15, 19, .3) 26%, rgba(11, 15, 19, .3) 70%, rgba(11, 15, 19, .74)); }
 .h-lines { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 9; pointer-events: none; }
 .h-cards { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .h-hud { position: absolute; z-index: 1; left: 24px; top: 20px; display: flex; align-items: center; gap: 16px; }

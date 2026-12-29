@@ -1992,8 +1992,8 @@
   // by one). It sits just above where the caption shows.
   let clearAll = null;
   function syncClearAll() {
-    const n = new Set(marks.filter((m) => m.alive && m.card && !m.leaving && !m.pinned).map((m) => m.part)).size;
-    if (n >= 2) {
+    const n = new Set(marks.filter((m) => m.alive && (m.card || m.screen) && !m.local && !m.leaving && !m.pinned).map((m) => m.part)).size;
+    if (n >= 1) {
       const str = `Clear all · ${n}`, k = 1, w = Math.round(textW(str, CHIP(k)) + 26), h = 26;
       if (clearAll?.alive && clearAll.str === str) return;
       if (clearAll) clearAll.alive = false;

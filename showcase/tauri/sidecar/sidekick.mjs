@@ -5860,11 +5860,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
   else if (m.type === 'panel_ask') panelAsk(m);
+  else if (m.type === 'panel_preview_data' && /^[a-f0-9]{8}$/.test(m.ref) && Number.isSafeInteger(m.id) && ['load','save'].includes(m.action)) {
+    void helpers?.builder.panelAction(m.ref,m.action,m.value).then(value=>send({type:'panel',msg:{kind:'builder_data',ref:m.ref,id:m.id,value}})).catch(e=>send({type:'panel',msg:{kind:'builder_data',ref:m.ref,id:m.id,error:String(e.message).slice(0,180)}}));
+  }
+  else if (m.type === 'panel_preview' && typeof m.ref === 'string' && /^[a-f0-9]{8}$/.test(m.ref)) {
+    void helpers?.builder.panelPreview(m.ref).then(preview => send({type:'panel',msg:{kind:'builder_preview',preview}})).catch(e => panelNote(String(e?.message ?? e).slice(0,180),true));
+  }
   else if (m.type === 'dropped') { const line = MAC && config.onboarded ? helpers?.dropped(m.paths) : null; if (line) { logLine('dropped', { n: m.paths.length }); if (!(panelOpen && panelNote(line))) say(line, 'happy'); } } // files he let go over Jarvis (dropshelf.mjs)
   else if (m.type === 'hands_mouse') { if (handsMac) handMac.mouse(m); } // his own hand, from the panel page only
   else if (m.type === 'hands_do') { if (handsOn) void handMac.do(m.id); }
   else if (m.type === 'panel_choose') { const q = asksNow().find((x) => x.id === m.id); if (handsOn && q?.choices.includes(m.value)) { logLine('hands_choose', { yes: m.value === q.choices[0] }); chooseAsk(m.id, m.value); panel(); } } // hand mode: a held pinch on one of the question's own buttons
   else if (m.type === 'chat_watch') { chatWatch = m.on === true; panel(); }
+  else if (m.type === 'camera_preview_closed') { if(handsOn) handMode(false); }
   else if (m.type === 'camera_toggle') { speakCam.manual(); camera.set(typeof m.on === 'boolean' ? m.on : !camera.on); }
   else if (m.type === 'dash') onDash(m);
   else if (m.type === 'camera_speak_toggle') {

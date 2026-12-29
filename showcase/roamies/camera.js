@@ -66,7 +66,7 @@
     pvTag = document.createElement('span'); pvTag.className = 'pv-tag'; pvTag.textContent = 'only you see this';
     pvX = document.createElement('button'); pvX.type = 'button'; pvX.className = 'pv-x'; pvX.textContent = '×';
     pvX.title = 'Hide the preview (the camera stays on)'; pvX.setAttribute('aria-label', 'Hide the camera preview');
-    pvX.addEventListener('click', () => { pvHidden = true; paintPreview(); });
+    pvX.addEventListener('click', () => { pvHidden = true; paintPreview(); send({type:'camera_preview_closed'}); });
     const dot = document.createElement('i'); dot.className = 'pv-live'; dot.setAttribute('aria-hidden', 'true');
     pv.append(pvVideo, dot, pvTag, pvX);
     document.body.appendChild(pv);

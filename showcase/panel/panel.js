@@ -455,6 +455,7 @@
         el('h3',{textContent:m.preview.title}),el('p',{textContent:m.preview.intro}),
         el('ol',{},m.preview.items.map(t=>el('li',{textContent:t}))))]:[]),
       ...(Object.hasOwn(localOpens,m.open)||/^(?:result|build)-[a-f0-9]{8}$/.test(m.open) ? [el('button',{type:'button',className:'px btn','aria-label':localOpens[m.open]||(m.open.startsWith('result-')?'Open result':'Open build'),textContent:'Open',on:{click:()=>{
+        if (/^build-[a-f0-9]{8}$/.test(m.open)) return send({type:'panel_preview',ref:m.open.slice(6)});
         if (chatInput.value.trim() || pending || state.busy) return chatInput.focus();
         chatInput.value=localOpens[m.open]||m.open.replace(/^(build|result)-/,'Open $1 ');submitChat();
       }}})] : [])))
@@ -1737,6 +1738,18 @@
     }
   }, true);
 
+  let buildFrame=null, buildRef=null;
+  function showBuildPreview(p) {
+    if (!p?.html || p.html.length>2000000) return;
+    document.getElementById('builder-view')?.remove();
+    buildRef=p.ref; const frame=buildFrame=el('iframe',{title:p.title,sandbox:'allow-scripts allow-forms allow-modals',srcdoc:p.html});
+    const box=el('section',{id:'builder-view',role:'dialog','aria-label':p.title},
+      el('header',{},el('strong',{textContent:p.title}),btn('Close preview',()=>{box.remove();buildFrame=null;buildRef=null;})),frame);
+    document.body.append(box);
+  }
+  addEventListener('message',e=>{const m=e.data;if(!buildFrame||e.source!==buildFrame.contentWindow||!m?.jarvis||!Number.isSafeInteger(m.i)||!['load','save'].includes(m.k)||!buildRef)return;
+    send({type:'panel_preview_data',ref:buildRef,id:m.i,action:m.k,value:m.v});
+  });
   window.__panel = (m) => {
     window.HandMode?.receive(m);
     if (m.kind === 'state') {
@@ -1746,6 +1759,8 @@
       if(!state.standby){render(null, first);resumeAvatar();} if (!CARD) window.Rise?.state(state);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }
+    else if (m.kind === 'builder_preview') showBuildPreview(m.preview);
+    else if (m.kind === 'builder_data' && m.ref===buildRef) buildFrame?.contentWindow.postMessage({jarvis:1,i:m.id,v:m.value,no:m.error},'*');
     else if (m.kind === 'asked') asked(m.id, m.error);
     else if (m.kind === 'note') note(m.text, m.bad, m.copy);
     else if (m.kind === 'close') hide(); // "close the dashboard"
