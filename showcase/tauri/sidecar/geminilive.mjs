@@ -21,6 +21,9 @@
 
 import { TurnGuard } from './turnguard.mjs';
 import { setTurnWords } from './turnctx.mjs';
+import { createTaskNarration } from './conversation.mjs';
+import { stockRefusal, pendingStockOpening } from './refusal.mjs';
+import { statusFor } from './statusline.mjs';
 import dns from 'node:dns/promises';
 import { isRetryWords, lookupIntent, normText as normWords, textFromThisTurn, unknownDo } from './actions.mjs';
 
@@ -280,8 +283,9 @@ export class GeminiLive {
    */
   constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', langs = null, tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
-    modelPrefix = 'models/', connectMs = CONNECT_MS, connectBudgetMs = connectMs + 3000, probe = null, canReuseShot = null, silenceMs = SILENCE_MS, toolSilenceMs = TOOL_SILENCE_MS, firstResponseMs = FIRST_RESPONSE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 } }) {
+    modelPrefix = 'models/', connectMs = CONNECT_MS, connectBudgetMs = connectMs + 3000, probe = null, canReuseShot = null, silenceMs = SILENCE_MS, toolSilenceMs = TOOL_SILENCE_MS, firstResponseMs = FIRST_RESPONSE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 }, narrate = null, canNarrate = () => true }) {
     Object.assign(this, { langs, tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, connectBudgetMs, probe, canReuseShot, silenceMs, toolSilenceMs, firstResponseMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
+    Object.assign(this, { narrate, canNarrate });
     this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = ''; // failedTyped: [{ k, at }]
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
     this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false; this.sentAt = 0; this.act = false; this.cutAt = 0; this.takeWs = null; this.shotTurn = null;
@@ -582,7 +586,7 @@ export class GeminiLive {
    */
   // local(words): asked once, as his spoken words are known and the model starts to answer. When the app has a shortcut of its own for them it runs it and
   // returns { say } (or { quiet: true }): the model's own answer is dropped and it says that line instead, so one request never gets two answers in two voices.
-  async *turn(text, { signal, runTool = null, audio = false, note = '', images = [], local = null, handoff = false } = {}) {
+  async *turn(text, { signal, runTool = null, audio = false, note = '', images = [], local = null, handoff = false, commentary = true } = {}) {
     // handoff: somebody else finishes what he promised and did not do (finisher.mjs), so a broken promise is reported to them instead of being read out.
     const unkept = (kind, text) => (handoff ? { type: 'unkept', kind, text } : { type: 'text', aside: true, text });
     clearTimeout(this.idle);
@@ -596,6 +600,12 @@ export class GeminiLive {
     const news = !audio && /\(System, not /.test(String(text ?? '').slice(0, 160)); // agents' news: "I have saved the report" is about their work, not a false claim of his own
     for (let attempt = 0; ; attempt++) {
       let earlyAudio=[],earlyText='';
+      let taskVoice = null, opening = true, openingAudio = [], openingText = '', stockRetries = 0;
+      const releaseOpening = function* () {
+        for (const a of openingAudio) yield { type: 'audio', pcm: a.pcm, rate: a.rate };
+        openingAudio = []; opening = true; // pair every following audio segment with its transcript too
+        if (openingText) { transcript += openingText; yield { type: 'text', text: openingText }; openingText = ''; }
+      };
       let got = false, transcript = '', modelText = '', heard = '', held = '', retry = false;
       const calls = new Map(); // id → { ctl, name, started, group }
       const called = new Set(); // names of the tools called this turn
@@ -650,6 +660,7 @@ export class GeminiLive {
         if (effectTool(c.name)) tailStart = held.length + transcript.length + modelText.length + 2; // a promise said before this tool is not unkept
         if (SHOT_TOOLS.has(c.name)) self.shotTurn = shotToken; // a screen take is on: no camera frames until the turn is over
         yield { type: 'tool_start', id: c.id, name: c.name, args: c.args ?? {} };
+        taskVoice?.start(c.id, statusFor(c.name, {}));
         entry.typed = typedTextsOf(c.name, c.args);
         if (c.name === 'open' && c.args?.target) openedTargets.push(String(c.args.target));
         if (c.name === 'type_in_window' || (c.name === 'act_in_app' && (c.args?.steps ?? []).some((st) => ['search', 'fill', 'type', 'paste', 'choose'].includes(st?.do)))) searched = true;
@@ -689,6 +700,9 @@ export class GeminiLive {
         if (this.warming) await this.warming; // the line is just being opened: one connection, not two
         if (!this.open && !onTake) await this.connect(signal);
         const inbox = this.inbox; let seed = null; // his first words after a replayed history: said once more, the other way, if they get no answer
+        if (commentary && this.narrate) taskVoice = createTaskNarration({ signal, allowed: this.canNarrate, log: this.log,
+          speak: (facts, s) => this.narrate(facts, s, { model: this.model, voice: this.voice }),
+          emit: (r) => inbox.push({ t: 'taskProgress', ...r }) });
         if (!audio) {
           inbox.dropStale(); // a late end or audio chunk of the last turn would otherwise answer (or end) this one
           await this.pushFrame(); // the model sees the camera as it is now, before the question
@@ -748,16 +762,37 @@ export class GeminiLive {
             }
           }
           if (awaitCont && (it.t === 'audio' || it.t === 'text' || it.t === 'modelText' || it.t === 'toolCall')) awaitCont = false; // the model went on after the tool result
-          if (it.t === 'audio') { got = true; first();
+          if (it.t === 'taskProgress') {
+            if (!calls.size || signal?.aborted) continue;
+            // A complete short utterance joins the SAME playback stream. It cannot interrupt a sentence.
+            for (const a of it.audio) yield { type: 'audio', pcm: a.pcm, rate: a.rate };
+            const line = `\n${it.text}\n`; transcript += line;
+            yield { type: 'text', text: line, aside: true };
+            continue;
+          }
+          if (it.t === 'audio') { got = true; first(); taskVoice?.output();
+            if (opening) { if (openingAudio.reduce((n,a)=>n+a.pcm.length,0) < 2000000) openingAudio.push(it); continue; }
             if(audio&&!heard.trim()&&!called.size){if(earlyAudio.reduce((n,x)=>n+x.pcm.length,0)<2000000)earlyAudio.push(it);}
             else if (!holding()) {for(const a of earlyAudio)yield {type:'audio',pcm:a.pcm,rate:a.rate};earlyAudio=[];yield { type: 'audio', pcm: it.pcm, rate: it.rate };}
             else earlyAudio=[];
           }
-          else if (it.t === 'text') { got = true; first(); if(audio&&!heard.trim()&&!called.size)earlyText+=it.text;else if (holding()) held += it.text; else { transcript += it.text; yield { type: 'text', text: it.text }; } }
+          else if (it.t === 'text') { got = true; first();
+            if (opening) {
+              openingText += it.text;
+              if (stockRefusal(openingText) || pendingStockOpening(openingText)) continue;
+              if (audio && !heard.trim() && !called.size) continue;
+              if (holding()) { held += openingText; openingText = ''; openingAudio = []; opening = false; }
+              else yield* releaseOpening();
+            } else if(audio&&!heard.trim()&&!called.size)earlyText+=it.text;else if (holding()) held += it.text; else { transcript += it.text; yield { type: 'text', text: it.text }; }
+          }
           else if (it.t === 'modelText') { if (holding()) held += it.text; else modelText += it.text; } // only used when there's no transcript
           else if (it.t === 'heard') {
             heard += it.text; yield { type: 'heard', text: it.text };
             if(heard.trim()){
+              if (opening && openingText && !stockRefusal(openingText) && !pendingStockOpening(openingText)) {
+                if (holding()) { held += openingText; openingText=''; openingAudio=[]; opening=false; }
+                else yield* releaseOpening();
+              }
               if(!holding()){
                 for(const a of earlyAudio)yield {type:'audio',pcm:a.pcm,rate:a.rate};
                 if(earlyText){transcript+=earlyText;yield {type:'text',text:earlyText};}
@@ -767,6 +802,8 @@ export class GeminiLive {
           }
           else if (it.t === 'toolCall') {
             got = true; first();
+            if (opening && !stockRefusal(openingText) && !holding()) yield* releaseOpening();
+            else { held += openingText; openingText = ''; openingAudio = []; opening = false; }
             const group = { n: it.calls.length, done: [], held: [], shots: it.calls.filter((c) => SHOT_TOOLS.has(c.name)).length, shotsDone: 0 };
             for (const c of it.calls) {
               const ctl = new AbortController();
@@ -779,6 +816,7 @@ export class GeminiLive {
             for (const id of it.ids) {
               const c = calls.get(id); if (!c) continue;
               c.ctl.abort(); markFailed(c); calls.delete(id); c.group.n--; c.group.held = c.group.held.filter((h) => h.id !== id);
+              taskVoice?.end(id, true);
               if (SHOT_TOOLS.has(c.name)) c.group.shots--;
               yield { type: 'tool_end', id, name: c.name, isError: true, result: 'Cancelled.', ms: Date.now() - c.started };
               yield* settle(c.group, inbox); // what waited for it goes now, and the others' results are sent if it was the last one out
@@ -787,6 +825,8 @@ export class GeminiLive {
             const c = calls.get(it.id);
             if (!c) continue; // cancelled meanwhile: the answer isn't sent
             calls.delete(it.id);
+            taskVoice?.end(it.id, !!it.r?.isError);
+            opening = true; openingAudio = []; openingText = '';
             if (!c.blocked) tguard?.record({ name: c.name, args: c.args }, it.r);
             it.r = this.tagShot(it.r, c.name);
             if (SHOT_TOOLS.has(c.name)) shotRan = true;
@@ -820,6 +860,20 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
             if (it.interrupted) { diag.interrupted = true; diag.ended = 'interrupted'; for (const c of calls.values()) { c.ctl.abort(); markFailed(c); } calls.clear(); { const tail0 = `${held} ${transcript} ${modelText}`.slice(tailStart); if (promisesAction(tail0, { scheduled: [...called].some((n) => SCHEDULING_TOOLS.has(n)) })) { this.carry = tail0.trim().slice(-160); this.carryAt = Date.now(); } } if (!this.micOn && promiseNote(`${held} ${transcript} ${modelText}`)) { diag.interrupted = false; diag.ended = 'abort'; continue; } if (!got && !modelText && !called.size && !signal?.aborted) throw liveError('Gemini Live had no answer, try again.', { kind: 'empty', got }); yield { type: 'interrupted' }; break; }
             if (calls.size) continue; // not over while a tool is still running
             if (awaitCont) { this.log('live_guard', { kind: 'end_before_continuation' }); continue; } // a turnComplete of the tool-call segment, raced by a fast tool: the answer after the result is still coming (the silence fallback is the backstop)
+            if (opening && stockRefusal(openingText)) {
+              openingAudio = []; openingText = '';
+              if (!stockRetries++) {
+                this.log('live_guard', { kind: 'stock_opening' });
+                sendNote('[Jarvis system note: answer the actual request using only the current evidence and available capabilities. Drop the generic language-model disclaimer. If access or a safe capability is missing, explain that specific limitation honestly. Preserve every safety refusal and approval requirement. Do not repeat any action or invent a result.]');
+                continue;
+              }
+              yield { type: 'text', text: 'The voice service could not produce a useful answer. Your task has not been retried.' };
+              diag.ended = 'end'; break;
+            }
+            if (opening) {
+              if (holding()) { held += openingText; openingText=''; openingAudio=[]; opening=false; }
+              else yield* releaseOpening();
+            }
             if (!got && !modelText && Date.now() - this.sentAt < this.staleEndMs) continue; // empty and too early to be this turn's: a leftover
             if (guard && !localDone && !signal?.aborted) {
               const said = `${held} ${transcript} ${modelText}`, intent = asked();
@@ -935,6 +989,7 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
         const msg = e.live ? e.message : "Couldn't reach Gemini Live. Check your internet and try again.";
         throw liveError(this.scrub(msg), { kind: e.kind ?? 'error', got });
       } finally {
+        taskVoice?.stop();
         this.turning = false; if (this.shotTurn === shotToken) this.shotTurn = null;
         for (const c of calls.values()) c.ctl.abort();
         if (this.goAway && this.ws) this.rotateSoon();
@@ -967,7 +1022,7 @@ export function createLiveChat(opts) {
 
 /** The playback side: the overlay's own { kind: 'speech' } messages (as the speaker sends them). Has the same shape as a
  * spoken reply's voice (id, say, beat, end, abort), so the request code can treat them alike. */
-export function livePlayback({ emit, stop, id, muted = false, sink = null }) {
+export function livePlayback({ emit, stop, id, muted = false, sink = null, append = false }) {
   // muted (text-only): the audio is still requested (native-audio Live models answer only in audio) but dropped here:
   // nothing is sent to the overlay, so it has no speech to wait for (no id) and the transcript is the reply. sink: a call from his phone gets it instead.
   if (muted || sink) return { id: null, say() {}, beat() { return false; }, get heard() { return false; }, pcm(buf, rate = LIVE_RATE) { if (buf?.length) sink?.(buf, rate); }, end() {}, abort() {}, muted: true };
@@ -979,11 +1034,11 @@ export function livePlayback({ emit, stop, id, muted = false, sink = null }) {
     pcm(buf, rate = LIVE_RATE) {
       if (done || !buf?.length) return;
       heard = true;
-      emit({ kind: 'speech', id, rate, pcm: Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength & ~1).toString('base64') });
+      emit({ kind: 'speech', id, rate, pcm: Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength & ~1).toString('base64'), ...(append ? {append:true} : {}) });
     },
-    exact(text){if(done||!text)return;emit({kind:'speech',id:id+'-result',local:String(text)});},
+    exact(text){if(done||!text)return;emit({kind:'speech',id:id+'-result',local:String(text),append:true});},
     fallback(text) {if(done||heard||!text)return false;heard=true;emit({kind:'speech',id,local:String(text)});return true;},
-    end() { if (done) return; done = true; emit({ kind: 'speech', id, end: true }); },
+    end() { if (done) return; done = true; emit({ kind: 'speech', id, end: true, ...(append ? {append:true} : {}) }); },
     abort() { if (done) return; done = true; stop?.(); },
   };
 }
@@ -992,7 +1047,7 @@ export function livePlayback({ emit, stop, id, muted = false, sink = null }) {
  * model. Audio goes to `player` as it arrives; an interruption (the owner talked over it) stops it. `runTool` runs the tools. */
 export async function* liveEvents(session, text, { player, signal, runTool, audio = false, note = '', images = [], local = null, handoff = false } = {}) {
   try {
-    for await (const ev of session.turn(text, { signal, runTool, audio, note, images, local, handoff })) {
+    for await (const ev of session.turn(text, { signal, runTool, audio, note, images, local, handoff, commentary: !player?.muted })) {
       if (ev.type === 'unkept') { yield { type: 'live_unkept', kind: ev.kind, text: ev.text }; continue; }
       if (ev.type === 'audio') player?.pcm(ev.pcm, ev.rate);
       else if (ev.type === 'interrupted') player?.abort();

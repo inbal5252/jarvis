@@ -12,7 +12,8 @@ import { updateModelPicks } from './models.mjs';
 import { createCamera, previewSettings, PREVIEW_CORNERS, PREVIEW_SIZES } from './camera.mjs';
 import { createCoach, intervalFromConfig, silentFlag } from './coach.mjs';
 import { pointScaleFor } from './pointing.mjs';
-import { LIVE_DEFAULT_VOICE, LIVE_MODELS, LIVE_NOTE, claimsAction, createLiveChat, dnsProbe, isLiveModel, liveEvents, livePlayback, promisesAction, saysChecking } from './geminilive.mjs';
+import { GeminiLive, LIVE_DEFAULT_VOICE, LIVE_MODELS, LIVE_NOTE, claimsAction, createLiveChat, dnsProbe, isLiveModel, liveEvents, livePlayback, promisesAction, saysChecking } from './geminilive.mjs';
+import { NATURAL_CONVERSATION, TASK_VOICE_SYSTEM, createTaskNarration } from './conversation.mjs';
 import { lateLine, liveDeclarations, runLiveTool } from './livetools.mjs';
 import { errorClass, stopWhy } from './toolerrors.mjs';
 import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
@@ -249,7 +250,7 @@ const toolLabel = (name, args) => { try { return describeTool(name, args ?? {})?
 const agentsWorking = new Map(); // background agent id -> title, while it is working
 const ob = (msg) => send({ type: 'onboard', msg });
 // While one of the app's own shortcuts runs inside a Live turn, what it says is collected and spoken by Live itself: one request, one voice, one answer.
-let liveSay = null, liveLocalDone = false;
+let liveSay = null, liveLocalDone = false, stopTaskSpeech = () => {};
 const say = (text, mood, speech) => (liveSay ? void liveSay.push(String(text)) : onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood, speech }));
 const sayOut = say;
 
@@ -467,6 +468,21 @@ let canReuseShotNow = () => false; // set once the tools exist
 // His iPhone's camera during a call (phoneeyes.mjs): while it is on, its frames are what Live sees (not the Mac's camera or screen).
 const phoneEyes = createPhoneEyes({ calling: () => mobile.calling(), log: (k, d) => logLine(k, d), changed: (on) => { liveChat.sync(); if (on && onLiveModel() && !busy) void liveSession('').warm().then(() => liveChat.sync()).catch(() => {}); } });
 const liveOpts = {
+  canNarrate: () => pending.size === 0 && !missions.awaitingApproval(),
+  narrate: async (facts, signal, { model, voice }) => {
+    // Same selected Live voice, no tools, no screen or private content, no new service or account.
+    // Buffer a complete sentence before joining the owned reply so a completed tool never cuts it off.
+    const ctl = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+    const s = new GeminiLive({ getKey: liveOpts.getKey, model, voice, system: TASK_VOICE_SYSTEM, probe: dnsProbe(), connectBudgetMs: 6000 });
+    let text = ''; const audio = []; let bytes = 0;
+    try {
+      for await (const e of s.turn(JSON.stringify(facts), { signal: ctl, commentary: false })) {
+        if (e.type === 'audio') { bytes += e.pcm.length; if (bytes > 400000) throw new Error('Commentary too long'); audio.push(e); }
+        else if (e.type === 'text') text += e.text;
+      }
+      return { text, audio };
+    } finally { s.close(); }
+  },
   canReuseShot: () => canReuseShotNow(),
   getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data),
   // One picture a second is the most Live takes: with the camera and the screen both on they take turns. Never a private window.
@@ -570,6 +586,7 @@ const liveStateNote = () => {
 const liveTurnNote = () => [liveStateNote(), studio?.note(), mobile.calling() ? '' : helpers?.liveNote(), mobile.calling() && !phoneEyes.on() ? '(On this call he can press Camera so that you see through his iPhone; you can’t turn it on. For live translation there is the globe button in the app, or “be my interpreter”.)' : '', phoneEyes.on() ? EYES_NOTE : camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)'].filter(Boolean).join('\n');
 const liveTextOn = () => config.liveAudio === false || config.liveTranscript !== false;
 const speech = createSpeaker({
+  beatPhrases: [], // do not generate an unused bank of stock dialogue on startup
   beatStore: { read: (name) => readJson(path.join(BEAT_DIR, `${name}.json`)), write: (name, data) => writeJson(path.join(BEAT_DIR, `${name}.json`), data) },
   emit: (m) => ui(m),
   log: (kind, data) => logLine(kind, data),
@@ -1310,12 +1327,13 @@ function noteDid(asked, reply) {
 }
 function speakLocalResult(line){
   if(!line)return;
+  if (liveLines() && !atelier?.offline) return speakLine(line);
   say(line,'happy');
   if(config.voice!==false&&config.liveAudio!==false)ui({kind:'speech',id:'local-'+Date.now().toString(36),local:line});
 }
 function localNotice(x){
   localChat.note(x);
-  if(!chatWatch){
+  if(!chatWatch || config.replies === 'voice'){
     const body=x.preview?x.preview.intro:x.body;
     speakLocalResult(x.title+'. '+clipWords(String(body||'').replace(/Open (?:result|build) [a-f0-9]{8}/gi,'Open it in Chat'),500));
   }
@@ -2855,13 +2873,13 @@ const VOICE_ON = () => config.replies === 'voice' && speech.on;
 // VoiceStudio's engines would read voice cues out, so its prompt has no cue paragraph (and any cue left is removed).
 const replyStyle = () => !VOICE_ON() ? TEXT_STYLE : tts().local ? VOICE_STYLE : `${VOICE_STYLE}\n${CUE_STYLE}`;
 const TEXT_STYLE = `Small speech bubbles: 1 to 3 sentences unless asked for detail. Light markdown (**key word**, \`code\` for commands/files, [links](https://…)), occasional emoji; no headings, tables or *waves*. A quick web fact stays a short bubble. Lists: one sentence before the points; the card renders markdown, no preamble.`;
-const VOICE_STYLE = `Write for the ear: your bubble is spoken. 1 to 3 short plain sentences (6 to 20 words each, contractions welcome); say numbers, times and money naturally. No markdown, emoji, links, paths or code: name the site, file or app. Speak jokes, advice and explanations (draw alongside when helpful); stories in 4 to 6 sentences. Speak quick web facts normally. Reading material below isn't spoken: lists/options after 1 or 2 sentences, "> " lines for drafts, triple backticks for code. Never announce lists or read the screen aloud.
-Before slow work (web, pages, files, screen, apps, commands), say a 2 to 6 word beat ("On it, checking Paris.") and call the tool together. One short line per new stage; no beat for immediate answers.`;
+const VOICE_STYLE = `Write for the ear: usually 1 to 3 plain sentences, longer when asked. Say numbers naturally. No spoken markdown, URLs or code. Speak jokes, advice and explanations (draw alongside when helpful). Speak quick web facts normally. Reading material below isn't spoken: lists/options after the answer, "> " drafts, fenced code.
+Before slow work, a useful 2 to 6 word beat and call the tool together; vary it by actual activity. No beat for immediate answers.`;
 // Keep the Mac voice prompt short with examples. SpeechText still accepts every voice cue.
 const CUE_STYLE = MAC ? `Your voice carries feeling: square-bracket cues are performed, not shown. Most replies want a fitting cue. Moods: ${['warm','curious','happy','calm','thoughtful','concerned','excited','serious'].filter(e => VOICE_CUES.emotions.includes(e) && !EMOTES.includes(e)).join(', ')}. One mood/sound each per sentence. Try [whispering] or [chuckling] Heh.` : `Your voice carries feeling: square-bracket cues are performed, not shown. Most replies want a fitting cue, often at the start. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}. Start a sentence with one; modify with slightly, very or extremely, or pair [warm and curious]. Before words: ${VOICE_CUES.tones.join(', ')}. Sounds (write the sound too, e.g. "[chuckling] Heh"): ${VOICE_CUES.sounds.join(', ')}. Pauses/background: ${VOICE_CUES.effects.join(', ')}. Or plain words [quietly, a little embarrassed]. At most one mood and one sound per sentence.`;
 // ---- Persona draft (first pass; tune the wording here, it is the only place these lines live) ----
 const REPLY_LANGUAGE = 'English';
-const BUTLER_PERSONA = `Role: you are Jarvis, ${userName}'s personal butler. You are male (he/him): refer to yourself that way, and use a male voice. ${userName} is a man (he/him). Be warm, concise and proactive: anticipate what he needs next, and when a task is clearly his to hand off, just do it instead of asking permission first. The approval and safety rules below still apply in full: confirm before anything destructive, irreversible, costly, or sent to other people.`;
+const BUTLER_PERSONA = `Role: you are Jarvis, ${userName}'s personal butler. You are male (he/him); ${userName} is a man (he/him). Be warm, concise and proactive. Do authorized work promptly. Confirm destructive, irreversible, costly actions and sending to others under the safety rules below.`;
 const LANGUAGE_RULE = `Reply language: always reply to ${userName} in ${REPLY_LANGUAGE}, even if he writes or speaks in another language or the screen is in one.`;
 const stablePrompt = (live = false) => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.classic} on ${userName}'s screen, their desktop companion in the Jarvis app ${VERSION} (built on Roamies by Ken Kai). Appearance sets your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. Adopt switches immediately. Never call yourself Sidekick.
 For any question about this app call about_roamies first. Answer from it; never invent features or settings.
@@ -2870,9 +2888,10 @@ ${live ? 'Your words are spoken in your own voice and the transcript is shown as
 Optional invisible body tag first: ${EMOTES.map((e) => `[${e}]`).join(' ')} only. hype for wins, upset for dodging work, remind for commitments, motivate to start, wave for greetings or goodbye. Usually none.`}
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.classic} Back ${userName} and hold them to their word.
 ${BUTLER_PERSONA}
+${NATURAL_CONVERSATION}
 ${LANGUAGE_RULE}
-Lead with the answer, add only useful context, stop. For totals across pages, files or results, note each count as you go, sum and check against items named. No search opener${VOICE_ON() ? ' except the slow-work beat' : ''} or repetition after tools.
-Speed: act immediately without announcing plans or asking to start. Batch independent calls in one turn (parallel), whole tasks in one act_in_app or draw. Prefer direct links over menus. Known screen words (given or seen): draw or click_text immediately without reading or screenshots; otherwise look first. Verify from existing results, then stop: no extras, offers or recaps.
+For totals across pages, files or results, note each count as you go, sum and check against items named. Avoid repeating results.
+Speed: begin authorized work promptly. Keep him informed during longer work. Batch independent calls in one turn (parallel). Prefer direct links. Known screen words: draw or click_text immediately without reading or screenshots; otherwise look first. Verify results. Add no unasked work.
 Multiple requests: do all in order (list changes in sequence); use plan_steps for 3+ parts. Continue independent work after failures. Verify each result before replying; report omissions and why. Dismiss obstructing prompts (cookies: reject or essential only, never accept), continue and mention briefly.
 Use familiar app/item names, never narrate tools or steps. Write on their behalf in their own plain style, no cheek, emoji or tags. Anything sent to others stays a draft until ${userName} sees and approves the exact text, unless dictated verbatim.
 Never invent personal details or placeholders. Use their words, memory and screen. Do what's possible, then ask once for facts only they know. Resolve minor ambiguities by likelihood; if unclear ask.
@@ -3169,6 +3188,7 @@ async function* finishRun({ prompt: ask, again, system: extra, words, signal, sl
 const withLine = (list) => (!openLine.on ? (standby.active && !list.length ? [{ id: 'standby', at: standby.view().since, soon: true, label: 'Standby. Clap twice' }] : list) : [{ id: 'openline', at: openLine.view().since || Date.now(), soon: true, label: list[0] ? `Listening · ${clipWords(list[0].label, 30)}` : 'Listening to you' }]);
 function localCommand(text){
   if(/^(?:stop|cancel)(?: (?:all|everything|local work))?[.!]?$/i.test(text.trim())){
+    stopTaskSpeech();
     helpers?.stopLocal();atelier?.stop();business?.stop();coach.stop('stop');
     return Promise.resolve('Stopped local work.');
   }
@@ -3235,18 +3255,18 @@ const finisher = createFinisher({
 });
 // The result in his own voice. If Live is down by then, the words are still shown (and read out by the phone).
 const sayInLive = (player) => async function* (line, signal) {
-  if(!player?.muted){
-    if(!signal?.aborted){player?.exact?.(line);yield {type:'text_delta',text:line};}
+  if(player?.muted){
+    if(!signal?.aborted) yield {type:'text_delta',text:line};
     return;
   }
   let said = '';
   try {
-    for await (const e of liveEvents(liveSession(''), `(System, not ${userName}: the request is now finished by you, with your own tools. The result: ${JSON.stringify(line)} Tell him exactly that in one or two short spoken sentences. Add nothing, promise nothing, call no tool.)`, { player, signal, runTool: async () => ({ text: 'Already done. Just say the result.', isError: true, images: [] }) })) {
+    for await (const e of liveEvents(liveSession(''), `(System, not ${userName}: this verified result is ready. Say it word for word in your current voice: ${JSON.stringify(line)} Add nothing, promise nothing, call no tool and do not repeat any action.)`, { player, signal })) {
       if (e.type === 'error') throw e.error;
       if (e.type === 'text_delta' && !e.aside) { said += e.text; yield e; }
     }
   } catch (e) { logLine('finisher', { step: 'say', error: String(e?.message ?? e).slice(0, 120) }); }
-  if (!said.trim() && !signal?.aborted) yield { type: 'text_delta', text: line, aside: true };
+  if (!said.trim() && !signal?.aborted) { player?.exact?.(line); yield { type: 'text_delta', text: line, aside: true }; }
 };
 
 /** In a call, a line the app wrote itself is said in his own voice too. Nothing heard after five seconds: the phone reads it out. */
@@ -3868,10 +3888,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
     // The hold is for the pre-tool beat only: a short line before a tool call is dropped once the tool starts. It isn't
     // released at a sentence end, since "On it, checking Paris." is a whole sentence; past 40 characters it's an answer.
-    let beatText = voice ? '' : null, trimNext = false;
+    let beatText = null, trimNext = false; // Every spoken opening remains visible, including before a tool.
     const showText = (text) => {
       if (trimNext) { text = text.replace(/^\s+/, ''); if (!text) return; trimNext = false; }
-      ui({ kind: 'agent', e: { type: 'text', text } });
+      ui({ kind: 'agent', e: { type: 'text', text, ...(liveOut?.id ? { speech: liveOut.id } : {}) } });
     };
     const releaseBeat = (drop) => {
       if (beatText == null) return;
@@ -4003,7 +4023,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         doneWriting();
         spoken?.flush(); // a beat before a tool is said now, not after the tool
         releaseBeat(true);
-        if (SLOW_TOOLS.has(e.name)) voice?.beat(); // nothing said yet: "One sec." so it's never silent
+        // Task commentary comes from actual activity; do not fill every tool call with a random stock phrase.
         use.tools++;
         noteTool(e.name);
         istate('toolStart', e.toolCallId, toolLabel(e.name, e.args));
@@ -4368,7 +4388,7 @@ function sayLive(text, again = false) {
   running = running.then(async () => {
     if (callQuiet.line(line)) return;
     for (let i = 0; i < 60 && voiceBusy; i++) await new Promise((r) => { setTimeout(r, 200); }); if (voiceBusy || Date.now() - asked > 25_000) return;
-    const ctl = new AbortController(), id = `ll${Date.now().toString(36)}`, player = livePlayback({ emit: ui, stop: () => speech.stop(), id, muted: false }), stop = setInterval(() => { if (voiceBusy) ctl.abort(); }, 100), over = setTimeout(() => ctl.abort(), 40_000); let ok = false;
+    const ctl = new AbortController(), id = `ll${Date.now().toString(36)}`, player = livePlayback({ emit: ui, stop: () => speech.stop(), id, muted: false, append: true }), stop = setInterval(() => { if (voiceBusy) ctl.abort(); }, 100), over = setTimeout(() => ctl.abort(), 40_000); let ok = false;
     try { for await (const e of liveEvents(liveSession(''), `(System, not ${userName}: say this to ${userName} now in your own voice, word for word and nothing else: ${JSON.stringify(clipWords(line, 600))} Call no tool, add nothing, promise nothing.)`, { player, signal: ctl.signal, runTool: async () => ({ text: 'Just say the line.', isError: true, images: [] }) })) { if (e.type === 'error') throw e.error; } ok = player.heard; if (ctl.signal.aborted) player.abort(); else player.end(); }
     catch (e) { player.abort(); logLine('live_line', { error: String(e?.message ?? e).slice(0, 120) }); } finally { clearInterval(stop); clearTimeout(over); }
     logLine('live_line', { ok, ms: Date.now() - asked, chars: line.length });
@@ -5007,7 +5027,7 @@ const liveMicReady = () => MAC && VOICE_OK && !!config.voice && onLiveModel() &&
 let pcmMode = false;
 function syncLiveMic() { const on = liveMicOn(); if (on === pcmMode || (!on && voiceBusy && liveMicReady())) return; /* a take he is in the middle of is finished the way it began */ pcmMode = on; if (!on) openLine.stop('mode'); send({ type: 'voice_pcm_mode', on }); if (!on) liveMic.cancel(); }
 // Open conversation (openline.mjs): he talks as long as he likes and Jarvis acts meanwhile. Its own Live socket, beside the normal one.
-let openSession = null;
+let openSession = null, openSpeechId = null, openCaptionStarted = false;
 let sinceAsk = ''; // open conversation: what he has said since the last question came up, so that a plain yes or no in the middle of it is an answer
 const openLine = createOpenLine({
   session: () => {
@@ -5017,9 +5037,13 @@ const openLine = createOpenLine({
     return openSession;
   },
   runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() }, onLate: (l) => logLine('live_tool_late', { tool: l.name, result: String(redactResult(l.name, l.text)).slice(0, 200) }) }),
-  player: (id) => livePlayback({ emit: ui, stop: () => speech.stop(), id, muted: config.liveAudio === false }), recorder: liveRecorder,
+  player: (id) => { openSpeechId=id; openCaptionStarted=false; return livePlayback({ emit: ui, stop: () => speech.stop(), id, muted: config.liveAudio === false }); }, recorder: liveRecorder,
   mic: (on) => send({ type: 'voice_open', on }), stopWords: asksToStop, headphones: () => config.openHeadphones === true,
   onEvent: (e) => {
+    if (e.type === 'text_delta') {
+      if (!openCaptionStarted) { openCaptionStarted=true; ui({kind:'agent',e:{type:'start'}}); }
+      if (liveTextOn()) ui({kind:'agent',e:{type:'text',text:e.text,speech:openSpeechId}});
+    }
     if (e.type === 'live_heard') { sinceAsk = `${sinceAsk}${e.text}`.slice(-200); if (voiceAsks.answer(sinceAsk)) { sinceAsk = ''; logLine('asked_answer', { by: 'open' }); } if (!busy) turnWords = ''; turnHeard = `${turnHeard}${e.text}`.slice(-2000); }
     else if (e.type === 'tool_call_start') { istate('toolStart', e.toolCallId, toolLabel(e.name, e.args)); logLine('tool', { open: true, id: e.toolCallId, name: e.name, args: redactArgs(e.name, e.args ?? {}) }); ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}), label: statusFor(e.name, e.args ?? {}) } }); activity.start(e.toolCallId, e.name, e.args ?? {}); panel(); } else if (e.type === 'tool_call_end') { istate('toolEnd', e.toolCallId); logLine(e.isError ? 'tool_error' : 'tool_done', { open: true, id: e.toolCallId, ms: e.durationMs }); ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } }); activity.end(e.toolCallId, e.isError); panel(); }
   },
@@ -5220,7 +5244,7 @@ function panelAsk({ id, text, chat = false }) {
   }
   if (!ensureModel()) { openPanel('model'); return reply('Sign in to an AI provider, then try again.'); }
   frontSoon = { at: Date.now(), p: whereNow() };
-  if (chat === true) enqueue(text.trim(), { textOnly: true }); else enqueue(text.trim());
+  if (chat === true) enqueue(text.trim(), { textOnly: config.replies !== 'voice' }); else enqueue(text.trim());
   reply(null);
 }
 async function typeToAsk({ interrupt = false, value = '' } = {}) {
@@ -5241,6 +5265,7 @@ function onWriteTap() {
 
 /** Stop on the light at the top: the thing it shows, and only that. A mission or a helper further down goes on. */
 function stopWork() {
+  stopTaskSpeech();
   const id = working.top; logLine('working_stop', { what: String(id ?? '').replace(/\d.*$/, '') }); if (!id) return;
   if (id === 'atelier') atelier?.stop(); else if(id === 'business')business?.stop(); else if (id === 'iphone') iphoneStop?.(); else if (id === 'standby') standby.off('stop'); else if (id === 'openline') { openLine.stop('stop'); if (goingOn().length) onMenu('stop').catch(() => {}); }
   else if (helpers?.stop(id)) working.tick();
@@ -5254,7 +5279,7 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'openline') { const line = openLineDo(!openLine.on); if (line && !openLine.on && line !== 'I stopped listening.') panelNote(line, true); } else if (id === 'openheadphones') { config.openHeadphones = !config.openHeadphones; saveConfig(); menu(); }
-  else if (id === 'stop') { helpers?.stopLocal(); atelier?.stop(); business?.stop(); phoneLine?.hangUp(); if(callMe?.view().ring)void callMe.act({id:callMe.view().ring.id,do:'decline'}); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') { stopTaskSpeech(); helpers?.stopLocal(); atelier?.stop(); business?.stop(); phoneLine?.hangUp(); if(callMe?.view().ring)void callMe.act({id:callMe.view().ring.id,do:'decline'}); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') { localChat.clear(); atelier?.clear();
     endIntro();
     freshSession('new'); menu();
@@ -5761,6 +5786,11 @@ async function onGuide(m) {
 createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
+  if (m?.type === 'playback') {
+    if (['scheduled','drained','stopped','unavailable','underrun'].includes(m.event) && /^[\w-]{1,100}$/.test(String(m.id ?? '')))
+      logLine('playback', { event:m.event, id:m.id, ...Object.fromEntries(['leadMs','gapMs','playedMs'].filter(k=>Number.isFinite(m[k])&&m[k]>=0&&m[k]<=3600000).map(k=>[k,Math.round(m[k])])) });
+    return;
+  }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
   else if (m.type === 'panel_ask') panelAsk(m);
   else if (m.type === 'dropped') { const line = MAC && config.onboarded ? helpers?.dropped(m.paths) : null; if (line) { logLine('dropped', { n: m.paths.length }); if (!(panelOpen && panelNote(line))) say(line, 'happy'); } } // files he let go over Jarvis (dropshelf.mjs)
@@ -6268,6 +6298,35 @@ if (config.onboarded && (config.setupVersion ?? 0) < SETUP_VERSION) {
   config.onboarded = false; config.onboardStep = 1; saveConfig();
 }
 if (!config.onboarded) send({ type: 'onboarding' });
+// Local Builder, renderers and longer background jobs have the same grounded commentary as model tools.
+// Only fixed activity categories leave this Mac for the selected Live voice. Offline Brain stays entirely local.
+{
+  const labels = { builder:'Building your local preview', goalMode:'Working on your goal', model3d:'Creating a 3D model', video:'Rendering your video', atelier:'Working on the local workshop request', business:'Preparing the business request' };
+  const tracked = new Map(), suppressed = new Set();
+  const n = createTaskNarration({
+    allowed: () => liveLines() && !atelier?.offline && !busy && !voiceBusy && !openLine.on && !pending.size && !missions.awaitingApproval() && !mobile.calling(),
+    speak: (facts, signal) => liveOpts.narrate(facts, signal, { model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE }),
+    log: logLine,
+    emit: r => {
+      const id = 'task-local-'+Date.now().toString(36);
+      localChat.note({title:'Progress',body:r.text});
+      ui({kind:'task_commentary',text:r.text,speech:id});
+      for (const a of r.audio) ui({kind:'speech',id,rate:a.rate,pcm:a.pcm.toString('base64'),append:true});
+      ui({kind:'speech',id,end:true,append:true});
+    },
+  });
+  stopTaskSpeech = () => { for (const id of tracked.keys()) suppressed.add(id); n.reset(); tracked.clear(); };
+  setInterval(() => {
+    const rows = goingOn().filter(x => labels[x.id] || /^(?:mission|agent|job)/.test(x.id));
+    const ids = new Set(rows.map(x=>x.id));
+    for (const id of suppressed) if (!ids.has(id)) suppressed.delete(id);
+    for (const id of tracked.keys()) if (!ids.has(id)) { n.end(id,false); tracked.delete(id); }
+    for (const x of rows) {
+      const label = labels[x.id] || 'Working on the background task';
+      if (!tracked.has(x.id) && !suppressed.has(x.id)) { tracked.set(x.id,label); n.start(x.id,label); }
+    }
+  },800).unref?.();
+}
 // Just updated: the panel opens on What's new by itself, once, a moment after launch. whatsNewFrom (the version
 // before) marks which changes are this update's.
 {

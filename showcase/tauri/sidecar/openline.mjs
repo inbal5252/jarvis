@@ -34,7 +34,7 @@ export function createOpenLine({ session: makeSession, runTool, player, mic, onE
   const put = (b) => { if (s?.open && !kept.length && s.sendAudio(b)) return; if (keptBytes + b.length > limits.keepBytes) return; kept.push(b); keptBytes += b.length; };
   const flush = () => { const k = kept; kept = []; keptBytes = 0; for (const b of k) s?.sendAudio(b); };
   // Audio goes to the speakers as it arrives, faster than it plays: how long it will still be heard decides when the microphone counts again.
-  const heardAloud = (p) => ({ get id() { return p.id; }, pcm(b, rate = LIVE_RATE) { speakingUntil = Math.max(speakingUntil, now()) + (p.muted ? 0 : (b.length / 2 / rate) * 1000); p.pcm(b, rate); }, end: () => p.end(), abort: () => { speakingUntil = 0; p.abort(); } });
+  const heardAloud = (p) => ({ get id() { return p.id; }, get muted() { return p.muted; }, pcm(b, rate = LIVE_RATE) { speakingUntil = Math.max(speakingUntil, now() + 300) + (p.muted ? 0 : (b.length / 2 / rate) * 1000); p.pcm(b, rate); }, end: () => p.end(), abort: () => { speakingUntil = 0; p.abort(); } });
   async function run() {
     let fails = 0;
     while (on) {

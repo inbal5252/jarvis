@@ -6,6 +6,7 @@
   const invoke = window.__TAURI__?.core?.invoke;
   if (!invoke) return;
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
+  if (Roamie.voiceOut) Roamie.voiceOut.report = (event) => send({type:'playback',...event});
   const typing = (on) => invoke('set_typing', { on }).catch(() => {});
   // Drawings (ink.js) talk to the sidecar (started, waits done, buttons, closed cards) and arm the shell's click watch.
   if (Roamie.ink) { Roamie.ink.send = send; Roamie.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
@@ -388,6 +389,7 @@
         thought.append(e.text);
         break;
       case 'text': {
+        if (e.speech) Roamie.voiceOut?.caption?.(e.speech, e.text);
         if (listen?.open || silentTurn) break;
         if (research) {
           if (research === 'looking') { research = 'writing'; panel()?.status('Writing it up'); }
@@ -405,7 +407,7 @@
           }
           nextMood = null;
           spoken += e.text;
-          N().text(e.text);
+          N().text(e.text, e.speech);
           break;
         }
         if (speech && LISTY.test(spoken + e.text)) {
@@ -737,6 +739,7 @@
       }
       return;
     }
+    if (m.kind === 'task_commentary') { if (!ask) { if (capR()) N().commentary(m.text,m.speech); else getAgent().say(m.text); } return; }
     if (m.kind === 'say') { if (!ask || ask.bar) { if (capR()) N().say(m.text, m.speech); else getAgent().say(m.text, { mood: m.mood ?? null }); } } // the field leaves the bubble free
     else if (m.kind === 'ask') openAsk(m);
     else if (m.kind === 'suggest') showSuggestion(m);

@@ -39,7 +39,41 @@ const happy = (sock, m) => {
 const collect = async (it) => { const out = []; for await (const e of it) out.push(e); return out; };
 const mk = (WebSocketImpl, extra = {}) => new GeminiLive({ getKey: async () => KEY, model: 'gemini-3.8-live', system: 'You are Jarvis.', WebSocketImpl, ...extra });
 
+// A generic identity disclaimer split across packets is held BEFORE its audio can play. The correction cannot execute tools.
+{
+  let requests=0;
+  const WS=mockWS({script:(sock,m)=>{
+    if(m.setup)return sock.server({setupComplete:{}});
+    if(!m.clientContent?.turnComplete)return;
+    requests++;
+    const words=requests===1?["I'm just a langu",'age model and cannot help.']:['I can explain the idea using the information available.'];
+    for(const text of words){sock.server({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:pcm(8,requests).toString('base64')}}]},outputTranscription:{text}}});}
+    sock.server({serverContent:{turnComplete:true}});
+  }});
+  const s=mk(WS),ev=await collect(s.turn('Explain the idea.'));
+  assert.equal(requests,2,'one bounded correction');
+  assert.ok(!ev.filter(e=>e.type==='text').some(e=>/language model/.test(e.text)));
+  assert.ok(ev.filter(e=>e.type==='audio').every(e=>e.pcm.readInt16LE()===2),'disclaimer audio never escapes');
+  s.close();
+}
+
 // The models are in the picker, as Gemini models that can run on the Gemini key.
+{
+  let requests=0;
+  const WS=mockWS({script:(sock,m)=>{
+    if(m.setup)return sock.server({setupComplete:{}});
+    if(!m.clientContent?.turnComplete)return;
+    const packet=(text,value)=>sock.server({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:pcm(8,value).toString('base64')}}]},outputTranscription:{text}}});
+    if(++requests===1){packet('The page has useful information. ',3);packet("I'm just a langu",1);packet('age model and cannot help.',1);}
+    else packet('The requested information is available in the page.',2);
+    sock.server({serverContent:{turnComplete:true}});
+  }});
+  const s=mk(WS),ev=await collect(s.turn('Explain the page.'));
+  assert.ok(ev.some(e=>e.type==='audio'&&e.pcm.readInt16LE()===3),'safe opening audio is retained');
+  assert.ok(!ev.some(e=>e.type==='audio'&&e.pcm.readInt16LE()===1),'a later disclaimer is also held before playback');
+  assert.ok(!ev.some(e=>e.type==='text'&&/language model/.test(e.text)));
+  s.close();
+}
 assert.ok(isLiveModel('gemini-3.8-live') && isLiveModel('gemini-3.8-live-extended-thinking') && !isLiveModel('gemini-3.8-flash'));
 assert.equal(getModel('gemini-3.8-live')?.provider, 'gemini');
 assert.ok(isLiveModel('gemini-4-live') && getModel('gemini-4-live')?.provider === 'gemini', 'Gemini 4 Live is offered');

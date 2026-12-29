@@ -479,7 +479,9 @@
     });
   };
   const render = () => {
-    const words = st.text || st.heard;
+    const words = (st.text && !st.prompt && st.mode !== 'ask'
+      ? R.voiceOut?.captionText?.(st.speech, st.text) ?? st.text : st.text) || st.heard;
+    st.renderedWords = words;
     copyEl.hidden = !(st.text && !st.prompt && st.mode !== 'ask');
     textEl.classList.toggle('nc-heard', !st.text && !!st.heard);
     // Keep earlier lines mounted as tokens arrive, including when the reader scrolls back.
@@ -602,11 +604,12 @@
       el.style.setProperty('--gr', st.gr.toFixed(3));
     }
     const talking = speaking();
+    if (st.speech && st.text && !st.prompt && (R.voiceOut?.captionText?.(st.speech, st.text) ?? st.text) !== st.renderedWords) render();
     if (st.open && !st.retractT && !st.prompt && st.mode !== 'listen' && st.mode !== 'error') {
       if (talking && (playing || st.speech != null || st.mode === 'talk')) setMode('talk');
       else if (!talking && st.mode === 'talk') {
-        const status = st.lingerAt ? doneWord() : 'Answering';
-        setMode(st.lingerAt ? 'done' : 'reply', st.folded && st.text ? st.text.replace(/\s+/g, ' ').trim() : status);
+        const status = st.work ? st.work.label : st.lingerAt ? doneWord() : 'Answering';
+        setMode(st.work ? 'tool' : st.lingerAt ? 'done' : 'reply', st.folded && st.text ? st.text.replace(/\s+/g, ' ').trim() : status);
       }
     }
     if (st.open && (st.mode === 'listen' || st.mode === 'talk')) drawWave(now / 1000);
@@ -913,7 +916,13 @@
       show();
     },
     tool(words) { this.work(words, 'turn'); },
-    text(chunk) {
+    commentary(text, speech) {
+      if (st.prompt) return;
+      const work=st.work, shown=st.shown;
+      st.text=''; this.text(text,speech); st.work=work; st.shown=shown;
+    },
+    text(chunk, speech) {
+      if (speech) st.speech = speech;
       if (st.prompt) { st.reply = (st.reply ?? '') + chunk; return; }
       if (closing()) fresh();
       st.lingerAt = 0; st.work = null; st.shown = null;

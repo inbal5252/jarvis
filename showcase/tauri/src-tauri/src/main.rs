@@ -1046,7 +1046,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
             // On its way out: a toggle lets it go, an open brings it back.
             let closing = PANEL_CLOSING.load(Ordering::SeqCst);
             // A full window can be behind others: the icon (or "show my dashboard") brings it forward before it closes it.
-            if !closing && PANEL_FULL.load(Ordering::SeqCst) && !w.is_focused().unwrap_or(true) {
+            if !closing && (!toggle || PANEL_FULL.load(Ordering::SeqCst)) && !w.is_focused().unwrap_or(true) {
                 let _ = w.set_focus();
                 activate_window(app, PANEL_LABEL);
                 return;
@@ -2409,7 +2409,7 @@ fn cli_action(args: &[String]) -> Option<&'static str> {
 }
 
 /// A second launch quit and handed its arguments over (the single-instance plugin). A plain one summons the
-/// Roamie and, on Windows and Linux, opens the panel: Windows 11 hides a new tray icon behind the ^ arrow and many
+/// Roamie and opens the panel: Windows 11 hides a new tray icon behind the ^ arrow and many
 /// Linux desktops show none, so opening Roamies again from the Start menu or the app list is the way in.
 fn second_launch(app: &AppHandle, args: &[String]) {
     match cli_action(args) {
@@ -2422,7 +2422,10 @@ fn second_launch(app: &AppHandle, args: &[String]) {
             to_overlays(app, &json!({ "kind": "summon" }));
             show_panel(app, None, false);
         }
-        None => to_overlays(app, &json!({ "kind": "summon" })),
+        None => {
+            to_overlays(app, &json!({ "kind": "summon" }));
+            show_panel(app, None, false);
+        }
     }
 }
 
@@ -2498,11 +2501,20 @@ fn main() {
             #[cfg(target_os = "macos")]
             fullscreen::watch(app.handle().clone());
             spawn_sidecar(app.handle());
+            // An explicit launch opens the current app, including on a Mac whose avatar was hidden.
+            // Login/background starts retain their quiet startup behavior.
+            if std::env::args().any(|a| a == "--panel") {
+                show_panel(app.handle(), None, false);
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("failed to run Roamies")
-        .run(|_, e| {
+        .run(|app, e| {
+            #[cfg(target_os = "macos")]
+            if matches!(&e, tauri::RunEvent::Reopen { .. }) {
+                show_panel(app, None, false);
+            }
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 sidecar::QUITTING.store(true, Ordering::SeqCst);
                 #[cfg(target_os = "linux")]

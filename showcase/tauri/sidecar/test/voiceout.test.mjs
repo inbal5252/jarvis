@@ -1,5 +1,4 @@
-// Spoken replies' playback (showcase/roamies/voice-out.js): on Linux, chunks that come just late grow the cushion
-// (#80); elsewhere scheduling is unchanged. Run: npm test
+// Playback ownership, jitter, audible completion and caption timing on Linux and Mac.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -9,7 +8,7 @@ const src = fs.readFileSync(new URL('../../../roamies/voice-out.js', import.meta
 const chunk = Buffer.alloc(4410 * 2).toString('base64'); // 0.1 s at 44.1 kHz
 // A player with its own clock; starts: when each chunk was scheduled to play.
 function player(linux) {
-  const clock = { t: 0 }, starts = [];
+  const clock = { t: 0 }, starts = [], local = [];
   class AudioContext {
     constructor() { this.state = 'running'; this.destination = {}; }
     get currentTime() { return clock.t; }
@@ -19,13 +18,13 @@ function player(linux) {
     createBuffer(_c, n, rate) { return { duration: n / rate, getChannelData: () => new Float32Array(n) }; }
     createBufferSource() { return { connect: noop, stop: noop, start(at) { starts.push({ at, d: this.buffer.duration, source: this }); } }; }
   }
-  const window = { Roamie: {}, ...(linux ? { ROAMIE_LINUX: 'x11' } : {}) };
+  const window = { Roamie: {}, speechSynthesis: { speak: u => local.push(u), cancel: noop }, SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } }, ...(linux ? { ROAMIE_LINUX: 'x11' } : {}) };
   vm.runInNewContext(src, { window, AudioContext, Float32Array, Math, Set, atob: (s) => Buffer.from(s, 'base64').toString('latin1') });
   const out = window.Roamie.voiceOut;
   const at = (t, id) => { clock.t = t; out.handle({ id, rate: 44100, pcm: chunk }); return starts.at(-1).at - t; };
   // Silence between chunks, from the nth one on.
   const gaps = (from) => { let g = 0; for (let i = from + 1; i < starts.length; i++) g += Math.max(0, starts[i].at - (starts[i - 1].at + starts[i - 1].d)); return g; };
-  return { out, at, gaps, starts, clock };
+  return { out, at, gaps, starts, clock, local };
 }
 const bursty = (p, id, t0) => { for (let i = 0; i < 40; i++) p.at(t0 + i * 0.1 + (i % 2 ? 0.25 : 0), id); };
 
@@ -48,15 +47,65 @@ const bursty = (p, id, t0) => { for (let i = 0; i < 40; i++) p.at(t0 + i * 0.1 +
   for (const [i, id] of ['d', 'e', 'f'].entries()) p.at(30 + i * 5, id);
   assert.ok(p.out.lead() < grown);
 }
-{ // Elsewhere: the same bursts are scheduled exactly as before (a fixed 0.12 s cushion).
+{ // Mac: preroll and adaptive buffering keep bursts together too.
   const p = player(false);
-  let end = 0;
-  for (let i = 0; i < 40; i++) {
-    const t = i * 0.1 + (i % 2 ? 0.25 : 0), want = Math.max(end, t + 0.12);
-    assert.ok(Math.abs(p.at(t, 'b') + t - want) < 1e-9, `chunk ${i} as before`);
-    end = want + 0.1;
-  }
-  assert.equal(p.out.lead(), 0.12);
+  assert.equal(p.at(0, 'warm'), 0.3);
+  bursty(p, 'b', 3);
+  assert.ok(p.gaps(1) < 0.8, 'bursts remain joined');
+  assert.ok(p.out.lead() >= 0.3 && p.out.lead() <= 1);
+}
+{
+  const p = player(false), text = 'Hello there, the result is ready.';
+  p.at(0, 'caption'); p.at(0, 'caption');
+  p.out.caption('caption', text);
+  assert.equal(p.out.captionText('caption', text), '', 'words wait for actual playback');
+  p.clock.t = 0.4;
+  const half = p.out.captionText('caption', text);
+  assert.ok(half.length > 0 && half.length < text.length && !/\s$/.test(half));
+  p.out.handle({ id: 'caption', end: true });
+  assert.equal(p.out.finished('caption'), false, 'network end cannot finish an audible sentence');
+  p.clock.t = 1;
+  p.starts.forEach(x => x.source.onended());
+  assert.equal(p.out.finished('caption'), true);
+  assert.equal(p.out.captionText('caption', text), text, 'complete text survives playback');
+}
+{
+  const p = player(false);
+  p.at(0, 'main');
+  p.out.handle({id:'main-result',local:'The file is ready.',append:true});
+  assert.equal(p.local.length,0,'fallback waits for the native sentence tail');
+  p.out.handle({id:'main',end:true});
+  p.clock.t=1; p.starts[0].source.onended();
+  assert.equal(p.local.length,1);
+  assert.equal(p.local[0].text,'The file is ready.');
+  p.local[0].onend();
+  assert.ok(p.out.finished('main-result'));
+}
+{
+  const p=player(false),count=()=>p.starts.length;
+  p.at(0,'answer');
+  p.out.handle({id:'progress',pcm:chunk,rate:44100,append:true});
+  p.out.handle({id:'progress',end:true,append:true});
+  assert.equal(count(),1,'background commentary cannot replace an audible answer');
+  p.out.handle({id:'answer',end:true});
+  p.clock.t=1;p.starts[0].source.onended();
+  assert.equal(count(),2,'the complete queued stream plays after the answer');
+  p.out.stop();
+  p.out.handle({id:'progress',pcm:chunk,rate:44100});
+  assert.equal(count(),2,'late background audio cannot revive stopped work');
+}
+{
+  const p=player(false);
+  p.at(0,'streaming');
+  p.out.handle({id:'background',pcm:chunk,rate:44100,append:true});
+  p.clock.t=0.5;p.starts[0].source.onended();
+  assert.equal(p.starts.length,1,'a gap in delivery is not the end of the sentence');
+  p.at(0.6,'streaming');
+  assert.equal(p.starts.length,2,'later chunks of the owned stream still play');
+  p.clock.t=2;p.starts[1].source.onended();
+  assert.equal(p.starts.length,2);
+  p.out.handle({id:'streaming',end:true});
+  assert.equal(p.starts.length,3,'queued commentary starts only after delivery AND playback complete');
 }
 for (const linux of [true, false]) {
   const { out, at, starts, clock } = player(linux);
@@ -86,7 +135,7 @@ for (const linux of [true, false]) {
   }
   at(clock.t, 'old'); at(clock.t, 'old');
   const tail = starts.slice(-2);
-  clock.t += 0.17;
+  clock.t = starts.at(-2).at + 0.05;
   assert.ok(out.played() > 0);
   at(clock.t, 'replacement');
   for (const { source } of tail.reverse()) source.onended();

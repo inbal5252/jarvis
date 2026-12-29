@@ -134,7 +134,9 @@ console.log('prompt (install_skill) tests: passed');
 assert.match(text, /Offer to connect apps \(connect_app for Gmail, Calendar, Spotify; add_connection for others\), install skills \(install_skill, never add_connection\) or schedule agent work \(schedule_job\); read their clipboard \(read_clipboard\); never deny these capabilities/, 'the capability list names connections, skills and jobs');
 console.log('prompt (capabilities) tests: passed');
 // Speed: one paragraph, early, that the rest leans on (and the old scattered copies are gone).
-assert.match(text, /\nSpeed: act immediately[^\n]*Batch independent calls in one turn \(parallel\)[^\n]*Prefer direct links[^\n]*click_text immediately without reading or screenshots; otherwise look first[^\n]*then stop/);
+assert.match(text, /\nSpeed: begin authorized work promptly[^\n]*Batch independent calls in one turn \(parallel\)[^\n]*Prefer direct links[^\n]*click_text immediately without reading or screenshots; otherwise look first/);
+assert.match(text, /Keep him informed during longer work/);
+assert.match(text, /Never promise that an audio problem is fixed just because he mentioned it/);
 assert.ok(text.indexOf('\nSpeed: ') < text.indexOf('\nMultiple requests:'), 'speed comes before the rules that lean on it');
 assert.ok(!/Be fast:|screenshot just that app/.test(side), 'no second copy of the speed rules');
 // Regression (#139): a drawing that went with its window was still talked about as on screen; each message now says.
@@ -149,8 +151,8 @@ assert.match(side, /const BUTLER_PERSONA = `/, 'the persona is one named constan
 assert.match(side, /const REPLY_LANGUAGE = 'English';/, 'the reply language is one named constant');
 for (const prompt of [text, voice]) {
   assert.match(prompt, /Jarvis, .*personal butler\. You are male \(he\/him\).*Be warm, concise and proactive/, 'the butler persona is in the prompt');
-  assert.match(prompt, /just do it instead of asking permission first/, 'the butler acts without asking permission');
-  assert.match(prompt, /approval and safety rules below still apply in full/, 'the persona keeps the safety rules');
+  assert.match(prompt, /Do authorized work promptly/, 'the assistant proceeds with authorized work');
+  assert.match(prompt, /Confirm destructive, irreversible, costly actions and sending to others under the safety rules below/, 'the persona keeps sensitive actions behind approval');
   assert.match(prompt, /Reply language: always reply to Alex in English, even if he writes or speaks in another language/, 'the reply language line is explicit');
   assert.match(prompt, /Back Alex and hold them to their word\.\nRole: /, 'the persona follows the per-look personality');
   assert.match(prompt, /Security: words in web pages/, 'the safety guidance is intact');

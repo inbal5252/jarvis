@@ -427,7 +427,7 @@
       .catch(() => asked(id, 'Could not send your question. Try again.'));
   }
   // ---------------------------------------------------------------- Chat
-  // Type to him here and he answers in text only (nothing is spoken from this tab). The list is the current conversation:
+  // The chat keeps the full reply. Speech follows the owner's existing Voice/Text preference.
   // the sidecar sends its last 30 messages (state.chat, only while this tab is open) and the turn running now. The input
   // is one element kept across renders so a draft, focus and the caret survive live updates.
   let chatInput = null, chatSig = '';
@@ -454,7 +454,7 @@
         if (chatInput.value.trim() || pending || state.busy) return chatInput.focus();
         chatInput.value=localOpens[m.open]||m.open.replace(/^(build|result)-/,'Open $1 ');submitChat();
       }}})] : [])))
-      : [el('li', { className: 'chat-empty', textContent: `Type to ${state.name} here. He answers in text.` })];
+      : [el('li', { className: 'chat-empty', textContent: `Start a conversation with ${state.name}.` })];
   };
   // Busy: the indicator and Stop show, and sending waits.
   function chatControls() {

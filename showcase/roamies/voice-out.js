@@ -3,15 +3,17 @@
 // level() is the live loudness, for the body to move with the voice.
 (() => {
   const R = window.Roamie;
-  const LEAD = 0.12; // cushion before a reply's first chunk, so the next chunk is never late
+  const LEAD = window.ROAMIE_LINUX ? 0.12 : 0.3; // a short preroll absorbs bursty native Live audio on the Mac
   // Linux (WebKitGTK, #80): a chunk that comes just after the audio ran out (a stream in bursts, or an audio clock
   // running ahead over Bluetooth) restarts it behind a cushion that doubles each time, so the rest join up. Longer
   // pauses (a tool running) don't count; it eases back after a reply with none late. Elsewhere it stays LEAD.
-  const ADAPT = !!window.ROAMIE_LINUX, MAX_LEAD = 1, JITTER = 0.5;
+  const ADAPT = true, MAX_LEAD = 1, JITTER = 0.5;
   let lead = LEAD, late = false;
   let ac = null, out = null, meter = null, buf = null, id = null, endAt = 0, lv = 0;
   const live = new Set();
   let localVoice=null;
+  const pendingSpeech = [];
+  const report = (event, data = {}) => R.voiceOut?.report?.({ event, id, ...data });
   // How fast the voice talks (characters a second), learned from each whole reply: its audio length against how much
   // text it said. Drawings pace their marks to it (ink.js).
   let rate = 15, secs = 0;
@@ -21,6 +23,7 @@
   // audio. Placed in time by how much of the reply has played (pauses for tools don't count) and how fast it talks.
   const feels = new Map();
   let sched = [], cursor = 0, heard = 0;
+  let captions = [], captionChars = 0, captionEnd = 0;
   // The audio clock only advances. Count each completed chunk once, excluding gaps.
   function played() {
     if (!ac || id == null) return null;
@@ -47,7 +50,7 @@
       vol = ac.createGain(); vol.gain.value = volume;
       out.connect(meter); meter.connect(vol); vol.connect(ac.destination);
     }
-    if (ac.state !== 'running') ac.resume().catch(() => {});
+    if (ac.state !== 'running') ac.resume().catch(() => report('unavailable'));
     return ac;
   };
 
@@ -60,6 +63,8 @@
   };
 
   const stop = () => {
+    if (id) report('stopped', { playedMs: Math.round((played() ?? 0) * 1000) });
+    pendingSpeech.length = 0;
     if(localVoice){window.speechSynthesis?.cancel();localVoice=null;}
     if (id) isOver(id);
     id = null; endAt = 0;
@@ -70,21 +75,40 @@
     live.clear();
   };
 
+  const startLocal = (m) => {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    if (id) isOver(id);
+    id = m.id;
+    const utterance = localVoice = new window.SpeechSynthesisUtterance(m.local);
+    utterance.volume = volume;
+    const end = () => { if (localVoice !== utterance) return; localVoice = null; isOver(m.id); drain(); };
+    utterance.onend = end; utterance.onerror = end;
+    window.speechSynthesis.speak(utterance);
+  };
+  const drain = () => {
+    if (live.size || localVoice || (id && !over.has(id)) || !pendingSpeech.length) return;
+    const queue = pendingSpeech.splice(0);
+    for (const m of queue) R.voiceOut.handle(m);
+  };
+
   const play = (m) => {
     const a = ctx();
-    if (m.id !== id) { stop(); id = m.id; secs = cursor = heard = 0; sched = []; if (!late) lead = Math.max(LEAD, lead * 0.75); late = false; }
+    if (m.id !== id) { stop(); id = m.id; secs = cursor = heard = 0; sched = []; captions=[]; captionChars=captionEnd=0; if (!late) lead = Math.max(LEAD, lead * 0.75); late = false; }
     const b = pcm(m.pcm, m.rate || 44100), s = a.createBufferSource();
     s.buffer = b; s.connect(out);
     const now = a.currentTime;
     // A new reply fades in over 30 ms (a replaced reply's tail never plays at full level).
     if (!live.size) { out.gain.cancelScheduledValues(now); out.gain.setValueAtTime(0, now); out.gain.linearRampToValueAtTime(1, now + 0.03); }
     const gap = endAt ? now - endAt : 0; // > 0: what was queued has already played out
-    let cushion = LEAD;
+    if (gap > 0.01 && gap < JITTER) report('underrun', { gapMs: Math.round(gap * 1000) });
+    let cushion = endAt && gap < 0 ? 0 : LEAD;
     if (ADAPT && gap > 0 && gap < JITTER) { late = true; lead = Math.min(MAX_LEAD, lead * 2); cushion = lead; }
     const at = Math.max(endAt, now + cushion);
     s.start(at); endAt = at + b.duration; secs += b.duration; sched.push([at, b.duration]);
+    if (sched.length === 1) report('scheduled', { leadMs: Math.round((at-now)*1000) });
     live.add(s);
-    s.onended = () => live.delete(s);
+    const streamId = id;
+    s.onended = () => { live.delete(s); if (id !== streamId) return; if (!live.size && over.has(id)) report('drained', { playedMs: Math.round(secs * 1000) }); drain(); };
   };
 
   let vol = null, volume = 1;
@@ -92,24 +116,20 @@
     setVolume(v) { volume = Number.isFinite(Number(v)) ? Math.max(0, Math.min(1, Number(v))) : 1; if (vol) vol.gain.value = volume; },
     handle(m) {
       if (m.stop) return stop();
+      if (m.append && m.id !== id && (live.size || localVoice || (id && !over.has(id)))) { pendingSpeech.push(m); return; }
       if ('feel' in m) {
         if (!feels.has(m.id)) { feels.set(m.id, []); if (feels.size > 8) feels.delete(feels.keys().next().value); }
         feels.get(m.id).push([m.at ?? 0, m.feel]);
         return;
       }
       if(m.local){
-        if(!window.speechSynthesis||!window.SpeechSynthesisUtterance)return;
-        stop();id=m.id;
-        const utterance=localVoice=new window.SpeechSynthesisUtterance(m.local);
-        utterance.volume=volume;
-        const end=()=>{if(localVoice===utterance){localVoice=null;isOver(m.id);}};
-        utterance.onend=end;utterance.onerror=end;
-        window.speechSynthesis.speak(utterance);
+        stop(); startLocal(m);
         return;
       }
       if (m.end) { // the last chunk is already scheduled
         isOver(m.id);
         if (m.id === id && m.chars > 20 && secs > 1) rate = Math.min(30, Math.max(8, rate * 0.6 + (m.chars / secs) * 0.4));
+        drain();
         return;
       }
       if (m.pcm && !over.has(m.id)) play(m);
@@ -118,6 +138,26 @@
     cps: () => rate,
     // Seconds of the current reply heard so far (waits for chunks that came late don't count), or null with none.
     played,
+    // Transcript chunks are paired with the audio already received. Reveal at word boundaries against the audio
+    // clock, not token arrival. Full text remains in Chat and is shown when playback has drained.
+    caption(rid, text) {
+      if (rid !== id || !text) return;
+      captions.push({ from: captionChars, to: captionChars + text.length, start: captionEnd, end: secs });
+      captionChars += text.length; captionEnd = secs;
+    },
+    captionText(rid, full) {
+      if (!rid || rid !== id || localVoice || !captions.length || this.finished(rid)) return full;
+      const t = played() ?? 0;
+      let n = 0;
+      for (const c of captions) {
+        if (t >= c.end) n = c.to;
+        else if (t > c.start && c.end > c.start) { n = c.from + Math.floor((c.to - c.from) * (t - c.start) / (c.end - c.start)); break; }
+        else break;
+      }
+      if (n >= full.length) return full;
+      const prefix = full.slice(0, n), cut = prefix.search(/\s+\S*$/);
+      return cut >= 0 ? prefix.slice(0, cut) : '';
+    },
     // A reply is still being said: more of it is coming, or some is still sounding.
     speaking() { return id != null && (!!localVoice || !over.has(id) || this.playing()); },
     // The feeling in what's being said right now (null: none, or nothing playing).
