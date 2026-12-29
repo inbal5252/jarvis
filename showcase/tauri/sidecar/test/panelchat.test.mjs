@@ -150,7 +150,7 @@ assert.equal($('#pane-chat').hidden, true);
 const src = read('../sidekick.mjs');
 const handler = src.match(/function panelAsk\([\s\S]*?\n}/)[0];
 const queued = [], replies = [];
-const shell = { config:{replies:'text'}, busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, voiceAsks: { answer: () => null }, logLine: noop, send: (m) => replies.push(m.msg), ensureModel: () => true, whereNow: noop, enqueue: (...a) => queued.push(a), openPanel: noop, frontSoon: null };
+const shell = { quickRoute:()=>false, config:{replies:'text'}, busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, voiceAsks: { answer: () => null }, logLine: noop, send: (m) => replies.push(m.msg), ensureModel: () => true, whereNow: noop, enqueue: (...a) => queued.push(a), openPanel: noop, frontSoon: null };
 const ask = vm.runInNewContext(`(${handler})`, shell);
 ask({ id: 1, text: 'typed on home' });
 ask({ id: 2, text: ' typed in chat ', chat: true });
@@ -162,6 +162,8 @@ assert.equal(queued.length, 2);
 shell.busy=false;shell.config.replies='voice';
 ask({id:4,text:'Speak from chat too',chat:true});
 assert.equal(queued.at(-1)[1].textOnly,false,'voice preference also applies to Chat');
+let fastText=null;shell.quickRoute=t=>{fastText=t;return true;};
+ask({id:5,text:'Open Calculator',chat:true});assert.equal(fastText,'Open Calculator');assert.equal(queued.length,3,'a handled direct action is never sent to the model again');
 // The turn: no voice, the Live model's audio muted, its transcript kept.
 assert.match(src, /muted: textOnly \|\| config\.liveAudio === false/);
 assert.match(src, /VOICE_ON\(\) && !textOnly \? speech\.start/);

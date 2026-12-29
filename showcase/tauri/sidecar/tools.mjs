@@ -1,6 +1,7 @@
 // The agent's tools: screen capture, reading and working other apps (the "hands" helper), files, commands,
 // web pages and memory. Every file, command, URL and open goes through safety.mjs first.
 import { execFile, spawn } from 'node:child_process';
+import { createPathTiming, singleFlight } from './pathperf.mjs';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -455,7 +456,7 @@ export async function nearFile(p) {
 const GOOGLE_SITE = /^https?:\/\/(?:[\w-]+\.)*(?:google\.com|youtube\.com|gmail\.com)(?:[/:?#]|$)/i, NOT_FOUND = /\b(?:page not found|not found|404|doesn['’]t exist|no longer available|sorry!? something went wrong)\b/i;
 /** A link to a page deep in a site that landed on the site's front page. */
 function movedHome(asked, got) { try { const a = new URL(asked), b = new URL(got); return a.pathname.replace(/\/+$/, '').length > 1 && b.pathname.replace(/\/+$/, '') === '' && !b.search; } catch { return false; } }
-export function createTools({ pageHands = null, words = () => '', allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', clickLog = () => {}, skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }), chromeProfile = () => null, chromeAccounts = null, healthNow = null, seen = () => true, google = null }) {
+export function createTools({ pageHands = null, words = () => '', allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, unreadText = async () => '', userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', clickLog = () => {}, skipAllow = () => false, jobs = null, scheduler = null, skills = null, saveAvatarPin = () => {}, camera = null, coach = null, context = null, knowledge = null, convsearch = null, instinct = null, instinctCtx = () => ({ missionId: 'chat', unattended: false }), chromeProfile = () => null, chromeAccounts = null, healthNow = null, seen = () => true, google = null, log = () => {} }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -755,7 +756,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
   // Steps that change what a window shows: the agent doing one is the screen changing under a drawing.
   const PAGE_DOS = ['click_text', 'fill', 'choose'];
   const CHANGING = new Set(['skip_ad', 'click', 'click_text', 'press_button', 'key', 'click_at', 'choose', 'hover', 'tab', 'workspace', 'open_tab', 'close_tab', 'move_tab', 'workspace_create', 'workspace_rename']);
-  const agentChangesScreen = () => { if (windowBound() && !ink.active) screenChanged('agent'); };
+  const agentChangesScreen = () => { readFront.invalidate();if (windowBound() && !ink.active) screenChanged('agent'); };
   const toClipboard = (text) => copyText(text, askShell);
   // How each kind of place is found. retry: just after a click, when a menu or dialog may still be opening.
   function lookups(spec, retry) {
@@ -2254,13 +2255,15 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
   // What's in front, for the live state. Quick and never fails: '' if the helper is missing, slow or denied.
   async function whereNow() {
     if (!CAN_RUN) return '';
-    const r = await runHands(['front'], { timeout: 900 });
-    try { return frontLine(JSON.parse(r.stdout.trim().split('\n').pop() || '{}'), userName); } catch { return ''; }
+    const r = await readFront();
+    try { return frontLine(JSON.parse(r?.stdout.trim().split('\n').pop() || '{}'), userName); } catch { return ''; }
   }
+  // Simultaneous context readers share this process, never a completed or pre-action read.
+  const readFront = singleFlight(() => runHands(['front'], { timeout:900 }).catch(() => null));
   // The window in front as data ({ app, title, url }), for focus mode; null if the helper is missing or slow.
   async function frontNow() {
     if (!CAN_RUN) return null;
-    const r = await runHands(['front'], { timeout: 900 }).catch(() => null);
+    const r = await readFront();
     try { const f = JSON.parse(r?.stdout.trim().split('\n').pop() || '{}'); return f.app ? f : null; } catch { return null; }
   }
   // The front window's bounds ([x, y, w, h], screen points) for game mode, or null (no helper, no permission, too slow).
@@ -2270,6 +2273,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
+  const timedPath = createPathTiming({log});
+  for (const tool of tools) {const execute=tool.execute;tool.execute=(args,ctx)=>timedPath('tool.'+tool.name,()=>execute.call(tool,args,ctx));}
   return { tools, hands, handsSig, whereNow, frontNow, frontBounds, coachShot, ink: inkEvents, nextTurn: () => ++turn, canReuseShot: () => !!lastShot && (lastShot.turn === turn || reusableShot(lastShot, Date.now(), turn)) };
 }
 

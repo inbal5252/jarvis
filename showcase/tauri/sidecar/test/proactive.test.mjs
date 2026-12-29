@@ -150,7 +150,7 @@ assert.match(panelSrc, /act\(`proactive:\$\{x\}`\)/, 'the settings control');
   const clockNow = () => t0;
   const D = class extends Date { constructor(...a) { super(...(a.length ? a : [t0])); } static now() { return t0; } };
   const ctx = {
-    createNotices, createReminderDelivery, getCommitment() {}, markRead: async () => null, unreadReminders: () => [], addFiredNotice: async () => ({}), menu() {}, showList() {},
+    standby:{active:false},createNotices, createReminderDelivery, getCommitment() {}, markRead: async () => null, unreadReminders: () => [], addFiredNotice: async () => ({}), menu() {}, showList() {},
     createProactive: (o) => createProactive({ ...o, now: clockNow }), newsDesk, levelOf, readTodayEvents, Date: D, Promise, Intl, console,
     config: cfg, saveConfig() {}, mcp: { status: () => [], tools: async () => [], tool: async () => { throw new Error('none'); } },
     listTasks: async () => [yTask, { ...yTask, id: 't-b', instruction: 'Second' }, { ...yTask, id: 't-c', instruction: 'Third' }, { ...yTask, id: 't-d', instruction: 'Fourth' }],

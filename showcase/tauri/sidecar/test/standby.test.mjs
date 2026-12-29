@@ -33,6 +33,13 @@ test('the words for it', () => {
   assert.deepEqual(parseStandby('turn off standby'), { on: false, wake: false }); assert.deepEqual(parseStandby('wake up', { waiting: true }), { on: false, wake: true }); assert.equal(parseStandby('wake up'), null);
   for (const t of ['stand by me', 'play Stand By Me', 'put the TV on standby', 'what is standby', 'clap', 'wake me up at 7']) assert.equal(parseStandby(t), null, t);
 });
+test('wake word and clap share one checked wake; Stop and unknown lock state cannot wake later',async()=>{
+  const ps=[];let woke=0,unlock;
+  const s=createStandby({helper:()=>'/x',start:()=>{const p=fake();ps.push(p);queueMicrotask(()=>p.say({ready:true}));return p;},locked:()=>new Promise(r=>unlock=r),wake:()=>woke++});
+  await s.on();const waking=s.trigger('word');await s.trigger('clap');assert.equal(woke,0);unlock(false);assert.equal(await waking,true);assert.equal(woke,1);assert.equal(s.active,false);
+  await s.on();const late=s.trigger('word');s.off('stop');unlock(false);assert.equal(await late,false);assert.equal(woke,1);
+  const fail=createStandby({helper:()=>'/x',start:()=>{const p=fake();queueMicrotask(()=>p.say({ready:true}));return p;},locked:async()=>{throw Error('unavailable');},wake:()=>woke++});await fail.on();assert.equal(await fail.trigger('word'),false);assert.equal(woke,1);fail.off();
+});
 test('the helper is an extra that can never break the build, and it sends no sound', () => {
   const rs = read('../../src-tauri/build.rs'); assert.match(rs, /build_ear_helper\(\);/); assert.doesNotMatch(rs.slice(rs.indexOf('fn build_ear_helper')), /panic!|exit\(|unwrap\(\)/);
   assert.doesNotMatch(read('../../src-tauri/ear/main.swift'), /base64|write\(to|AVAudioFile/);

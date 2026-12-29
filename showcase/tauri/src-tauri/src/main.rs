@@ -881,6 +881,31 @@ static PANEL_GLASS: AtomicU8 = AtomicU8::new(0);
 /// Hand mode (panel/hand.js). 0: off. 1: the panel covers the screen between the menu bar and the Dock. 2: his hand moves the real mouse, so the
 /// panel is an empty sheet of glass over the whole screen (only the round menu and a small camera picture are drawn) and every click goes through it.
 static PANEL_HANDS: AtomicU8 = AtomicU8::new(0);
+/// Temporary screen-covering standby/wake surface. Never overwrites the user's panel size or placement.
+static PANEL_STANDBY: AtomicBool = AtomicBool::new(false);
+
+fn place_standby(app: &AppHandle, w: &WebviewWindow) {
+    let Some(m) = w.current_monitor().ok().flatten().or_else(|| app.primary_monitor().ok().flatten()) else { return };
+    let s = m.scale_factor();
+    set_panel_size(w, m.size().width as f64, m.size().height as f64, s);
+    set_panel_position(w, m.position().x as f64, m.position().y as f64, s);
+}
+
+fn standby_panel(app: &AppHandle, on: bool) {
+    if PANEL_STANDBY.swap(on, Ordering::SeqCst) == on { return; }
+    let Some(w) = app.get_webview_window(PANEL_LABEL) else { return };
+    if on {
+        dress_panel(&w, true);
+        let _ = w.set_always_on_top(true);
+        place_standby(app, &w);
+        let _ = w.show();
+        let _ = w.set_focus();
+    } else {
+        dress_hands(&w);
+        let rect = *PANEL_FROM.lock().unwrap();
+        PANEL_FROM_BOTTOM.store(place_panel(app, &w, rect), Ordering::SeqCst);
+    }
+}
 fn in_hands() -> bool {
     PANEL_HANDS.load(Ordering::SeqCst) > 0
 }
@@ -1005,7 +1030,7 @@ fn place_full(app: &AppHandle, w: &WebviewWindow) {
 
 /// Remembers where the full window is, while it is one.
 fn keep_full(w: &WebviewWindow) {
-    if in_hands() || !PANEL_FULL.load(Ordering::SeqCst) || !w.is_visible().unwrap_or(false) {
+    if PANEL_STANDBY.load(Ordering::SeqCst) || in_hands() || !PANEL_FULL.load(Ordering::SeqCst) || !w.is_visible().unwrap_or(false) {
         return;
     }
     if let (Ok(p), Ok(z), Ok(s)) = (w.outer_position(), w.outer_size(), w.scale_factor()) {
@@ -1016,6 +1041,7 @@ fn keep_full(w: &WebviewWindow) {
 /// Plays the panel's close animation, then hides it (unless it was opened again meanwhile). why: what closed it,
 /// for the log (blur, icon, esc, panel).
 pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
+    if why == "blur" && PANEL_STANDBY.load(Ordering::SeqCst) { return; }
     let Some(w) = app.get_webview_window(PANEL_LABEL) else { return };
     if !w.is_visible().unwrap_or(false) || PANEL_CLOSING.swap(true, Ordering::SeqCst) {
         return;
@@ -1135,6 +1161,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
 /// Right under the icon in the menu bar (macOS, or a taskbar at the top), right above it in a taskbar at the
 /// bottom (Windows), kept inside the screen's usable area. True when it's above the icon.
 fn place_panel(app: &AppHandle, w: &WebviewWindow, rect: Option<tauri::Rect>) -> bool {
+    if PANEL_STANDBY.load(Ordering::SeqCst) { place_standby(app,w); return false; }
     if in_hands() {
         place_hands(app, w);
         return false;
@@ -1966,6 +1993,7 @@ fn pump_cursor(app: AppHandle) {
     let mut sent: std::collections::HashMap<String, (f64, f64)> = std::collections::HashMap::new();
     let mut last_raw = (f64::NAN, f64::NAN);
     let mut was_down = false;
+    let mut cursor_suspended = false;
     let mut tap = tap::Tap::new();
     thread::spawn(move || loop {
         // A steady 8 ms beat (sleep alone drifts and bunches samples up).
@@ -2009,6 +2037,17 @@ fn pump_cursor(app: AppHandle) {
             was_down = down;
         } else {
             was_down = false;
+        }
+        // The full-screen orb needs no desktop cursor samples. Keep modifier-key and drawing input above
+        // responsive, but avoid the 125 Hz main-thread/window queries for an invisible desktop avatar.
+        if PANEL_STANDBY.load(Ordering::Relaxed) && !TYPING.load(Ordering::Relaxed) && !INK_WAIT.load(Ordering::Relaxed) {
+            cursor_suspended = true;
+            continue;
+        }
+        if cursor_suspended {
+            cursor_suspended = false;
+            last_raw = (f64::NAN, f64::NAN);
+            sent.clear();
         }
         // The voice helper draws the following sidekick itself: the page only needs the cursor for its own bookkeeping.
         // Except while typing: the field beside the cursor follows every sample.
@@ -2285,6 +2324,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("panel_show") => show_panel(app, None, false),
         Some("panel_size") => size_panel(app, msg.get("full").and_then(Value::as_bool) == Some(true)),
         Some("panel_hands") => hands_panel(app, msg.get("mode").and_then(Value::as_u64).unwrap_or(0).min(2) as u8),
+        Some("panel_standby") => standby_panel(app,msg.get("on").and_then(Value::as_bool)==Some(true)),
         Some("panel_glass") => {
             let kind = msg.get("glass").and_then(Value::as_u64).unwrap_or(0).min(2) as u8;
             if PANEL_GLASS.swap(kind, Ordering::SeqCst) != kind {

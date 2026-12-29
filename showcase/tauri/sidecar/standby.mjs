@@ -54,15 +54,21 @@ export function createStandby({ helper = earHelper, start = spawn, locked = asyn
   let want = false, p = null, since = 0, tries = 0, timer = null, firing = false;
   const quit = () => { const was = p; p = null; clearTimeout(timer); if (was) { try { was.stdin.end(); } catch { /* gone */ } later(() => { try { was.kill(); } catch { /* gone */ } }, 500); } };
   function off(why = 'asked') { if (!want) return false; want = false; quit(); log('standby', { on: false, why }); changed(); return true; }
-  async function clapped(info) {
+  async function trigger(source = 'clap', info = {}) {
     if (!want || firing) return; firing = true;
-    try { if (await locked().catch(() => false)) { log('standby', { clap: 'locked' }); return; } if (!want) return; log('standby', { clap: true, gap: info.gap }); off('clap'); wake(); } finally { firing = false; }
+    const at = now();
+    try {
+      if (await locked().catch(() => true)) { log('standby', { wake:source, blocked:'locked_or_unknown' }); return false; }
+      if (!want) return false;
+      log('standby', { wake:source, ...(source==='clap'?{clap:true,gap:info.gap}:{}), checkMs:now()-at });
+      off(source); wake({source,at}); return true;
+    } finally { firing = false; }
   }
   /** → '' once it listens, or why it can't, in plain words. */
   function listen() {
     const bin = helper(); if (!bin) return Promise.resolve('The part that hears a clap is missing from this build. Quit me and open me again, and look for “standby helper: built”.');
     return new Promise((ok) => {
-      const mine = start(bin, [], { stdio: ['pipe', 'pipe', 'ignore'] }), claps = createClaps((x) => { if (p === mine) void clapped(x); }); p = mine; let buf = '', said = false; const born = now(), tell = (t) => { if (!said) { said = true; clearTimeout(slow); ok(t); } }, slow = later(() => tell('The microphone did not start. Try once more.'), 20_000); // the first time, macOS asks him about the microphone
+      const mine = start(bin, [], { stdio: ['pipe', 'pipe', 'ignore'] }), claps = createClaps((x) => { if (p === mine) void trigger('clap',x); }); p = mine; let buf = '', said = false; const born = now(), tell = (t) => { if (!said) { said = true; clearTimeout(slow); ok(t); } }, slow = later(() => tell('The microphone did not start. Try once more.'), 20_000);
       mine.stdin.on('error', () => {}); mine.on('error', () => { if (p === mine) p = null; tell('The part that hears a clap did not start. Try once more.'); });
       mine.on('exit', () => { if (p !== mine) return tell('Stopped.'); p = null; if (!want) return tell('Stopped.'); if (!said) return tell('The microphone did not start. Try once more.'); if (now() - born > 60_000) tries = 0; if (++tries > 6) { note('I stopped listening for a clap: the microphone kept changing. Say “standby” to start again.'); return off('mic'); } timer = later(() => { if (want && !p) void listen().then((why) => { if (why && want) { note(why); off('error'); } }); }, 700 * tries); });
       mine.stdout.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) { let m; try { m = JSON.parse(buf.slice(0, i)); } catch { continue; } if (m.ready) tell(''); else if (m.error) tell(m.error === 'permission' ? 'macOS is not letting me use the microphone. Open System Settings, Privacy & Security, Microphone, and switch Jarvis on.' : 'I found no microphone that works.'); else claps.feed(m); } if (buf.length > 200_000) buf = ''; });
@@ -70,7 +76,7 @@ export function createStandby({ helper = earHelper, start = spawn, locked = asyn
   }
   return {
     async on() { if (want) return ''; want = true; since = now(); tries = 0; changed(); const why = await listen(); if (!want) return ''; if (why) { off('error'); return why; } log('standby', { on: true }); return ''; },
-    off, get active() { return want; }, view: () => ({ on: want, since: want ? since : null }),
+    off, trigger, get active() { return want; }, view: () => ({ on: want, since: want ? since : null }),
   };
 }
 const NAME = "(?:(?:hey|ok|okay) )?(?:jarvis )?", POLITE = '(?:(?:please|can you|could you|now) )*';

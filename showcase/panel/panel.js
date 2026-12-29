@@ -375,14 +375,18 @@
     live.add({ me, canvas });
     return me;
   }
-  let lastFrame = 0;
+  let lastFrame = 0, frameRequest = null;
+  const resumeAvatar=()=>{if(!frameRequest&&!document.hidden&&!state?.standby)frameRequest=requestAnimationFrame(loop);};
+  document.addEventListener('visibilitychange',resumeAvatar);
   function loop(now) {
-    requestAnimationFrame(loop);
+    frameRequest=null;
+    if(document.hidden||state?.standby||$('frame').classList.contains('shut'))return;
+    resumeAvatar();
     const dt = Math.min(1 / 30, (now - (lastFrame || now)) / 1000); lastFrame = now;
     if (document.hidden || $('frame').classList.contains('shut')) return;
     for (const { me, canvas } of live) if (canvas.isConnected && canvas.offsetParent) me.step(dt);
   }
-  requestAnimationFrame(loop);
+  resumeAvatar();
 
   // Keep look changes in the avatar so the header doesn't reflow.
   // The same size and detail as the look tiles (fewer dots than that and the faces turn to noise).
@@ -480,7 +484,10 @@
   function chatPage() {
     if (!chatInput) {
       chatInput = el('textarea', { id: 'chat-input', rows: 1, maxLength: 2000, dir: 'auto', autocomplete: 'off' });
-      chatInput.addEventListener('input', growChat);
+      let warmAt=0;
+      const prepare=()=>{const now=Date.now();if(now-warmAt<15000)return;warmAt=now;send({type:'prepare_chat'});};
+      chatInput.addEventListener('focus',prepare);
+      chatInput.addEventListener('input',()=>{growChat();prepare();});
       // Enter sends, Shift+Enter is a new line (and Enter while composing with an input method is left alone).
       chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) submitChat(e); });
     }
@@ -1700,7 +1707,7 @@
     else if (e.animationName === 'crt-off' && body.classList.contains('shutting')) { body.classList.remove('shutting'); body.classList.add('shut'); }
   });
   window.__panelOpen = (fromBottom = false) => {
-    body.classList.remove('shut', 'shutting', 'opening');
+    body.classList.remove('shut', 'shutting', 'opening');resumeAvatar();
     // The Roamie switches on with the panel, and waves if it's been a while.
     if (avatar) { avatar.kit.vanish(null, true); setTimeout(() => { avatar.appear(); if (Date.now() - seen.opened > 10 * 60e3) setTimeout(() => avatar.act('wave'), 500); seen.opened = Date.now(); }, REDUCED.matches ? 0 : 120); }
     body.classList.toggle('from-bottom', !!fromBottom);
@@ -1736,7 +1743,7 @@
       const first = !state; state = m.state;
       if (m.state.mtab === 'facts' || m.state.mtab === 'commits') ui.mtab = m.state.mtab;
       if (ui.arm && !document.querySelector(`[data-k="${CSS.escape(ui.arm)}"]`)) ui.arm = null;
-      render(null, first); if (!CARD) window.Rise?.state(state);
+      if(!state.standby){render(null, first);resumeAvatar();} if (!CARD) window.Rise?.state(state);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }
     else if (m.kind === 'asked') asked(m.id, m.error);
@@ -1750,7 +1757,7 @@
   };
   if (CARD) { document.documentElement.classList.add('in-card'); if (CARD.startsWith('tab:')) show(CARD.slice(4)); }
   else window.HandMode?.init({ send, act, icon: (n) => dashUi?.ic(n) ?? icon(n), areas: () => dashUi?.areas() ?? [], get: () => state });
-  if (!CARD) window.Rise?.init({ icon: (n) => dashUi?.ic(n) ?? icon(n), areas: () => dashUi?.areas() ?? [], go: (area) => { send({ type: 'dash', do: 'area', area }); if (state?.dash) state.dash.area = area; show('home'); render(); } });
+  if (!CARD) window.Rise?.init({ icon: (n) => dashUi?.ic(n) ?? icon(n), areas: () => dashUi?.areas() ?? [], standby:(wake)=>send({type:'dash',do:'standby',on:false,wake}),restore:()=>send({type:'standby_view_end'}),paint:(at)=>send({type:'wake_painted',at,ms:Math.max(0,Date.now()-at)}),go: (area) => { if(area==='chat'){show('chat');render();return;}send({ type: 'dash', do: 'area', area }); if (state?.dash) state.dash.area = area; show('home'); render(); } });
   send({ type: 'panel_open' });
   // The first show: the window was made hidden, so the switch-on is played here (main.rs's call may land
   // before this script has run).

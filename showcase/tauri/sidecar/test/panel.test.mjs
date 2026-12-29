@@ -202,7 +202,7 @@ assert.equal($('#tab-accounts').getAttribute('aria-selected'), 'true');
 const handler = read('../sidekick.mjs').match(/function panelAsk\([\s\S]*?\n}/)[0];
 const replies = [], queued = [];
 const shell = {
-  busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, voiceAsks: { answer: (t) => (t === 'yes' ? { id: 'a1', verdict: 'yes' } : null) }, logLine: noop,
+  quickRoute:()=>false,config:{replies:'text'},busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, voiceAsks: { answer: (t) => (t === 'yes' ? { id: 'a1', verdict: 'yes' } : null) }, logLine: noop,
   send: m => replies.push(m.msg), ensureModel: () => true, whereNow: noop,
   enqueue: text => queued.push(text), openPanel: noop, frontSoon: null,
 };

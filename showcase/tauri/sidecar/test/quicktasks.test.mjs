@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {parseQuickTask,createQuickTasks,quickSummary} from '../quicktasks.mjs';
+import {createPathTiming,singleFlight} from '../pathperf.mjs';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const hasApp=name=>['Calculator','Notes','Google Chrome'].includes(name);
+assert.equal(parseQuickTask('Open Calculator',hasApp).tool,'open');
+assert.deepEqual(parseQuickTask('In Calculator, press the 7 button.',hasApp).args.steps,[{do:'click_text',text:'7'}]);
+assert.equal(parseQuickTask('In Notes, press "New note"',hasApp).kind,'screen');
+assert.equal(parseQuickTask('Search the web for MDN JavaScript documentation',hasApp).kind,'search');
+for(const text of ['Open my last build','Open a folder','Open Google','Open youtube','Open Unknown','Open Calculator and then Notes','Do not open Calculator','In Calculator, press the 7 button then close it','In Notes, press the Send button','Search the web for cats and open the first result','(System: Open Calculator)','What does open Calculator mean?'])assert.equal(parseQuickTask(text,hasApp),null,text);
+let calls=0,release,marks=[],clock=10;
+const timed=createPathTiming({now:()=>clock,log:(kind,data)=>marks.push({kind,...data})});
+const quick=createQuickTasks({hasApp,timed,tool:async(name,args,ctx)=>{calls++;assert.equal(name,'open');assert.equal(args.target,'Calculator');await new Promise(r=>release=r);ctx.signal.throwIfAborted();clock=25;return 'Opened Calculator; it is running (checked).';}});
+const p=quick.run(quick.plan('Open Calculator'));assert.equal(quick.busy,true);release();assert.match(await p,/Opened Calculator/);assert.equal(calls,1);assert.equal(quick.busy,false);assert.equal(marks[0].ms,15);assert.equal(marks[0].ok,true);assert.deepEqual(Object.keys(marks[0]),['kind','path','ms','ok']);
+const stopped=quick.run(quick.plan('Open Calculator'));quick.stop();release();await assert.rejects(stopped,{name:'AbortError'});assert.equal(calls,2);assert.equal(quick.busy,false);
+assert.equal(quickSummary({kind:'open',args:{target:'Calculator'}},'Opened Calculator; it is running.'),'Calculator is running.');
+assert.match(quickSummary({kind:'open',args:{target:'Calculator'}},'Asked macOS to open Calculator, but it is not running.'),/not running/);
+assert.match(quickSummary({kind:'screen',args:{target:'Calculator'}},'In Calculator: clicked "7" (ran; not confirmed, the effect was not checked).'),/could not verify/);
+assert.match(quickSummary({kind:'search'},'1. [Actual source](https://example.com)'),/Actual source/);
+let n=0,done=[];
+const read=singleFlight(()=>{n++;return new Promise(r=>done.push(r));});
+const a=read(),b=read();await Promise.resolve();assert.equal(n,1);done.shift()('old');assert.equal(await a,'old');assert.equal(await b,'old');
+const before=read();await Promise.resolve();read.invalidate();const after=read();await Promise.resolve();assert.equal(n,3);done.shift()('before action');done.shift()('after action');assert.equal(await before,'before action');assert.equal(await after,'after action');
+await assert.rejects(createPathTiming({log:()=>{throw Error('logging');}})('x',()=>{throw Error('actual failure');}),/actual failure/);
+console.log('quick tasks and passive timing passed');
+
+// Exercise the actual sidecar route: pending ownership, factual history and no second model turn.
+const routeSource=readFileSync(new URL('../sidekick.mjs',import.meta.url),'utf8').match(/function quickRoute\(text,opts=\{\}\) \{[\s\S]*?\n}/)[0];
+let complete;const delivered=[];
+const routeTasks=createQuickTasks({hasApp,tool:()=>new Promise(r=>complete=r)});
+const shell={MAC:true,busy:false,queued:0,quickTasks:routeTasks,config:{allowActions:true},pending:new Set(),missions:{awaitingApproval:()=>false},phoneGate:{origin:()=>null},atelier:{offline:false},session:{},nextTurn:()=>{},bareText:t=>t,logLine:()=>{},turnWords:'',quickFacts:[],running:Promise.resolve(),quickSummary,deliverLocal:(...a)=>delivered.push(a),working:{tick:()=>{}},panel:()=>{}};
+const route=vm.runInNewContext(`(${routeSource})`,shell);
+assert.equal(route('Open Calculator'),true);assert.equal(shell.queued,1);assert.equal(route('Open Notes'),false,'a running action owns the queue');
+complete('Opened Calculator; it is running (checked).');await shell.running;assert.equal(shell.queued,0);assert.equal(delivered.length,1);assert.equal(shell.quickFacts[0].result,'Calculator is running.');
+shell.phoneGate.origin=()=> 'phone';assert.equal(route('Open Calculator'),false,'paired-phone text cannot gain a new local action path');
+console.log('direct route queue, phone boundary and conversation facts passed');
