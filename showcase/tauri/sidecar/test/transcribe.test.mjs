@@ -57,3 +57,19 @@ test('typed wherever the cursor is; pasted if that fails; the real reason, and h
   typeFail = 'password-field'; clip = 'x'; assert.match((await go('four ')).say, /password/); assert.equal(clip, 'x');
   const notes = [], t = createTranscribe({ paste: async () => ({ say: 'Why.' }), note: (n) => notes.push(n) }); t.set(true); await t.handle('hi'); assert.equal(notes.at(-1), 'Why.'); t.set(false);
 });
+test('dictation keys: one take is typed with the same checks, whether or not transcribe mode is on', async () => {
+  const pasted = [], notes = [];
+  let secret = false;
+  const t = createTranscribe({ paste: async (x) => { pasted.push(x); return true; }, note: (n) => notes.push(n), isPrivate: async () => secret });
+  assert.equal(await t.once('see you at six'), true);
+  assert.equal(t.on(), false, 'it does not turn the mode on');
+  assert.equal(await t.once('stop transcribing'), true, 'the stop phrase is just words here');
+  assert.deepEqual(pasted, ['see you at six ', 'stop transcribing ']);
+  await t.once('my card is 4111 1111 1111 1111');
+  secret = true;
+  await t.once('hello');
+  assert.equal(pasted.length, 2, 'no card number, and nothing into a window that holds passwords');
+  assert.equal(notes.length, 2);
+  assert.equal(await t.once('   '), true);
+  assert.equal(pasted.length, 2);
+});

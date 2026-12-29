@@ -21,6 +21,14 @@ fn final_words_reach_the_sidecar_with_their_area_and_timing_only() {
 }
 
 #[test]
+fn dictated_words_say_so_and_nothing_else_does() {
+    let m = for_sidecar(&json!({ "type": "final", "text": "see you at six", "ms": 300, "via": "recognizer", "dictate": true })).unwrap();
+    assert_eq!(m, json!({ "type": "voice", "text": "see you at six", "area": null, "ms": 300, "via": "recognizer", "dictate": true }));
+    let m = for_sidecar(&json!({ "type": "final", "text": "hi", "dictate": "yes" })).unwrap();
+    assert_eq!(m.get("dictate"), None);
+}
+
+#[test]
 fn errors_languages_and_mics_pass_through_renamed() {
     let m = for_sidecar(&json!({ "type": "error", "message": "no mic" })).unwrap();
     assert_eq!(m, json!({ "type": "voice_error", "message": "no mic" }));

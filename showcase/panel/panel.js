@@ -1265,13 +1265,13 @@
     const mac = state.os === 'mac';
     const options = pairs.map(([id, name]) => [id, mac && id !== 'off' ? id.split('+').map(k => MOD_SYMBOL[k]).join('') : name, name]);
     const hints = Object.fromEntries(pairs.map(([id, name]) => [id, id === 'off' ? 'You can still type on Home.'
-      : key === 'write' ? `Tap ${name}.` : id === state.writeKeys?.value ? `${name} swaps the two shortcuts.` : `Hold ${name} to talk.`]));
+      : key === 'write' ? `Tap ${name}.` : key === 'dictate' ? `Hold ${name} and speak.` : id === state.writeKeys?.value ? `${name} swaps the two shortcuts.` : `Hold ${name} to talk.`]));
     const choices = picks(label, options, value, id => act(`${key}:${id}`), key, hints);
     if (mac) choices.classList.add('keys-mac');
     return choices;
   }
   function shortcutsPage() {
-    const b = state.bind, sc = state.shortcuts, w = state.writeKeys;
+    const b = state.bind, sc = state.shortcuts, w = state.writeKeys, d = state.dictateKeys;
     if (b) {
       return [group('Shortcuts', 'Add these as custom shortcuts in your keyboard settings, with any keys you like.', null,
         BIND_ROWS.filter(([k]) => b[k]).map(([k, label]) => el('div', { className: 'setting' },
@@ -1284,6 +1284,8 @@
         shortcutPicks('Talk keys', 'talk', sc.talk)) : null,
       w ? group('Type to me', 'Type beside the cursor.', null,
         shortcutPicks('Type-to-ask keys', 'write', { ...w, pairs: [...w.pairs, ['off', 'Off']] })) : null,
+      d ? group('Dictation', 'Your words are typed where the cursor is, cleaned up.', null,
+        shortcutPicks('Dictation keys', 'dictate', { ...d, pairs: [...d.pairs, ['off', 'Off']] })) : null,
       group('Other keys', 'Press Esc to cancel.', null,
         sc.keys.map(({ id, words }) => {
           const rec = ui.rec === id, label = SHORTCUT_LABELS[id] ?? id;
@@ -1857,7 +1859,7 @@
       fallbacks: { on: true, slots: ['gemini:gemini-3.8-flash', ''], limited: [{ label: 'Claude', until: at + 40 * 60e3 }], using: 'gemini:gemini-3.8-flash' },
       // Effort per slot: '' is automatic (low); computer use is set to High, and backup 1 (Gemini, which only thinks at High) too.
       efforts: { default: '', computer: 'high', code: '', agents: '', draw: '', web: '', backup1: 'high', backup2: '' },
-      voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, studioSpeak: 'short', mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Roamies', download: null }, askKeys: '⌥⌘', proactive: { level: 3 }, brief: { on: true, todoist: false, canTodoist: true, time: '08:00', loc: '32.08, 34.78' }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
+      voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, studioSpeak: 'short', mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Roamies', download: null }, askKeys: '⌥⌘', proactive: { level: 3 }, brief: { on: true, todoist: false, canTodoist: true, time: '08:00', loc: '32.08, 34.78' }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, dictateKeys: { value: 'control+shift', pairs: [['control+shift', 'Control+Shift'], ['control+command', 'Control+Command'], ['option+shift', 'Option+Shift']] },
       sound: true, notch: q.has('notch') || q.has('capsule') ? 'drop' : null, notchReal: q.has('notch'), actions: true, skipAllow: true, login: { on: true },
       update: { available: new URLSearchParams(location.search).has('update') && new URLSearchParams(location.search).get('update') !== 'failed' ? '0.9.1' : null, installing: false, checking: false, result: null },
       intro: false,

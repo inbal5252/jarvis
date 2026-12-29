@@ -62,11 +62,21 @@ export function createTranscribe({ paste, isPrivate = async () => false, note = 
     if (!t) return true;
     if (STOP_RE.test(t)) { set(false, 'voice'); return true; }
     if (START_RE.test(t)) return true; // said again while on: nothing to type
+    return put(t);
+  }
+  /** One take said with the dictation keys: typed like a piece of transcribe mode, with the same checks, whether or not the mode is on. */
+  function once(text) {
+    const p = line.then(async () => { const t = String(text ?? '').trim(); if (!t) return true; return put(t); });
+    line = p.catch(() => {});
+    return p;
+  }
+  // The checks every piece goes through, then the typing.
+  async function put(t) {
     if (hasSensitiveNumber(t)) { note('That looked like a card or ID number, so I did not type it.'); return true; }
     if (await isPrivate().catch(() => true)) { note("I won't type there: that window holds passwords or secrets, or I couldn't check it."); return true; }
     const ok = await paste(`${t} `).catch(() => false);
     if (ok === true) typed += t.length; else note(ok?.say ?? "macOS didn't let me type that. Say it again.");
     return true;
   }
-  return { on, set, handle };
+  return { on, set, handle, once };
 }

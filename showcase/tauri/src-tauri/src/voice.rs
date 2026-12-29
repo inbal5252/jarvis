@@ -58,6 +58,13 @@ pub(crate) fn start_voice(app: &AppHandle) {
     let chord = app.state::<TalkChord>().0.lock().unwrap().join(",");
     let mut cmd = Command::new(bin);
     cmd.arg("--chord").arg(chord);
+    #[cfg(target_os = "macos")]
+    {
+        let dictate = DICTATE_CHORD.lock().unwrap().join(",");
+        if !dictate.is_empty() {
+            cmd.arg("--dictate-chord").arg(dictate);
+        }
+    }
     if let Some(dir) = app.state::<VoiceModel>().0.lock().unwrap().clone() {
         cmd.arg("--model").arg(dir);
     }
@@ -323,7 +330,14 @@ fn for_sidecar(msg: &Value) -> Option<Value> {
         Some("pcm") => Some(json!({ "type": "voice_pcm", "data": msg.get("data") })),
         Some("pcm_end") => Some(json!({ "type": "voice_pcm_end", "spoke": msg.get("spoke") })),
         // area: the part of the screen marked with the pen while talking (a PNG, its rect and the strokes).
-        Some("final") => Some(json!({ "type": "voice", "text": msg.get("text"), "area": msg.get("area"), "ms": msg.get("ms"), "via": msg.get("via") })),
+        // dictate: said with the dictation keys, so the sidecar types it where the cursor is instead of answering it.
+        Some("final") => {
+            let mut m = json!({ "type": "voice", "text": msg.get("text"), "area": msg.get("area"), "ms": msg.get("ms"), "via": msg.get("via") });
+            if msg.get("dictate").and_then(Value::as_bool) == Some(true) {
+                m["dictate"] = json!(true);
+            }
+            Some(m)
+        }
         Some("error") => renamed("voice_error"),
         // The speech language the helper settled on: its engine, and whether Apple's servers do the recognising.
         Some("lang") => renamed("voice_lang"),

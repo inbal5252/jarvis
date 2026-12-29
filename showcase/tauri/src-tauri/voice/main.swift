@@ -5,6 +5,8 @@
 // (ends on a pause or another tap). JSON lines on stdout; exits when stdin closes.
 // Modifier state is read with CGEventSource, which needs no Input Monitoring permission.
 // While ⌃⌥ is held, moving the cursor draws on the screen (ink.swift); the marked area goes out with what was said.
+// The dictation keys (another pair, off unless set): held or tapped the same way, but what is said is marked "dictate"
+// for the app to type where the cursor is. No drawing then, and never Gemini Live's audio.
 // While listening, a small voice-bar pill rides beside the cursor (wave.swift) instead of a transcript bubble.
 // With the wake word on, it also listens quietly for "Hey Roamies" and starts a hands-free take on hearing it.
 import AVFoundation
@@ -816,6 +818,12 @@ final class Voice {
     // The talk chord: any two of ⌃ ⌥ ⌘ ⇧ (default ⌃⌥). Set with --chord or {"cmd":"chord"}.
     private static let allMods: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand, .maskShift]
     private var chordMask: CGEventFlags = [.maskControl, .maskAlternate]
+    // The dictation pair (empty: off). Set with --dictate-chord or {"cmd":"dictate_chord"}; never the same pair as talk.
+    private var dictateMask: CGEventFlags = []
+    // The pair that started this take, and whether it is a dictation take (the words are typed, not answered).
+    private var activeMask: CGEventFlags = [.maskControl, .maskAlternate]
+    private(set) var dictateTake = false
+    private var prevDictate = false
     static func mask(_ names: [String]) -> CGEventFlags? {
         var m: CGEventFlags = []
         for n in names {
@@ -833,7 +841,17 @@ final class Voice {
         guard let m = Self.mask(names) else { return log("ignored chord \(names)") }
         if phase == .wake { stopWake() } else if phase != .idle { cancel() }
         chordMask = m; blocked = true
+        if dictateMask == m { dictateMask = []; log("dictation keys off: they are the talk keys now") }
         log("talk chord: \(names.joined(separator: "+"))")
+    }
+    /// The dictation pair: two of ⌃ ⌥ ⌘ ⇧, or none (off). The talk pair is refused, so one press can't mean both.
+    func setDictateChord(_ names: [String]) {
+        let m = names.isEmpty ? CGEventFlags() : (Self.mask(names) ?? CGEventFlags())
+        if !names.isEmpty && m.isEmpty { return log("ignored dictation chord \(names)") }
+        if m == chordMask { return log("ignored dictation chord: it is the talk chord") }
+        if dictateTake && phase != .idle && phase != .wake { cancel() }
+        dictateMask = m; blocked = true
+        log(m.isEmpty ? "dictation keys: off" : "dictation keys: \(names.joined(separator: "+"))")
     }
 
     private static let modifierKeys: Set<CGKeyCode> = [0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F]
@@ -891,15 +909,18 @@ final class Voice {
 
     func tick() {
         // Drawing follows the keys: only while ⌃⌥ is down for a talk.
-        defer { ink.setArmed(phase == .armed || phase == .holding); ink.follow(); wave.tick(); buddy.tick() }
+        defer { ink.setArmed(!dictateTake && (phase == .armed || phase == .holding)); ink.follow(); wave.tick(); buddy.tick() }
         let now = uptime()
         let f = CGEventSource.flagsState(.combinedSessionState).intersection(Self.allMods)
-        let held = f.intersection(chordMask)
-        let down = held == chordMask // once talking, a stray extra modifier doesn't count as letting go
-        let extra = !f.subtracting(chordMask).isEmpty
+        // Between takes the talk pair is watched; during one, the pair that started it.
+        let mask = phase == .idle || phase == .wake ? chordMask : activeMask
+        let held = f.intersection(mask)
+        let down = held == mask // once talking, a stray extra modifier doesn't count as letting go
+        let extra = !f.subtracting(mask).isEmpty
         let chord = down && !extra
-        defer { prevChord = chord }
-        if held.isEmpty { blocked = false }
+        let dictChord = !dictateMask.isEmpty && f == dictateMask
+        defer { prevChord = chord; prevDictate = dictChord }
+        if f.intersection(chordMask.union(dictateMask)).isEmpty { blocked = false }
 
         // Debounced release: true only once ⌃⌥ has been up for releaseDebounce.
         let released: Bool = {
@@ -911,9 +932,11 @@ final class Voice {
         switch phase {
         case .idle:
             if chord && !prevChord && !blocked { arm(now) }
+            else if dictChord && !prevDictate && !blocked { arm(now, dictate: true) }
             else if wakeAllowed(now) { startWake(now) }
         case .wake:
             if chord && !prevChord && !blocked { stopWake(); arm(now); return }
+            if dictChord && !prevDictate && !blocked { stopWake(); arm(now, dictate: true); return }
             if !wakeOn || wakeHold { stopWake(); return } // while Roamies answers, the mic stays open but unheard
             let paused = !wakeText.isEmpty && now - heardAt > Self.wakePause && now - voiceAt > Self.wakePause / 2
             if paused && WakeWord.calledAlone(wakeText) { wakeLog("heard the name alone, then a pause"); return wakeUp(wakeText, "", now) }
@@ -947,8 +970,10 @@ final class Voice {
 
     // ---------- session ----------
 
-    private func arm(_ now: Double) {
+    private func arm(_ now: Double, dictate: Bool = false) {
         phase = .armed
+        dictateTake = dictate
+        activeMask = dictate ? dictateMask : chordMask
         nothingWait = 8
         chordAt = now
         heldAtArm = keysDown()
@@ -956,8 +981,8 @@ final class Voice {
         best = ""
         woke = false
         // The drawing layer first: starting the mic below holds this thread for a moment (longer with Bluetooth),
-        // and a drag begun in that moment would otherwise land in the app underneath.
-        ink.setArmed(true)
+        // and a drag begun in that moment would otherwise land in the app underneath. Dictation draws nothing.
+        ink.setArmed(!dictate)
         // ROAMIES_VOICE_DRYRUN_TEXT: what a dry run "hears", to test what goes out with the words (like pen marks).
         if dryRun { best = ProcessInfo.processInfo.environment["ROAMIES_VOICE_DRYRUN_TEXT"] ?? ""; return }
         // Already allowed: start the mic now so the first word isn't lost. Otherwise wait until
@@ -983,7 +1008,7 @@ final class Voice {
         if !dryRun && !openTake { OutputMute.begin() }
         wave.show()
         // wave: the cursor shows the listening, so the app shows no listening bubble.
-        emit(["type": "state", "state": "listening", "mode": mode, "wave": true])
+        emit(["type": "state", "state": "listening", "mode": dictateTake ? "dictate" : mode, "wave": true])
         if !best.isEmpty { emit(["type": "partial", "text": best]) }
     }
 
@@ -1018,6 +1043,8 @@ final class Voice {
         finishTimer?.invalidate(); finishTimer = nil
         rec?.cancel(); rec = nil
         phase = .idle
+        let dictated = dictateTake // the words of a dictation take are typed by the app, not answered
+        dictateTake = false
         woke = false; wakeCooldownUntil = uptime() + Self.wakeCooldown
         // Gemini Live mic mode: the words went out as audio; the app starts the answer on pcm_end. A circled area isn't sent
         // along in this mode (it is dropped, as when nothing is said).
@@ -1055,7 +1082,7 @@ final class Voice {
         // What was marked on screen while talking rides along with the words.
         ink.take { area in
             var msg: [String: Any] = ["type": "final", "text": text, "ms": Int(((uptime() - self.finishedAt) * 1000).rounded()), "via": self.endedVia]
-            if let area { msg["area"] = area }
+            if dictated { msg["dictate"] = true } else if let area { msg["area"] = area }
             log("sent what was said\(area == nil ? "" : ", with the circled area")")
             emit(msg)
             rest()
@@ -1067,7 +1094,7 @@ final class Voice {
         rec?.cancel(); rec = nil
         finishTimer?.invalidate(); finishTimer = nil
         phase = .idle
-        pcmTake = false; openTake = false
+        pcmTake = false; openTake = false; dictateTake = false
         woke = false; wakeCooldownUntil = uptime() + Self.wakeCooldown
         reportEmpty = false
         ink.clear()
@@ -1199,6 +1226,7 @@ final class Voice {
         // Same mic, same recogniser: what follows the phrase is already the start of the take.
         woke = true
         wakeWords = max(0, WakeWord.tokens(text).count - WakeWord.tokens(rest).count)
+        dictateTake = false; activeMask = chordMask
         phase = .handsFree
         chordAt = now
         best = rest
@@ -1249,7 +1277,7 @@ final class Voice {
             onError: { [weak self] err in guard let self, self.rec === mine else { return }; self.onError(err) }
         )
         pcmTake = false
-        if pcmMode && phase != .wake { pcmTake = true; mine = PcmRecognizer(cb); log("speech: pcm (Gemini Live)"); return mine }
+        if pcmMode && phase != .wake && !dictateTake { pcmTake = true; mine = PcmRecognizer(cb); log("speech: pcm (Gemini Live)"); return mine }
         let engine = takeEngine()
         if phase != .wake { // one line per take, not per wake window
             let shown = engine.locale?.identifier ?? (engine.analyzer ? "auto" : legacySpeechLocale()?.identifier ?? "auto")
@@ -1780,6 +1808,7 @@ var signalSources: [DispatchSourceSignal] = []
 let voice = Voice()
 if args.contains("--no-mute") { OutputMute.enabled = false }
 if let i = args.firstIndex(of: "--chord"), i + 1 < args.count { voice.setChord(args[i + 1].components(separatedBy: ",")) }
+if let i = args.firstIndex(of: "--dictate-chord"), i + 1 < args.count { voice.setDictateChord(args[i + 1].components(separatedBy: ",").filter { !$0.isEmpty }) }
 if LiveTest.url != nil { OutputMute.enabled = false; voice.setWake(true); LiveTest.start() }
 let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { _ in voice.tick() }
 RunLoop.main.add(timer, forMode: .common)
@@ -1795,6 +1824,7 @@ Thread.detachNewThread {
         case "buddy": DispatchQueue.main.async { if msg["on"] as? Bool == true { voice.buddy.show(msg) } else { voice.buddy.hide() } }
         case "buddy_alpha": if let a = msg["a"] as? Double { DispatchQueue.main.async { voice.buddy.setHidden(a < 0.5) } }
         case "chord": if let mods = msg["mods"] as? [String] { DispatchQueue.main.async { voice.setChord(mods) } }
+        case "dictate_chord": if let mods = msg["mods"] as? [String] { DispatchQueue.main.async { voice.setDictateChord(mods) } }
         case "watch_clicks": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.watchClicks = on }
         case "sound": if let on = msg["on"] as? Bool { DispatchQueue.main.async { SnapCue.soundOn = on } }
         // The listening pill beside the cursor: off while the notch capsule shows it instead.

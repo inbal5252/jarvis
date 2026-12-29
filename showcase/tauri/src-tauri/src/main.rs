@@ -95,6 +95,8 @@ static TYPING: AtomicBool = AtomicBool::new(false);
 static INK_WAIT: AtomicBool = AtomicBool::new(false);
 /// The type-to-ask pair as tap.rs bits (0: none, as on Wayland): a quick tap of it opens the text field by the cursor.
 static WRITE_CHORD: AtomicU8 = AtomicU8::new(0);
+/// macOS: the dictation pair passed to the voice helper (empty: off). Held or tapped, what is said is typed where the cursor is.
+pub(crate) static DICTATE_CHORD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The cursor is over something clickable in an overlay (a card, its buttons): a click there is on Roamies, not the app below.
 pub(crate) static OVERLAY_HOT: AtomicBool = AtomicBool::new(false);
 
@@ -2367,6 +2369,15 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 tap::mask(&m.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect::<Vec<_>>())
             });
             WRITE_CHORD.store(write.unwrap_or(0), Ordering::Relaxed);
+            // The dictation pair: two names, or none (off). Only the macOS voice helper knows the command.
+            if let Some(mods) = msg.get("dictate").and_then(Value::as_array) {
+                let mods: Vec<String> = mods.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+                if mods.is_empty() || mods.len() == 2 {
+                    #[cfg(target_os = "macos")]
+                    to_voice(app, &json!({ "cmd": "dictate_chord", "mods": &mods }));
+                    *DICTATE_CHORD.lock().unwrap() = mods;
+                }
+            }
         }
         // Listen right away, hands-free (after an area snap: snap, then just talk).
         // wait: seconds the mic waits for words (auto-listen's setting, #44).
