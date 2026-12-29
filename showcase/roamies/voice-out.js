@@ -7,7 +7,7 @@
   // Linux (WebKitGTK, #80): a chunk that comes just after the audio ran out (a stream in bursts, or an audio clock
   // running ahead over Bluetooth) restarts it behind a cushion that doubles each time, so the rest join up. Longer
   // pauses (a tool running) don't count; it eases back after a reply with none late. Elsewhere it stays LEAD.
-  const ADAPT = true, MAX_LEAD = 1, JITTER = 0.5;
+  const ADAPT = true, MAX_LEAD = window.ROAMIE_LINUX ? 1 : 0.75, JITTER = 0.5;
   let lead = LEAD, late = false;
   let ac = null, out = null, meter = null, buf = null, id = null, endAt = 0, lv = 0;
   const live = new Set();
@@ -101,7 +101,9 @@
     if (!live.size) { out.gain.cancelScheduledValues(now); out.gain.setValueAtTime(0, now); out.gain.linearRampToValueAtTime(1, now + 0.03); }
     const gap = endAt ? now - endAt : 0; // > 0: what was queued has already played out
     if (gap > 0.01 && gap < JITTER) report('underrun', { gapMs: Math.round(gap * 1000) });
-    let cushion = endAt && gap < 0 ? 0 : LEAD;
+    // On the Mac, carry the cushion learned from a bursty reply into the first chunk of the next one.
+    // Previously it was learned and then ignored at every new reply, so every answer could cut once.
+    let cushion = endAt && gap < 0 ? 0 : !endAt && !window.ROAMIE_LINUX ? lead : LEAD;
     if (ADAPT && gap > 0 && gap < JITTER) { late = true; lead = Math.min(MAX_LEAD, lead * 2); cushion = lead; }
     const at = Math.max(endAt, now + cushion);
     s.start(at); endAt = at + b.duration; secs += b.duration; sched.push([at, b.duration]);

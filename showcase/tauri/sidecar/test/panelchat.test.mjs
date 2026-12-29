@@ -104,12 +104,16 @@ assert.equal($('#chat-input'), input, 'the same input stays mounted');
 assert.equal(document.activeElement, input);
 assert.equal(sent.filter(([c]) => c === 'panel_hide').length, 0);
 
-// Busy: the indicator and Stop show, Send waits, and Stop uses the normal stop action.
+// Busy: the indicator and Stop show, but a new request can ask Jarvis to switch tasks.
 chat([{ role: 'user', text: 'what is up', pending: true }], { busy: true, status: { state: 'busy', text: 'Thinking' } });
 assert.equal($('#chat-busy').hidden, false);
 assert.equal($('#chat-busy').textContent, `${NAME} is working…`);
 assert.equal($('#chat-stop').hidden, false);
-assert.equal($('#chat-send').disabled, true);
+assert.equal($('#chat-send').disabled, false);
+input.value = 'open the page now';
+$('.chat-box').dispatchEvent(new window.Event('submit', { cancelable: true }));
+assert.equal(mine('panel_ask').at(-1).text, 'open the page now');
+window.__panel({ kind: 'asked', id: mine('panel_ask').at(-1).id, error: null });
 $('#chat-stop').click();
 assert.deepEqual({ ...sent.at(-1)[1] }, { type: 'menu', id: 'stop' });
 // The reply arrives (text only) and the controls come back; a draft typed meanwhile and the focus are kept.
@@ -126,13 +130,13 @@ assert.equal(document.activeElement, input);
 // A failed send keeps the draft and says so; an empty box sends nothing.
 $('.chat-box').dispatchEvent(new window.Event('submit', { cancelable: true }));
 const id = mine('panel_ask').at(-1).id;
-assert.equal(mine('panel_ask').length, 2);
+assert.equal(mine('panel_ask').length, 3);
 window.__panel({ kind: 'asked', id, error: 'Not sent' });
 assert.equal(input.value, 'next one');
 assert.equal($('#note').textContent, 'Not sent');
 input.value = '   ';
 $('.chat-box').dispatchEvent(new window.Event('submit', { cancelable: true }));
-assert.equal(mine('panel_ask').length, 2);
+assert.equal(mine('panel_ask').length, 3);
 
 // Generated files open using the exact reference, never a path from message text.
 chat([{role:'assistant',text:'Ready',open:'build-bad01234'}],{status:{state:'off'}});
@@ -149,21 +153,28 @@ assert.equal($('#pane-chat').hidden, true);
 // ---- the sidecar side: a chat message is a text-only turn, everything else unchanged ----
 const src = read('../sidekick.mjs');
 const handler = src.match(/function panelAsk\([\s\S]*?\n}/)[0];
-const queued = [], replies = [];
-const shell = { quickRoute:()=>false, config:{replies:'text'}, busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, voiceAsks: { answer: () => null }, logLine: noop, send: (m) => replies.push(m.msg), ensureModel: () => true, whereNow: noop, enqueue: (...a) => queued.push(a), openPanel: noop, frontSoon: null };
+const queued = [], replies = [], localReceived = [];
+const shell = { quickRoute:()=>false,quickTasks:{busy:false},switchRequest:null,goingOn:()=>[{label:'the current task'}],clipWords:x=>x,onMenu:async()=>{},localChat:{receive:(_t,fn)=>{localReceived.push(fn);return true}},MAC:false, config:{replies:'text'}, busy: false, queued: 0, loggingIn: null, onboarding: false, barAsk: null, voiceAsks: { answer: () => null }, logLine: noop, send: (m) => replies.push(m.msg), ensureModel: () => true, whereNow: noop, enqueue: (...a) => queued.push(a), openPanel: noop, frontSoon: null };
 const ask = vm.runInNewContext(`(${handler})`, shell);
 ask({ id: 1, text: 'typed on home' });
 ask({ id: 2, text: ' typed in chat ', chat: true });
 assert.equal(JSON.stringify(queued), JSON.stringify([['typed on home'], ['typed in chat', { textOnly: true }]]));
 shell.busy = true;
 ask({ id: 3, text: 'x', chat: true });
-assert.match(replies.at(-1).error, /busy/i);
+assert.equal(replies.at(-1).error,null);
+assert.match(await localReceived.at(-1)(),/Stop it and switch/);
 assert.equal(queued.length, 2);
 shell.busy=false;shell.config.replies='voice';
 ask({id:4,text:'Speak from chat too',chat:true});
 assert.equal(queued.at(-1)[1].textOnly,false,'voice preference also applies to Chat');
 let fastText=null;shell.quickRoute=t=>{fastText=t;return true;};
 ask({id:5,text:'Open Calculator',chat:true});assert.equal(fastText,'Open Calculator');assert.equal(queued.length,3,'a handled direct action is never sent to the model again');
+shell.quickRoute=()=>false;shell.busy=true;
+ask({id:6,text:'open the next page',chat:true});
+assert.match(await localReceived.at(-1)(),/Stop it and switch/);
+ask({id:7,text:'yes, switch',chat:true});
+await new Promise(resolve=>setTimeout(resolve,0));
+assert.equal(queued.at(-1)[0],'open the next page','the confirmed request starts after stopping the old one');
 // The turn: no voice, the Live model's audio muted, its transcript kept.
 assert.match(src, /muted: textOnly \|\| config\.liveAudio === false/);
 assert.match(src, /VOICE_ON\(\) && !textOnly \? speech\.start/);

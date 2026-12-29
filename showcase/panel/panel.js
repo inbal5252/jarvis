@@ -437,7 +437,7 @@
   let chatInput = null, chatSig = '';
   function submitChat(e) {
     e?.preventDefault();
-    if (!state || state.busy || pending) return;
+    if (!state || pending) return;
     const text = chatInput.value.trim();
     if (!text) return chatInput.focus();
     const id = ++request;
@@ -466,8 +466,8 @@
     $('chat-busy').hidden = !(busy||state.localWork);
     $('chat-busy').textContent=state.localWork||state.name+' is working…';
     $('chat-stop').hidden = !(busy||state.localWork);
-    $('chat-send').disabled = !!busy || !!pending;
-    chatInput.placeholder = busy ? `${state.name} is answering…` : `Message ${state.name}…`;
+    $('chat-send').disabled = !!pending;
+    chatInput.placeholder = busy ? `Ask ${state.name} to switch tasks…` : `Message ${state.name}…`;
   }
   // While the talk is short: a few things to ask. Pressing one only writes it in the box.
   const IDEAS = ['Goal mode for 2 hours, ', 'Live guide, ', 'Build a website for ', 'Make a 3D model of ', 'Make a motion graphics video about ', 'Local commands', 'New tools'];
@@ -498,8 +498,8 @@
       el('p', { id: 'chat-busy', className: 'chat-busy', role: 'status', hidden: !(state.busy||state.localWork), textContent: state.localWork||`${state.name} is working…` }),
       el('form', { className: 'chat-box', on: { submit: submitChat } }, chatInput,
         el('button', { id: 'chat-stop', className: 'px btn ghost', type: 'button', hidden: !(state.busy||state.localWork), 'data-k': 'chat-stop', 'aria-label': `Stop ${state.name}`, title: `Stop ${state.name}`, on: { click: () => act('stop') } }, icon('stop')),
-        el('button', { id: 'chat-send', className: 'px btn primary', type: 'submit', disabled: !!state.busy || !!pending, 'data-k': 'chat-send', 'aria-label': 'Send message' }, icon('send'))));
-    chatInput.placeholder = state.busy ? `${state.name} is answering…` : `Message ${state.name}…`;
+        el('button', { id: 'chat-send', className: 'px btn primary', type: 'submit', disabled: !!pending, 'data-k': 'chat-send', 'aria-label': 'Send message' }, icon('send'))));
+    chatInput.placeholder = state.busy ? `Ask ${state.name} to switch tasks…` : `Message ${state.name}…`;
     setTimeout(() => { const l = $('chat-list'); if (tab === 'chat' && l) l.scrollTop = l.scrollHeight; }, 0); // newest at the bottom once it is laid out
     return [page];
   }

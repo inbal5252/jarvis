@@ -67,7 +67,7 @@ const dayOf = (t) => new Date(t).toLocaleDateString('en-CA');
  * createCallMe({ config, save(), push({ title, body, ring }) -> how many phones took it, speak(prompt) (his iPhone hears it, in a call), brief() -> the briefing's prompt,
  *   asks() -> [{ id, text, choices, at }], choose(id, value) -> bool, waiting() -> [{ id, title }], idle() -> ms since he touched the Mac, quiet() -> bool, backup(line) -> asks Instinct, who(), changed(), log, now })
  */
-export function createCallMe({ config, save = () => {}, push, speak, brief = async () => null, asks = () => [], choose = () => false, waiting = () => [], idle = async () => 0, quiet = () => false, away = () => false, still0 = () => null, backup = async () => {}, tone = async () => false, hasTone = () => false, hush = async () => {}, tel = null, onCall = () => false, tellCall = () => {}, held = () => [], taken = () => {}, who = () => 'the user', changed = () => {}, log = () => {}, now = Date.now, limits = RING }) {
+export function createCallMe({ config, save = () => {}, push, speak, brief = async () => null, answered = () => {}, active = () => true, asks = () => [], choose = () => false, waiting = () => [], idle = async () => 0, quiet = () => false, away = () => false, still0 = () => null, backup = async () => {}, tone = async () => false, hasTone = () => false, hush = async () => {}, tel = null, onCall = () => false, tellCall = () => {}, held = () => [], taken = () => {}, who = () => 'the user', changed = () => {}, log = () => {}, now = Date.now, limits = RING }) {
   let ring = null, missed = null, timer = null, seq = 0, done = [], lastWork = 0; const told = new Map(); let fresh = []; // fresh: big news he has not heard yet
   // told: what he was already rung about
   const plans = () => (Array.isArray(config.callPlans) ? config.callPlans : []);
@@ -78,6 +78,8 @@ export function createCallMe({ config, save = () => {}, push, speak, brief = asy
   async function start({ kind, why, line = null, briefing = false, askId = null }) {
     if (ring?.state === 'ringing') return { ok: false, say: 'I am already calling your phone.' };
     const me = ring = { id: `r${++seq}-${now().toString(36)}`, kind, why: clip(why, 90), line, briefing, askId, state: 'ringing' }; missed = null; changed();
+    // Gather the briefing while the phone rings. Answering must never wait for weather or a connected calendar.
+    if (briefing) me.brief = Promise.resolve().then(brief).catch(() => null).then((value) => { me.briefReady = true; return value; });
     const miss = (title = 'You missed a call from Jarvis') => { const m = { why: me.why, line: me.line, briefing: me.briefing, kind: me.kind, at: now() }; over('missed'); missed = m; changed(); void push({ title, body: me.why }).catch(() => {}); if (kind !== 'done' && config.callBackup !== false) void backup(me.why).catch(() => {}); };
     // With the phone line switched on (phoneline.mjs) he rings there and nowhere else: the app shows no ringing of its own (it once rang in both, and answering in the
     // app hung up the phone). A line that is just coming back gets a few seconds; when it can't ring at all, one notification says what it was about.
@@ -115,12 +117,21 @@ export function createCallMe({ config, save = () => {}, push, speak, brief = asy
     if (!ring || ring.id !== id || ring.state !== 'ringing') return false;
     if (what === 'decline') { over('declined'); return true; }
     if (what !== 'answer') return false;
-    const r = ring; over('answered');
+    const r = ring; over('answered'); answered({ at: Date.now(), kind: r.kind });
     // What came in while it rang is said now, on the phone, with what he was rung about.
     const more = [...waitingWork().filter((x) => now() - x.at < 12 * 36e5).map(lineOf), ...held()].filter((x) => x && x !== r.line); if (waitingWork().length) { config.workDone = []; save(); }
     if (more.length && !r.briefing) r.line = [r.line, ...more].filter(Boolean).join(' ');
-    let prompt = r.briefing ? await brief().catch(() => null) : null;
-    prompt = prompt ? `(System, not ${who()}: you rang ${who()}'s iPhone for his briefing and he just answered, so this is a phone call. You are Jarvis; greet him by his own name ("Good morning ${who()}."), never call him Jarvis, then give it.) ${prompt}${more.length ? ` Then also tell him: ${JSON.stringify(more.join(' '))}` : ''}`
+    // If he answers before a slow source returns, start the conversation now and continue with the facts when ready.
+    if (r.briefing && !r.briefReady) {
+      const hello = `(System, not ${who()}: you rang ${who()}'s iPhone and he answered. Say "Good morning ${who()}." in your own voice now. Do not call tools. The briefing is being gathered and will follow in this call.)`;
+      void Promise.resolve(speak(hello)).then(async () => {
+        const facts = await r.brief;
+        if (facts && active()) await speak(`(System, not ${who()}: continue the phone call with the briefing below. Do not greet again or call tools; these facts have already been gathered.) ${facts}${more.length ? ` Then also tell him: ${JSON.stringify(more.join(' '))}` : ''}`);
+      }).catch(() => {});
+      return true;
+    }
+    let prompt = r.briefing ? await (r.brief ?? brief().catch(() => null)) : null;
+    prompt = prompt ? `(System, not ${who()}: you rang ${who()}'s iPhone for his briefing and he just answered, so this is a phone call. You are Jarvis; greet him by his own name ("Good morning ${who()}."), never call him Jarvis, then give it. Do not call tools: the facts are already below.) ${prompt}${more.length ? ` Then also tell him: ${JSON.stringify(more.join(' '))}` : ''}`
       : `(System, not ${who()}: you rang ${who()}'s iPhone and he just answered. ${r.line ? `You are Jarvis; greet him by his own name ("Hi ${who()}."), never call him Jarvis, then tell him this in one or two short sentences: ${JSON.stringify(r.line)}` : `You are Jarvis; greet him by his own name ("Hi ${who()}."), never call him Jarvis, and ask what he needs.`} Call no tool, promise nothing, then listen.)`;
     if (ring === r || ring?.id === r.id) ring = null;
     void Promise.resolve(speak(prompt)).catch(() => {}); return true;

@@ -195,6 +195,16 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
   }
   /** A line from him by itself (a job that is done): in the chat, and as a notification when the app is not open. */
   function tell(text) { const t = plainLine(text); if (!t) return; say('jarvis', t); if (!here() && push) void notify({ title: 'Jarvis', body: t }).catch(() => {}); }
+  /** A grounded progress line already spoken by the commentary model. On a phone line its exact audio reaches the call. */
+  function callProgress(text, audio = []) {
+    const t = plainLine(text); if (!t) return false;
+    say('jarvis', t, { spoken: !!audio.length });
+    if (!line || !audio.length) return false;
+    const id = ++turns;
+    for (const part of audio) if (part?.pcm?.length) line.sound({ turn: id, rate: part.rate, pcm: part.pcm });
+    line.sound({ turn: id, rate: 24000, pcm: null, end: true });
+    return true;
+  }
   /** A line in the chat only: he is being called about it. */
   function note(text) { const t = plainLine(text); if (t) say('jarvis', t, { silent: true }); }
   /** One button for him to press on the phone: { text, link: { label, href } }. */
@@ -488,7 +498,7 @@ export function createMobile({ home = null, getConfig, setConfig, channel, hear,
   }
   function code() { pairing = { code: String(crypto.randomInt(0, 1_000_000)).padStart(6, '0'), until: now() + CODE_MS, bad: 0 }; changed(); return pairing.code; }
   return {
-    start, stop, code, listen, attach, onLine, hangUpLine, turn, talk, give, tell, note, wake, here, calling, decide: decideAlone, notify: (x) => (push ? notify(x) : Promise.resolve(0)),
+    start, stop, code, listen, attach, onLine, hangUpLine, turn, talk, give, tell, callProgress, note, wake, here, calling, decide: decideAlone, notify: (x) => (push ? notify(x) : Promise.resolve(0)),
     forget() { eyes?.off('forgotten'); void interp?.off('forgotten'); setConfig({ mobilePhones: [] }); messages.length = 0; voice = []; pictures.clear(); pairing = null; log('mobile', { event: 'forgotten' }); changed(); wake(); },
     url: () => (cfg().mobileHost ? `https://${cfg().mobileHost}${(cfg().mobileHttps ?? 443) === 443 ? '' : `:${cfg().mobileHttps}`}/` : null),
     view() { const p = pairing && now() < pairing.until ? pairing : null; return { ...status, url: status.state === 'on' ? this.url() : null, phones: phones().length, screen: cfg().mobileScreen === true, control: cfg().mobileControl === true, notified: phones().filter((x) => x.push).length, code: p?.code ?? null, codeUntil: p?.until ?? null }; },

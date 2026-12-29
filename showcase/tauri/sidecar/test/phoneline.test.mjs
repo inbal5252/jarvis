@@ -97,13 +97,13 @@ test('Jarvis called and the first address he gave leads nowhere (as on mobile da
   } finally { await j.line.stop(); await h.line.stop(); x.close(); }
 });
 test('his calls and mine are described the way Linphone finishes its search: one port for the sound and its reports', () => { const a = writeSdp({ ice: { address: { ip: '10.0.0.2', port: 5000 }, lines: () => [] }, key: Buffer.alloc(30) }); assert.match(a, /a=group:BUNDLE as[\s\S]*a=mid:as[\s\S]*a=rtcp-mux/); });
-test('his voice goes out smooth: a little is gathered first, a short last bit goes at once, and talking over him makes him quieter, never silent', async () => {
+test('his voice goes out smooth: a little is gathered first, a short last bit goes at once, and a confirmed interruption holds it', async () => {
   const { createMedia } = await import('../phoneline.mjs'); let t = 0; const out = []; const m = createMedia({ ice: { ready: true, send() {} }, now: () => t, makeOpus: () => ({ encode: (x) => { out.push(x.some((v) => v) ? Math.abs(x[5]) : 0); return Buffer.from([1]); }, decode: () => new Int16Array(960), close() {} }) });
   m.start({ key: crypto.randomBytes(30), theirs: crypto.randomBytes(30), type: 96 }); const bit = (n) => Buffer.from(Int16Array.from({ length: n }, () => 4000).buffer);
   m.play(bit(960 * 5), 48000); t += 200; await zz(45); assert.equal(out.filter(Boolean).length, 0, 'waits for more'); t += 300; await zz(45); assert.ok(out.filter(Boolean).length >= 1, 'not for ever');
   out.length = 0; m.clear(); m.play(bit(960 * 3), 48000); m.finish(); t += 20; await zz(45); assert.ok(out.filter(Boolean).length >= 1, 'the end of a sentence goes at once');
   out.length = 0; m.duck(true); m.play(bit(960 * 20), 48000); m.finish(); t += 100; await zz(45); assert.ok(out.length && out.filter(Boolean).every((v) => v === 2000), 'half as loud'); m.close();
-  const src = (await import('node:fs')).readFileSync(new URL('../phoneline.mjs', import.meta.url), 'utf8'); assert.match(src, /media\.duck\(true\)/); assert.doesNotMatch(src, /media\.hold\(true\)/, 'nothing he hears stops halfway'); assert.doesNotMatch(src, /me\.mute/, 'the next answer is never cut by a clock');
+  const src = (await import('node:fs')).readFileSync(new URL('../phoneline.mjs', import.meta.url), 'utf8'); assert.match(src, /media\.hold\(true\)/, 'confirmed speech silences the next 20 ms packet'); assert.match(src, /media\.hold\(false\)/, 'a false interruption resumes the same answer'); assert.doesNotMatch(src, /me\.mute/, 'the next answer is never cut by a clock');
   const sk = (await import('node:fs')).readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), ra = sk.slice(sk.indexOf('const readAloud'), sk.indexOf('const phoneLine = createPhoneLine')); assert.ok(ra.indexOf('geminiRead') < ra.indexOf('/usr/bin/say'), 'the live voice\'s own voice first, the Mac\'s only when Gemini cannot');
 });
 test('talking over Jarvis: he pauses at once; noise lets him go on where he was, words end it', async () => {

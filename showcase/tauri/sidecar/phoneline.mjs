@@ -99,13 +99,22 @@ export function createPhoneLine({ config, save = () => {}, secrets, attach, read
   let sip = null, call = null, why = null; const cfg = () => config.line ?? {}, one = () => cfg().mine && cfg().mine === cfg().jarvis;
   function talk(dialog, ice, media) { // a call that is up, whoever started it
     const t0 = Date.now(); let barge = 0, over = false, say = Promise.resolve(); const me = call = { dialog, ice, media, at: t0 }, sink = attach({ sound: ({ pcm, rate, end, turn = null }) => { if (over) return; if (turn != null) { if (turn === me.drop) return; me.turn = turn; } if (pcm) media.play(pcm, rate); if (end) media.finish(); }, tell: (t) => { say = say.then(async () => { if (over) return; let any = false; const r = await read(String(t), (pcm, rate) => { if (!over) { any = true; media.play(pcm, rate); } }).catch(() => null); if (over) return; if (r?.pcm) { any = true; media.play(r.pcm, r.rate); } if (any) media.finish(); }); }, hangUp: () => me.stop('goodbye') });
-    // He talks while Jarvis talks: Jarvis goes a little quieter (half as loud) and keeps talking. Only real words stop him; a cough, the street, or his own voice
-    // coming back through the iPhone change nothing he hears. (Stopping at any sound cut every answer on 24 December, 18:30; pausing at it left holes in his words at 20:08.)
-    let paused = 0, pauseT = null; const goOn = () => { clearTimeout(pauseT); if (!paused) return; paused = 0; media.duck(false); };
-    const cutter = createCutter({ onSpeech: (ms) => { if (media.talking && !paused && ms - barge >= 500) { paused = Date.now(); media.duck(true); clearTimeout(pauseT); pauseT = setTimeout(goOn, 6000); pauseT.unref?.(); } if (!media.talking) barge = ms; },
+    // Hold output after 320 ms of confirmed speech. The 20 ms RTP clock sends silence on the next packet, while recognition
+    // decides whether to discard the old answer or resume it. Short coughs never reach the threshold.
+    let paused = 0, pauseT = null, lastVoice = 0;
+    const goOn = () => { clearTimeout(pauseT); if (!paused) return; paused = 0; media.hold(false); };
+    const guardPause = () => { if (!paused) return; if (Date.now() - lastVoice < 1500) { pauseT = setTimeout(guardPause, 1500); pauseT.unref?.(); } else goOn(); };
+    const cutter = createCutter({ onSpeech: (ms) => {
+      if (media.talking && !paused && ms - barge >= 320) {
+        paused = Date.now(); lastVoice = paused; media.hold(true); log('line', { event: 'barge_hold', voicedMs: ms - barge });
+        clearTimeout(pauseT); pauseT = setTimeout(guardPause, 6000); pauseT.unref?.();
+      }
+      if (paused) lastVoice = Date.now();
+      if (!media.talking) barge = ms;
+    },
       onEnd: (pcm) => {
         barge = 0; const was = paused; if (!was) { media.play(beep(760, 70), 48000); media.finish(); }
-        void Promise.resolve(sink.hear(wavOf(Buffer.from(pcm.buffer)), { cut: !!was })).then((r) => { if (!was || paused !== was) return; if (r?.words) { clearTimeout(pauseT); paused = 0; media.clear(); me.drop = me.turn; } else goOn(); }, () => goOn());
+        void Promise.resolve(sink.hear(wavOf(Buffer.from(pcm.buffer)), { cut: !!was })).then((r) => { if (!was || paused !== was) return; log('line', { event: 'barge_result', words: !!r?.words, heldMs: Date.now() - was }); if (r?.words) { clearTimeout(pauseT); paused = 0; media.clear(); me.drop = me.turn; } else goOn(); }, () => goOn());
       } });
     me.audio = (x) => cutter.push(x);
     const guard = setInterval(() => { const t = Date.now(); if (t - t0 > maxMs) me.stop('long'); else if (t - (media.heardAt || t0) > silentMs) me.stop('lost'); }, 2000); guard.unref?.();

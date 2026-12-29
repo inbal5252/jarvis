@@ -52,7 +52,14 @@ const bursty = (p, id, t0) => { for (let i = 0; i < 40; i++) p.at(t0 + i * 0.1 +
   assert.equal(p.at(0, 'warm'), 0.3);
   bursty(p, 'b', 3);
   assert.ok(p.gaps(1) < 0.8, 'bursts remain joined');
-  assert.ok(p.out.lead() >= 0.3 && p.out.lead() <= 1);
+  assert.ok(p.out.lead() >= 0.3 && p.out.lead() <= 0.75);
+}
+{ // A short observed underrun raises the next reply's cushion, instead of forgetting it on the first chunk.
+  const p = player(false);
+  p.at(0, 'short'); p.at(0.45, 'short');
+  const learned=p.out.lead();
+  assert.ok(learned > 0.3 && learned <= 0.75);
+  assert.ok(Math.abs(p.at(2, 'next')-learned)<1e-9);
 }
 {
   const p = player(false), text = 'Hello there, the result is ready.';

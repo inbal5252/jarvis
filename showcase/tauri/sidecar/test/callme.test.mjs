@@ -27,6 +27,23 @@ test('he rings, an answer stops the ringing, and he speaks first', async () => {
   const r = rig(); assert.equal(await r.c.run(k('call me with my briefing')), 'Calling your phone.'); const { ring } = r.c.view(); assert.equal(ring.why, 'Your briefing'); assert.equal(r.pushed[0].ring, ring.id);
   assert.equal(await r.c.act({ id: 'x', do: 'answer' }), false); assert.equal(await r.c.act({ id: ring.id, do: 'answer' }), true); await wait(60); assert.equal(r.pushed.length, 1); assert.match(r.spoken[0], /^\(System, not Inbal: .*\(the facts\)$/s); assert.equal(r.c.view().ring, null); assert.deepEqual(r.backup, []);
 });
+test('a slow briefing starts while ringing and does not hold the first greeting after answer', async () => {
+  let release, calls = 0; const spoken = [];
+  const r = rig({ brief: () => { calls++; return new Promise(resolve => { release = resolve; }); }, speak: async p => { spoken.push(p); } });
+  await r.c.run(k('call me with my briefing'));
+  await wait(0);
+  assert.equal(calls, 1, 'briefing fetch starts before the answer');
+  const { ring } = r.c.view();
+  await r.c.act({ id: ring.id, do: 'answer' });
+  await wait(0);
+  assert.equal(spoken.length, 1, 'he greets before the slow source resolves');
+  assert.match(spoken[0], /Good morning Inbal/);
+  release('(fresh facts)');
+  await wait(0);
+  assert.equal(spoken.length, 2);
+  assert.match(spoken[1], /fresh facts/);
+  assert.equal(calls, 1, 'briefing fetch is not repeated after answer');
+});
 test('nobody answers: a missed call, Instinct is asked once, and he can call back', async () => {
   const r = rig(); await r.c.run(k('call me about the dentist')); await wait(90); assert.equal(r.pushed.filter((x) => x.ring).length, 3); assert.equal(r.pushed.at(-1).title, 'You missed a call from Jarvis'); assert.deepEqual(r.backup, ['the dentist']); assert.equal(r.c.view().missed.why, 'the dentist');
   assert.equal(await r.c.act({ do: 'back' }), true); assert.match(r.spoken[0], /the dentist/); assert.equal(r.c.view().missed, null);
@@ -82,4 +99,13 @@ test('the phone app: the ring reaches the page, only a paired phone may press, a
     let gate; await m.talk(async (ctx) => { gate = ctx.approve(); return { reply: 'Hello Inbal.' }; }); assert.equal(gate, false, 'nothing in his own call is approved by itself');
     await m.give({ text: 'Ready.', link: { label: 'Open Waze', href: 'waze://' } }); const l = await (await fetch(`${base}/api/messages?after=0&rev=-1`, { headers: { ...H, cookie } })).json(); assert.equal(l.messages.at(-1).link.href, 'waze://'); assert.equal(l.messages.at(-2).text, 'Hello Inbal.');
   } finally { await m.stop().catch(() => {}); }
+});
+test('a background progress sentence uses its matching audio on an active phone line', () => {
+  const m = createMobile({ getConfig: () => ({ mobileOn: false }), setConfig() {}, pages: PAGES, hear: async () => '', channel: () => ({}) });
+  const sent = []; const connection = m.attach({ sound: x => sent.push(x), tell() {}, hangUp() {} });
+  const pcm = Buffer.alloc(480);
+  assert.equal(m.callProgress('Still checking the current step.', [{ pcm, rate: 24000 }]), true);
+  assert.equal(sent[0].pcm, pcm); assert.equal(sent[1].end, true);
+  connection.detach();
+  assert.equal(m.callProgress('No call now.', [{ pcm, rate: 24000 }]), false);
 });

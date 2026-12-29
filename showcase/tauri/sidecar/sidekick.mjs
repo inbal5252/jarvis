@@ -2012,12 +2012,13 @@ function readRoute(text, opts = {}) {
 }
 // The phone text channel (phone.mjs): texts from his paired iPhone, answered by iMessage. Pairing is by a one-time code shown here; only that sender is heard; a phone turn is text-only and
 // every yes/no question inside it becomes a 4-digit code texted back (ask() above). Settings: phoneHandle, phoneOn, phoneCursor, phoneLastPoll, phoneUrgent. Never logs a text or a number.
+let outgoingCallAnsweredAt = 0;
 async function phoneRun(text, ctx) {
   lastReply = ''; lastFailed = false; lastWhy = ''; stoppedBy = null;
   let failed = false; const words = fromHebrew(bareText(text)), before = String(text).slice(0, String(text).length - bareText(text).length); // before: the line that says it comes from his phone
   // How long until his first words on a call, for the logs.
   const t0 = Date.now(), onCall = mobile.calling(); let held = false, timed = false, before2 = '';
-  const first = () => { if (onCall && !timed) { timed = true; logLine('call_speed', { ms: Date.now() - t0, held }); } };
+  const first = () => { if (onCall && !timed) { timed = true; logLine('call_speed', { ms: Date.now() - t0, answerToSpeechMs: outgoingCallAnsweredAt ? Date.now() - outgoingCallAnsweredAt : null, held }); outgoingCallAnsweredAt = 0; } };
   if (onCall) for (const k of ['pcm', 'holdPcm']) { const f = ctx[k]; if (f) ctx[k] = (...a) => { first(); return f(...a); }; }
   // A usage limit carries the same turn on with the next model, still inside the phone's gate: his phone gets the answer, and nothing in it is approved by itself.
   try {
@@ -2050,7 +2051,7 @@ async function phoneRun(text, ctx) {
     if (!ctx.stopped && looksLikeNotes(lastReply)) { const t = await tidyReply({ question: words, reply: lastReply, ask: (sys, q) => askQuick(sys, q, { limit: 4000 }), name: userName }); logLine('reply_tidy', { how: t.how, from: lastReply.length, to: t.text.length }); lastReply = t.text; }
     // He started talking at the Mac: that goes first. His iPhone is told, instead of getting half an answer or none.
     if (!ctx.stopped && stoppedBy && controller?.signal.aborted) { failed = false; lastReply = 'I stopped that, because you started talking to me on your Mac. Ask me again if you still need it.'; }
-  } catch (e) { failed = true; logLine('phone_turn', { error: String(e?.message ?? e).slice(0, 160) }); } finally { first(); phoneRetry = null; if (routed?.slot === 'phone') routeBack(); }
+  } catch (e) { failed = true; logLine('phone_turn', { error: String(e?.message ?? e).slice(0, 160) }); } finally { if (onCall && !timed) logLine('call_speed_failed', { ms: Date.now() - t0, answerToEndMs: outgoingCallAnsweredAt ? Date.now() - outgoingCallAnsweredAt : null }); phoneRetry = null; if (routed?.slot === 'phone') routeBack(); }
   try { ctx.finish?.({ reply: lastReply, failed, why: lastWhy }); } catch { /* the caller is gone */ }
 }
 const phoneTurn = (text, ctx) => new Promise((resolve) => {
@@ -2164,7 +2165,7 @@ const callMe = createCallMe({
   away: () => presence.away(), still0: (t) => presence.quiet(t), hasTone: () => ringer.view().on, tone: () => ringer.ring({ under: (config.mobilePhones ?? []).some((p) => p?.push) }), hush: () => ringer.hush(), tel: { get on() { return !!config.line?.on; }, get ready() { return phoneLine.ready; }, ring: (o) => phoneLine.ring(o) },
   config, save: () => saveConfig(), who: () => userName, log: (k, d) => logLine(k, d), idle: macIdle, quiet: () => focusQuiet.active(), changed: () => { mobile.wake(); panel(); },
   push: async (x) => { const n = await mobile.notify(x).catch(() => 0); mobile.wake(); return n || (mobile.here() ? 1 : 0); },
-  speak: (text) => mobile.talk((ctx) => phoneTurn(text, ctx)), brief: () => gatherBrief({ timed: false }),
+  speak: (text) => mobile.talk((ctx) => phoneTurn(text, ctx)), brief: () => gatherBrief({ timed: false }), answered: ({ at }) => { outgoingCallAnsweredAt = at; }, active: () => phoneLine.busy || mobile.calling(),
   onCall: () => phoneLine.busy || mobile.calling(), tellCall: (t) => mobile.tell(t), held: () => callQuiet.take(), taken: (id) => agents.markTold([String(id).replace(/^agent:/, '')]),
   asks: () => asksNow(), choose: (id, value) => chooseAsk(id, value),
   waiting: () => agents.list().filter((a) => a.state === 'waiting').map((a) => ({ id: `agent:${a.id}`, title: String(a.title) })),
@@ -3221,6 +3222,10 @@ async function* finishRun({ prompt: ask, again, system: extra, words, signal, sl
 /** An open conversation always shows, whatever else is going on: a microphone that is on must never be invisible. Its Stop ends the conversation. */
 const withLine = (list) => (!openLine.on ? (standby.active && !list.length ? [{ id: 'standby', at: standby.view().since, soon: true, label: 'Standby. Clap twice' }] : list) : [{ id: 'openline', at: openLine.view().since || Date.now(), soon: true, label: list[0] ? `Listening · ${clipWords(list[0].label, 30)}` : 'Listening to you' }]);
 function localCommand(text){
+  const agentStatus=/^(?:agent status|status of agent) (a[a-z0-9]{3})[.!]?$/i.exec(text.trim());
+  if(agentStatus){const a=agents.get(agentStatus[1]);return Promise.resolve(a?`${a.title}: ${a.state}${a.reason?'. '+a.reason:''}${a.state==='failed'||a.state==='stopped'?`. Say “continue agent ${a.id}” to resume in its folder.`:''}`:'I could not find that agent.');}
+  const agentContinue=/^(?:continue|resume|retry) agent (a[a-z0-9]{3})[.!]?$/i.exec(text.trim());
+  if(agentContinue){const a=agents.get(agentContinue[1]);if(!a)return Promise.resolve('I could not find that agent.');return agents.steer(a.id,`Continue the original request: ${a.brief}. First inspect what is already in the folder and finish only what remains.`).catch(e=>'I could not resume it: '+String(e.message).slice(0,180));}
   if(/^(?:stop|cancel)(?: (?:all|everything|local work))?[.!]?$/i.test(text.trim())){
     stopTaskSpeech();
     helpers?.stopLocal();atelier?.stop();business?.stop();coach.stop('stop');
@@ -3246,7 +3251,7 @@ const goingOn = () => {
   if(business?.busy)out.push({id:'business',label:business.label,soon:true});
   const v = bigJobs.view(); if (v) out.push({ id: `job${v.at}`, at: v.at, label: v.resting ? 'Waiting a minute for the AI' : !v.steps ? 'Working out the first step' : jobStep.end && Date.now() - jobStep.end > 1500 ? 'Working out the next step' : jobStep.text });
   const m = missions.current(); if (m && ['planning', 'running', 'checking'].includes(m.status)) out.push({ id: `mission${m.id}`, at: m.startedAt, label: missions.snapshot()?.label || 'Working on your mission' });
-  for (const [id, title] of agentsWorking) if (!agents.get(String(id))?.mission) out.push({ id: `agent${id}`, label: clipWords(title, 44) });
+  for (const [id, title] of agentsWorking) if (!agents.get(String(id))?.mission) { const a=agents.get(String(id)); out.push({ id: `agent${id}`, label: clipWords(a?.doing || a?.step || title, 44) }); }
   const ids = new Set(out.map((x) => x.id)); for (const id of since.keys()) if (!ids.has(id)) since.delete(id); for (const x of out) { if (!since.has(x.id)) since.set(x.id, Date.now()); x.at ??= since.get(x.id); } return out;
 };
 const bigJobs = phoneGate.detach(() => createBigJobs({
@@ -5270,15 +5275,30 @@ function shellAnswer(m) {
 // roamies --ask, or a tap of the typing shortcut. That tap opens it, or closes it when it's open, and what's sent
 // from it interrupts a reply that's still running, as talking over it does.
 let barAsk = null;
+let switchRequest = null;
 function panelAsk({ id, text, chat = false }) {
   if (!Number.isSafeInteger(id)) return;
   const reply = (error) => send({ type: 'panel', msg: { kind: 'asked', id, error } });
   if (typeof text !== 'string' || !text.trim() || text.length > 2000) return reply('Enter a question of up to 2,000 characters.');
   if (voiceAsks.answer(text)) { logLine('asked_answer', { by: 'typed' }); return reply(null); } // "yes" typed under the question it belongs to
+  const switched = switchRequest && Date.now() - switchRequest.at < 45_000 ? switchRequest : null;
+  if (switched && /^(?:yes[, ]*)?(?:stop (?:it|that) and )?switch[.!]?|^yes[.!]?$/i.test(text.trim())) {
+    switchRequest = null; reply(null);
+    if (chat) localChat.receive(text.trim(), () => Promise.resolve(`Switching to “${clipWords(switched.text, 65)}”.`));
+    void Promise.resolve(onMenu('stop')).then(() => enqueue(switched.text, { interrupt: true, textOnly: config.replies !== 'voice' })).catch(e => logLine('switch_request', { error: String(e.message).slice(0, 120) }));
+    return;
+  }
+  if (switched && /^(?:no|keep working|continue (?:that|the old task))[.!]?$/i.test(text.trim())) { switchRequest = null; if (chat) localChat.receive(text.trim(), () => Promise.resolve(`I’ll keep working on ${switched.label}.`)); return reply(null); }
   if(chat===true&&/^(?:stop|cancel)(?: (?:all|everything|local work))?[.!]?$/i.test(text.trim())){
     void onMenu('stop').catch(()=>{});localChat.receive(text.trim(),()=>Promise.resolve('Stopped.'));return reply(null);
   }
-  if (busy || queued || loggingIn || onboarding || barAsk) return reply('Still busy. Try again in a moment.');
+  if (busy || queued || quickTasks.busy || loggingIn || onboarding || barAsk) {
+    const label = clipWords(goingOn()[0]?.label || (loggingIn ? 'signing in' : onboarding ? 'setup' : 'your previous request'), 80);
+    const message = `I’m working on ${label}. Stop it and switch to this request? Say “yes, switch” or “keep working”.`;
+    switchRequest = { text: text.trim(), label, at: Date.now() };
+    if (chat) { localChat.receive(text.trim(), () => Promise.resolve(message)); return reply(null); }
+    return reply(message);
+  }
   if(quickRoute(text.trim(),{textOnly:config.replies!=='voice'}))return reply(null);
   if (chat === true && typeof localChat !== 'undefined' && MAC && !pending.size && !missions.awaitingApproval()) {
     const handled=localChat.receive(text.trim(),t=>localCommand(t) ??
@@ -6351,15 +6371,18 @@ if (!config.onboarded) send({ type: 'onboarding' });
   const labels = { builder:'Building your local preview', goalMode:'Working on your goal', model3d:'Creating a 3D model', video:'Rendering your video', atelier:'Working on the local workshop request', business:'Preparing the business request' };
   const tracked = new Map(), suppressed = new Set();
   const n = createTaskNarration({
-    allowed: () => !standby.active && liveLines() && !atelier?.offline && !busy && !voiceBusy && !openLine.on && !pending.size && !missions.awaitingApproval() && !mobile.calling(),
+    allowed: () => !standby.active && liveLines() && !atelier?.offline && !busy && !voiceBusy && !openLine.on && !pending.size && !missions.awaitingApproval() && (!mobile.calling() || phoneLine.busy),
     speak: (facts, signal) => liveOpts.narrate(facts, signal, { model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE }),
     log: logLine,
     emit: r => {
       const id = 'task-local-'+Date.now().toString(36);
       localChat.note({title:'Progress',body:r.text});
-      ui({kind:'task_commentary',text:r.text,speech:id});
-      for (const a of r.audio) ui({kind:'speech',id,rate:a.rate,pcm:a.pcm.toString('base64'),append:true});
-      ui({kind:'speech',id,end:true,append:true});
+      if (phoneLine.busy) mobile.callProgress(r.text,r.audio);
+      else {
+        ui({kind:'task_commentary',text:r.text,speech:id});
+        for (const a of r.audio) ui({kind:'speech',id,rate:a.rate,pcm:a.pcm.toString('base64'),append:true});
+        ui({kind:'speech',id,end:true,append:true});
+      }
     },
   });
   stopTaskSpeech = () => { for (const id of tracked.keys()) suppressed.add(id); n.reset(); tracked.clear(); };
@@ -6370,7 +6393,7 @@ if (!config.onboarded) send({ type: 'onboarding' });
     for (const id of tracked.keys()) if (!ids.has(id)) { n.end(id,false); tracked.delete(id); }
     for (const x of rows) {
       const label = labels[x.id] || 'Working on the background task';
-      if (!tracked.has(x.id) && !suppressed.has(x.id)) { tracked.set(x.id,label); n.start(x.id,label); }
+      if ((!tracked.has(x.id) || tracked.get(x.id)!==x.label) && !suppressed.has(x.id)) { tracked.set(x.id,x.label); n.start(x.id,x.label || label); }
     }
   },800).unref?.();
 }
