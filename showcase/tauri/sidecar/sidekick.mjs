@@ -141,7 +141,7 @@ import { statusFor } from './statusline.mjs';
 import { createConnWatch } from './connwatch.mjs';
 import { createInteractionState } from './interactionstate.mjs';
 import { createContext, isPrivateFront } from './context.mjs';
-import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
+import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords, dictateChord, dictateChords } from './platform.mjs';
 import { openAuth, claudeLoginUrl, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, toggleLocalThinking, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
@@ -625,7 +625,8 @@ const MOD_WORD = process.platform === 'darwin'
   ? { control: 'Control', option: 'Option', shift: 'Shift', command: 'Command' }
   : { control: 'Ctrl', option: 'Alt', shift: 'Shift', command: LINUX ? 'Super' : 'Win' };
 // write: the type-to-ask pair (a quick tap of two modifier keys), never the same pair as talk (platform.mjs).
-const keys = () => { const k = { ...DEFAULT_KEYS, ...(config.keys ?? {}) }; return { ...k, write: writeChord(process.platform, k.talk, k.write) }; };
+// dictate: the dictation pair (held or tapped, what is said is typed where the cursor is), or null; macOS only (platform.mjs).
+const keys = () => { const k = { ...DEFAULT_KEYS, ...(config.keys ?? {}) }, write = writeChord(process.platform, k.talk, k.write); return { ...k, write, dictate: VOICE_OK ? dictateChord(process.platform, k.talk, write, k.dictate) : null }; };
 const sortMods = (m) => [...m].sort((a, b) => MOD_ORDER.indexOf(a) - MOD_ORDER.indexOf(b));
 const talkSymbols = () => (process.platform === 'darwin' ? sortMods(keys().talk).map((m) => MOD_SYMBOL[m]).join('') : talkWords());
 const talkWords = () => sortMods(keys().talk).map((m) => MOD_WORD[m]).join('+');
@@ -656,6 +657,12 @@ function applyKeys(m) {
     }
     next.write = m.write === 'off' ? null : m.write;
   }
+  // Dictation never takes the talk or type-to-ask pair; when one of those takes its pair, keys() moves it to a free one.
+  if (m.dictate !== undefined) {
+    if (m.dictate !== 'off' && !dictateChords(process.platform).some((c) => samePair(c, m.dictate))) return 'Pick one of the pairs shown.';
+    if (m.dictate !== 'off' && (samePair(m.dictate, next.talk) || samePair(m.dictate, next.write))) return 'Those keys are already in use. Pick another pair.';
+    next.dictate = m.dictate === 'off' ? null : m.dictate;
+  }
   for (const which of ['summon', 'snap', 'list']) {
     if (m[which] === undefined) continue;
     if (!validSummon(m[which])) return 'Use at least one of Control, Option or Command, plus a key.';
@@ -669,8 +676,8 @@ function applyKeys(m) {
 // The panel's Shortcuts page: a problem shows as the panel's note.
 const keysFromPanel = (m) => { const error = applyKeys(m); if (error) panelNote(error, true); };
 // keys() says off as write: null; it's saved as 'off', since a missing or bad pair falls back to the default.
-const saveKeys = (k) => { config.keys = { ...k, write: k.write ?? 'off' }; saveConfig(); sendKeys(); menu(); };
-const sendKeys = () => send({ type: 'keybinds', ...keys(), write: HOTKEYS_OK ? keys().write : undefined });
+const saveKeys = (k) => { config.keys = { ...k, write: k.write ?? 'off', dictate: k.dictate ?? 'off' }; saveConfig(); sendKeys(); menu(); };
+const sendKeys = () => send({ type: 'keybinds', ...keys(), write: HOTKEYS_OK ? keys().write : undefined, dictate: MAC && HOTKEYS_OK ? keys().dictate ?? [] : undefined });
 // How to talk, in a sentence: hold the keys, or on Wayland (where no app can watch the keyboard) press the shortcut
 // they bound to `roamies --talk`, which starts listening and sends on a second press or a pause.
 const talkHow = () => (HOTKEYS_OK ? `Hold ${talkWords().replace('+', ' and ')}` : 'Press your talk shortcut');
@@ -2864,7 +2871,7 @@ const livePrompt = (context = '') => {
   const turn = `Live state (current as of this moment):
 ${wsNote()}${missionLine()}${frontNow ? `${frontNow}\n` : ''}${ctxNote(context)}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}`;
   const setup = `${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
-- Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Jarvis app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
+- Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}${keys().dictate ? `; dictation: hold ${pairWords(keys().dictate)} and speak, and the words are typed, cleaned, where the cursor is` : ''}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Jarvis app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
 ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${facts.length} most relevant of ${total})` : ''}:\n${facts.map((f) => `- ${f.id}: ${f.text}`).join('\n')}` : `You don't know anything lasting about ${userName} yet.`}${working ? `\n${working}` : ''}${scheduled ? `\nScheduled jobs (update_job changes them):\n${scheduled}` : ''}${learned ? `\nSkills you've learned (use_skill reads the steps):\n${learned}` : ''}`;
   return { turn, setup, memory };
@@ -4820,6 +4827,9 @@ function panelState() {
     // The Shortcuts page's type-to-ask pick: the pairs talk isn't using, or off.
     writeKeys: HOTKEYS_OK ? { value: keys().write ? sortMods(keys().write).join('+') : 'off',
       pairs: writeChords(process.platform).filter((c) => !samePair(c, keys().talk)).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
+    // The Shortcuts page's dictation pick (macOS): the pairs talk and type-to-ask aren't using, or off.
+    dictateKeys: MAC && HOTKEYS_OK && VOICE_OK ? { value: keys().dictate ? sortMods(keys().dictate).join('+') : 'off',
+      pairs: dictateChords(process.platform).filter((c) => !samePair(c, keys().talk) && !samePair(c, keys().write)).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
     model: current ? { provider: mine.provider, id: mine.model, name: current.name, providerLabel: PROVIDER_LABELS[mine.provider] ?? mine.provider } : null,
     providers: MENU_PROVIDERS.map((p) => {
       const meta = AUTH_PROVIDERS.find((x) => x.value === p);
@@ -5041,7 +5051,7 @@ function onVoice(m) {
   // ends with no words ends it (they went quiet, or pressed Esc).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'wake') { wokeAt = Date.now(); startLive('wake'); }
   if (m.type === 'voice_state' && m.state === 'idle' && live.on && live.waiting) setTimeout(() => { if (live.on && live.waiting && !live.heard && !busy) endLive('quiet'); }, 800);
-  if (m.type === 'voice_state' && m.state === 'listening' && m.mode !== 'wake') { eyesOpen(); liveMic.begin(); }
+  if (m.type === 'voice_state' && m.state === 'listening' && m.mode !== 'wake' && m.mode !== 'dictate') { eyesOpen(); liveMic.begin(); } // dictation: no camera, screen or Live audio
   if (m.type === 'voice_state' && m.state === 'idle' && m.cancelled) liveMic.cancel();
   if (m.type === 'voice_pcm_end' || (m.type === 'voice_state' && m.state !== 'listening')) eyesRest(); // every way a take can end; the feeds wait for the answer themselves
   if (m.type === 'voice_pcm') return liveMic.chunk(m.data);
@@ -5051,6 +5061,11 @@ function onVoice(m) {
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
     takeOver();
+    if (m.dictate === true) { // said with the dictation keys: typed where the cursor is (cleaned, or a snippet), never answered
+      ui({ kind: 'agent', e: { type: 'take_silent' } }); istate('thinking', false);
+      logLine('dictation_keys', { chars: m.text.trim().length, ...(typeof m.ms === 'number' ? { ms: m.ms } : {}) });
+      void transcribe.once(m.text); return;
+    }
     if (transcribe.on()) { // typed, not answered: the bubble's Thinking goes at once, instead of waiting for a reply until it gives up
       ui({ kind: 'agent', e: { type: 'take_silent' } }); istate('thinking', false);
       void transcribe.handle(m.text); return;
@@ -5271,6 +5286,7 @@ async function onMenu(id, via) {
     if (p === 'local') measureLocal(config.model).catch(() => {});
   } else if (id.startsWith('write:') && HOTKEYS_OK) keysFromPanel({ write: id === 'write:off' ? 'off' : id.slice(6).split('+') }); // #65
   else if (id.startsWith('talk:') && HOTKEYS_OK) keysFromPanel({ talk: id.slice(5).split('+') });
+  else if (id.startsWith('dictate:') && HOTKEYS_OK && MAC) keysFromPanel({ dictate: id === 'dictate:off' ? 'off' : id.slice(8).split('+') });
   else if (id.startsWith('shortcut:') && HOTKEYS_OK) {
     const [, which, accel] = id.split(':');
     if (['summon', 'snap', 'list'].includes(which)) keysFromPanel({ [which]: accel });

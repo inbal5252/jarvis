@@ -47,6 +47,12 @@ export const writeChords = (platform) => (platform === 'darwin'
   ? [['option', 'command'], ['control', 'command'], ['control', 'option'], ['control', 'shift'], ['option', 'shift']]
   : [['control', 'shift'], ['control', 'option']]);
 
+/** The pairs offered for the dictation keys (held or tapped: what is said is typed where the cursor is), the default first.
+ *  macOS only: the Windows and Linux voice helper has no dictation keys yet. */
+export const dictateChords = (platform) => (platform === 'darwin'
+  ? [['control', 'shift'], ['control', 'command'], ['option', 'shift'], ['option', 'command'], ['control', 'option']]
+  : []);
+
 /** Two modifier pairs are the same keys, whichever order they're written in. */
 export const samePair = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === 2 && b.length === 2 && a.every((m) => b.includes(m)) && b.every((m) => a.includes(m));
 
@@ -57,6 +63,14 @@ export function writeChord(platform, talk, saved) {
   if (saved === 'off') return null;
   const offered = writeChords(platform);
   return offered.find((c) => samePair(c, saved) && !samePair(c, talk)) ?? offered.find((c) => !samePair(c, talk)) ?? offered[0];
+}
+
+/** The dictation pair in use, or null (off): the saved one when it's on offer and is neither the talk pair nor the
+ *  type-to-ask pair, else the first on offer that is neither. Saved as 'off': off. */
+export function dictateChord(platform, talk, write, saved) {
+  if (saved === 'off') return null;
+  const offered = dictateChords(platform), free = (c) => !samePair(c, talk) && !samePair(c, write);
+  return offered.find((c) => samePair(c, saved) && free(c)) ?? offered.find(free) ?? null;
 }
 
 /** The voice helper's mic list ({"type":"mics"}), checked: up to 40 mics with a string id, names and ids cut short, and
