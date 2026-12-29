@@ -2224,6 +2224,8 @@ async function moreView(area) { return { cards: MORE.includes(area) ? moreCards(
 /** One button of those screens. → a line for him, or null */
 async function moreRun(area, what, text = '', from = 'mac') {
   if (!MORE.includes(area) || !offered(moreCards(area, moreData(from))).has(what)) return null;
+  // The connection check shares its name with the quiet-check helper. Route the offered Connect action first.
+  if (area === 'connect' && what === 'check') { void checkup.run().catch(() => {}); return null; }
   { const h = await helpers?.button(what, from); if (h) return h.line; }
   if (area === 'recall') return from === 'mac' ? recall?.button(what, text) ?? null : null;
   if (area === 'prepared' || area === 'brain') return assistant.button(area, what, text, from);
@@ -2256,7 +2258,6 @@ async function moreRun(area, what, text = '', from = 'mac') {
     case 'again': { const t = recentTasks.filter(isWork)[Number(id)]; return t ? bigJobs.add(t.text, { origin: from }) : null; }
     case 'nightreport': { const f = overnight.view().report?.jobs?.[Number(id)]?.report; execFile('open', [f ?? reportsDir()], () => {}); return from === 'phone' ? 'I opened it on your Mac.' : null; }
     case 'nightadd': return text ? overnight.run({ kind: 'add', text }, { origin: from === 'phone' ? 'phone' : null }) : null; case 'nightoff': await overnight.remove(id); return null;
-    case 'check': void checkup.run().catch(() => {}); return null;
     case 'go': { const row = checkup.view().rows.find((x) => x.id === id), g = row?.go; if (!g) return null; const u = g.pane ? paneUrl(g.pane) : null; if (u) { execFile('open', [u], () => {}); return from === 'phone' ? 'I opened that page on your Mac.' : null; } if (g.act === 'computer') { void computerSettings('setup'); return null; } if (g.act === 'hey' || g.act === 'watch') { mobileDo(g.act); return 'I am making it. Press Add Shortcut on your Mac.'; } if (g.act === 'mirror') { execFile('/usr/bin/open', ['-b', MIRROR_APP], () => {}); return 'I opened iPhone Mirroring on your Mac.'; } if (g.act === 'health') { void healthDo('make'); return 'I am making it. Press Add Shortcut on your Mac.'; } if (g.act === 'connect') { void connectFromPanel(g.app); return `Connecting ${g.app}. The sign-in opens on your Mac.`; } if (g.act === 'phone') { openPanel('general'); return null; } if (g.act === 'screen') { mobileDo('screen'); return 'Your phone may see this screen now.'; } if (g.act === 'mail') return jarvisMail.run('on'); if (g.act === 'keep') { const ok = await keepOpen(true); void checkup.run({ quiet: true }).catch(() => {}); return ok ? 'Done. I open by myself from now on.' : null; } if (g.act === 'twin') { const line = await dropOldRoamies(); void checkup.run({ quiet: true }).catch(() => {}); return line; } if (g.act === 'live') { onMenu(`model:gemini:${LIVE_MODELS[0].id}`); void checkup.run({ quiet: true }).catch(() => {}); return null; } if (g.act === 'call8') { callMe.set({ time: '08:00' }); return 'I call you every day at 8:00.'; } return null; }
     default: return null;
   }
