@@ -6198,7 +6198,7 @@ const inFinder = async () => { const r = await runTool('osascript', ['-e', 'tell
 var helpers = createHelpers({
   teach:recall?.teach, timer:t=>everyday.handle(t)?.now, launch:async app=>(await runTool('/usr/bin/open',['-a',app])).ok,
   localTell:localNotice,
-  local: onDevice, apps: studio.apps, coach, capture: width => coachShotFn(String(width)), hint: text => {if(chatWatch)localChat.note({title:'Live Guide',body:text});else say(text,'happy');},
+  local: onDevice, apps: studio.apps, coach, capture: width => coachShotFn(String(width)), guideCapture: width => coachShotFn(String(width),'front'), hint: text => {if(chatWatch)localChat.note({title:'Live Guide',body:text});else say(text,'happy');},
   tasks: () => listTasks({ limit: 700 }), act: (words) => { logLine('routine_words', { chars: words.length }); enqueue(words); }, here: async () => !presence.away() && await macIdle() < 5 * 60_000, limit: ownHelpers,
   /** The Mac's own window to choose files. The dashboard steps aside, or it would lie on top of it, and comes back after. */
   choose: async (kind) => { const was = panelOpen; if (was) send({ type: 'panel', msg: { kind: 'close' } }); const song = kind === 'song', r = await runTool('osascript', ['-e', 'tell application "System Events"', '-e', 'activate', '-e', `set l to choose file with prompt "${song ? 'Choose a song' : 'Choose your clips. Hold Command to choose more than one.'}" of type {${song ? '"public.audio"' : '"public.movie", "public.image"'}}${song ? '' : ' with multiple selections allowed'}`, '-e', 'end tell', '-e', 'if class of l is not list then set l to {l}', '-e', 'set out to ""', '-e', 'repeat with f in l', '-e', 'set out to out & POSIX path of f & linefeed', '-e', 'end repeat', '-e', 'return out'], { timeout: 10 * 60_000 }); if (was) openDashboard('studio'); if (!r.ok && !/-128|cancel/i.test(r.err)) { logLine('choose_file', { error: r.err.slice(0, 160) }); throw new Error('the window to choose files did not open'); } return r.out.split('\n').filter(Boolean); },
@@ -6457,7 +6457,7 @@ if (!config.onboarded) send({ type: 'onboarding' });
   });
   stopTaskSpeech = () => { for (const id of tracked.keys()) suppressed.add(id); n.reset(); tracked.clear(); };
   setInterval(() => {
-    const rows = goingOn().filter(x => x.label !== 'Watch and act' && (labels[x.id] || /^(?:mission|agent|job)/.test(x.id)));
+    const rows = goingOn().filter(x => x.label !== 'Watch and act' && !(x.id==='liveGuide' && /^Live Guide — Step /.test(x.label)) && (labels[x.id] || /^(?:mission|agent|job)/.test(x.id)));
     const ids = new Set(rows.map(x=>x.id));
     for (const id of suppressed) if (!ids.has(id)) suppressed.delete(id);
     for (const id of tracked.keys()) if (!ids.has(id)) { n.end(id,false); tracked.delete(id); }

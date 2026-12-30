@@ -39,7 +39,7 @@ export function createHelpers(d) {
   const desk = createDesk({...d,tell:report,perform:t=>direct(t,true)??d.timer(t)});
   const builder = createBuilder({ ...d, tell:report, ...store('private-builder') });
   const goalMode = createGoalMode({ ...d, tell:report, ...store('goal-mode'), builder });
-  const guide = createLiveGuide({...d,local:guideFallback(d.local,secondLocal,{log})});
+  const guide = createLiveGuide({...d,capture:d.guideCapture??d.capture,local:guideFallback(d.local,secondLocal,{log})});
   // Only direct words on this Mac may start local work or screen observation.
   function direct(text,routine=false) {
     const t=tidy(text);

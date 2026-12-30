@@ -1037,10 +1037,10 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
   // Guide mode's cheap look: a tiny whole-screen capture (base64), only compared with the last one, never sent to a
   // model and never kept. Windows and Linux have no sized capture here, so they use the normal one.
   let coachShots = 0;
-  async function coachShot(width = '480') {
+  async function coachShot(width = '480', target = 'screen') {
     if (!CAN_RUN) { const r = await screenshot({ target: 'screen' }).catch(() => null); return r?.content?.find((c) => c.type === 'image')?.data ?? null; }
     const file = path.join(os.tmpdir(), `sidekick-guide-${process.pid}-${++coachShots}.jpg`);
-    try { await hands('capture', file, 'screen', String(width)); return (await fs.readFile(file)).toString('base64'); }
+    try { await hands('capture', file, target === 'front' ? 'front' : 'screen', String(width)); return (await fs.readFile(file)).toString('base64'); }
     catch { return null; }
     finally { fs.unlink(file).catch(() => {}); }
   }
