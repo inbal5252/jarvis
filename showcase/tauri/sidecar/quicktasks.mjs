@@ -10,7 +10,7 @@ export function parseQuickTask(said, hasApp = () => false) {
   const click = /^in ([\p{L}\p{N} .&+'()_-]{1,60}),? (?:click|press) (?:the )?["“]([^"”\n]{1,64})["”](?: button)?$/iu.exec(text)
     ?? /^in ([\p{L}\p{N} .&+'()_-]{1,60}), (?:click|press) (?:the )?([\p{L}\p{N} ._+−%-]{1,40}) button$/iu.exec(text);
   if (click && hasApp(click[1]) && !/\b(?:and|or|it|this|that|first|last|next)\b/i.test(click[2])) return { kind:'screen', tool:'act_in_app', args:{target:click[1],steps:[{do:'click_text',text:click[2]}]}, label:'Pressing a button in '+click[1] };
-  const search = /^(?:search|look on) (?:the )?web for (.{2,300})$/i.exec(text) ?? /^(?:find|look for)(?: me)? (?:an? )?((?:cheap|affordable|budget|lowest price|best price) .{2,180})$/i.exec(text);
+  const search = /^(?:search|look on) (?:the )?web for (.{2,300})$/i.exec(text) ?? /^(?:find|look for)(?: me)? (?:(?:an?|the) )?((?:cheap(?:est)?|affordable|budget|lowest price|best price) .{2,180})$/i.exec(text);
   if (search && !/\b(?:and then|and (?:open|click|tell|show|explain|summari[sz]e))\b|[?\n;]/i.test(search[1])) return {kind:'search',tool:'web_search',args:{query:search[1]},label:'Searching the web'};
   return null;
 }

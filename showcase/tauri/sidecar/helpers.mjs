@@ -4,11 +4,11 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createCapCut } from './capcut.mjs';
 import { createFlashcards } from './flashcards.mjs';
-import { createDesk } from './localdesk.mjs';
+import { createDesk, secondLocal } from './localdesk.mjs';
 import { tidy } from './phrases.mjs';
 import { createBuilder, parseBuild } from './builder.mjs';
 import { createGoalMode, parseGoalMode } from './goalmode.mjs';
-import { createLiveGuide } from './liveguide.mjs';
+import { createLiveGuide, guideFallback } from './liveguide.mjs';
 import { createKeepWorking } from './keepworking.mjs';
 import { createLessonNotes } from './lessonnotes.mjs';
 import { createMorningFinds } from './morningfinds.mjs';
@@ -39,7 +39,7 @@ export function createHelpers(d) {
   const desk = createDesk({...d,tell:report,perform:t=>direct(t,true)??d.timer(t)});
   const builder = createBuilder({ ...d, tell:report, ...store('private-builder') });
   const goalMode = createGoalMode({ ...d, tell:report, ...store('goal-mode'), builder });
-  const guide = createLiveGuide(d);
+  const guide = createLiveGuide({...d,local:guideFallback(d.local,secondLocal)});
   // Only direct words on this Mac may start local work or screen observation.
   function direct(text,routine=false) {
     const t=tidy(text);
@@ -112,11 +112,11 @@ export function createHelpers(d) {
       return {line:await (k === 'guide' ? guide.command(rest) : k === 'goal' ? goalMode.run({op:rest}) : builder.run({op:rest}))};
     }
     if (k === 'routine') return { line: await routine.button(rest) }; if (k === 'time') { if (rest === 'wipe') await time.wipe(); else { d.config.timeUse = d.config.timeUse === false; d.saveConfig(); changed(); } return { line: null }; } if (k === 'keep') return { line: await goals.button(rest) }; if (k === 'video' && from === 'phone') return { line: 'The video editor is on your Mac only.' }; if (k === 'notes' && from === 'phone' && rest === 'start') return { line: 'Say that to me on your Mac: it listens with the Mac’s microphone.' }; if (!Object.hasOwn(ALL, k)) return null; return { line: await ALL[k].button(rest) ?? null }; },
-    lights() { const l = [], v = video.busy; if (desk.watching||desk.busy) l.push({id:'localDesk',label:desk.watching?'Watch and act':'Local work'}); if (goalMode.busy) l.push({id:'goalMode',label:'Goal mode'});
+    lights() { const l = [], v = video.busy; if(guide.active)l.push({id:'liveGuide',label:'Live Guide — '+guide.status()}); if (desk.watching||desk.busy) l.push({id:'localDesk',label:desk.watching?'Watch and act':'Local work'}); if (goalMode.busy) l.push({id:'goalMode',label:goalMode.activity()});
       if (builder.busy) l.push({id:'builder',label:'Building a preview'});
       if (notes.on) l.push({ id: 'notes', at: notes.on.at, soon: true, label: 'Taking notes' }); if (models.busy) l.push({ id: 'model3d', label:'Making a 3D model' }); if (v) l.push({ id: 'video', label: `${v.say} · ${Math.round(v.part * 100)}%` }); return l; },
     stopLocal,
-    stop(id) { if(id==='localDesk')desk.stop(); else if (id === 'goalMode') void goalMode.run({op:'stop'}); else if (id === 'builder') builder.stop(); else if (id === 'notes') void notes.stop(); else if (id === 'video') video.stop(); else if (id === 'model3d') models.stop(); else return false; return true; },
+    stop(id) { if(id==='liveGuide')void guide.command('stop'); else if(id==='localDesk')desk.stop(); else if (id === 'goalMode') void goalMode.run({op:'stop'}); else if (id === 'builder') builder.stop(); else if (id === 'notes') void notes.stop(); else if (id === 'video') video.stop(); else if (id === 'model3d') models.stop(); else return false; return true; },
     async tick() { void goalMode.tick(); await goals.tick().catch((e) => log('keep_working', { error: String(e?.message ?? e).slice(0, 100) })); await check.tick(); await routine.tick(); },
     look: (f) => time.look(f, { priv: !!f && d.isPrivate(f) }), dropped(l) { const line = shelf.drop(l), f = shelf.files(); if (f.length) void video.add(f).catch(() => {}); return line; }, context: (t) => shelf.context(t), /** For a Live model, which hears him itself. */ liveNote: () => shelf.context('this'),
     async brief() { const f = await finds.brief().catch(() => ''); return [cards.line(), goals.brief() && `Goals I work on every day: ${goals.brief()}`, f].filter(Boolean).join('. '); },

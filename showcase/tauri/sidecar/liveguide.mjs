@@ -1,6 +1,6 @@
 // Shared, read-only walkthrough for the Mac coach and the paired iPhone lens.
 // Only Vision sees pixels. The on-device model gets short, filtered observations.
-import { clip, tidy } from './phrases.mjs';
+import { clip, tidy, jsonIn } from './phrases.mjs';
 import { isSensitive } from './coach.mjs';
 
 const risky = /\b(?:passwords?|passcode|credit card|bank account|verification code|one.time code|api key|recovery phrase|security code|pay now|wire transfer|turn off security|disable protection|airbag|mains|high voltage|electrical wiring|gas line|insulin|dosage|firearm)\b/i;
@@ -17,6 +17,17 @@ export async function observe(local, source, image, signal) {
   if (data.lines.some(l=>risky.test(l.text))) throw new Error('This view looks private. Move away from it first.');
   const lines=data.lines.filter(l=>!secret.test(l.text)&&l.text.length<80).slice(0,65);
   return {lines,tags:data.tags??[]};
+}
+export function guideFallback(local, fallback) {
+  return async (mode,value,signal) => {
+    try {return await local(mode,value,signal);} catch(error) {
+      if(mode!=='guide'||signal?.aborted)throw error;
+      const text=await fallback('Return JSON only: {"steps":[{"action":"short instruction","target":"exact visible control label","evidence":"visible result"}]}. Use at most 5 steps. '+value,AbortSignal.any([signal??new AbortController().signal,AbortSignal.timeout(8000)]));
+      const result=jsonIn(text);
+      if(!Array.isArray(result?.steps)||!result.steps.length)throw error;
+      return result;
+    }
+  };
 }
 export async function planGuide(local, goal, view, signal) {
   if (!goal || risky.test(goal)||secret.test(goal)) throw new Error('Choose a non-sensitive task for Live Guide.');
@@ -115,7 +126,7 @@ export function createLiveGuide(d) {
     const op=/^(next|back|repeat|check|stop|end|previous|done|continue)(?: (?:it|step|this|the guide|guide|live guide))?$/i.exec(t)?.[1]?.toLowerCase();
     return op?command(({previous:'back',done:'next',continue:'next',end:'stop'})[op]??op):null;
   }
-  return {said,command,card:()=>({title:'Live Guide',zone:'main',aside:active?'Watching':'On this Mac',
+  return {said,command,get active(){return !!active;},status:line,card:()=>({title:'Live Guide',zone:'main',aside:active?'Watching':'On this Mac',
     note:active?line():'Follow your Mac screen one step at a time. For the iPhone, open Camera → Live Guide.',
     starts:active?[]:[{text:'Guide me on screen',fill:'Live guide, '}],
     buttons:active?[...(active.steps?['Back','Repeat','Check','Next']:[]),'Stop'].map(label=>({label,do:'guide:'+label.toLowerCase(),stop:label==='Stop'})):[]})};

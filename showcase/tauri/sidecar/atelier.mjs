@@ -200,7 +200,7 @@ export function createAtelier(d){
         if(scout.load().topic)return say('Use “Stop money scout” before replacing the current watch.');
         return scout.save({topic,id:suffix(),next:0}).then(()=>{void tick();return 'Watching public listings every six hours while Jarvis is awake. Type “Money scout status” or “Stop money scout”.';});
       }
-      return work('public research',s=>online(op==='fix it'?'manual':op==='deep research'?'research':'scout',topic,s));
+      return work('Looking up '+clip(topic,110),s=>online(op==='fix it'?'manual':op==='deep research'?'research':'scout',topic,s));
     }
     return work('local project',s=>cont.run(t,s));
   }

@@ -3,11 +3,11 @@
 // level() is the live loudness, for the body to move with the voice.
 (() => {
   const R = window.Roamie;
-  const LEAD = window.ROAMIE_LINUX ? 0.12 : 0.3; // a short preroll absorbs bursty native Live audio on the Mac
+  const LEAD = window.ROAMIE_LINUX ? 0.12 : 0.7; // a short preroll absorbs bursty native Live audio on the Mac
   // Linux (WebKitGTK, #80): a chunk that comes just after the audio ran out (a stream in bursts, or an audio clock
   // running ahead over Bluetooth) restarts it behind a cushion that doubles each time, so the rest join up. Longer
   // pauses (a tool running) don't count; it eases back after a reply with none late. Elsewhere it stays LEAD.
-  const ADAPT = true, MAX_LEAD = window.ROAMIE_LINUX ? 1 : 0.75, JITTER = 0.5;
+  const ADAPT = true, MAX_LEAD = window.ROAMIE_LINUX ? 1 : 1.2, JITTER = 0.5;
   let lead = LEAD, late = false, smoothReplies = 0;
   let ac = null, out = null, meter = null, buf = null, id = null, endAt = 0, lv = 0;
   const live = new Set();

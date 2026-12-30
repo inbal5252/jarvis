@@ -146,7 +146,7 @@ export function createGoalMode(d) {
     const count=Math.ceil((g.until-now())/60000);
     return 'I’ll work on this Mac for up to '+count+' minute'+(count===1?'':'s')+' and report back when I finish.';
   }
-  return {run,tick,get busy(){return running(g);},status:()=>label(g),card:()=>({
+  return {run,tick,get busy(){return running(g);},status:()=>label(g),activity:()=>g?.current?g.current+' — '+clip(g.goal,110):'Working on '+clip(g?.goal||'your goal',110),card:()=>({
     title:'Goal mode',zone:'main',aside:g?.state||'On this Mac',
     note:g?.goal?g.goal:'Give me one goal. I’ll draft, review and report back. Two hours by default, up to eight.',
     lines:g?[{text:label(g),sub:running(g)?'Until '+new Date(g.until).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):''}]:[],

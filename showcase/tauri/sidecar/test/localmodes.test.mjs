@@ -173,3 +173,11 @@ test('public URLs only, annual expense conversion, and numeric drawing IDs',asyn
   await b.panelAction(a.ref,'save',{items:['mint']});assert.deepEqual(await b.panelAction(a.ref,'load'),{items:['mint']});
   await assert.rejects(b.panelAction(a.ref,'ai','do something'),/only/);
  });
+
+test('a declined guide can use a local text model; cancellation never falls through',async()=>{
+  const {guideFallback,planGuide}=await import('../liveguide.mjs');let calls=0;
+  const local=guideFallback(async()=>{throw Error('declined');},async()=>{calls++;return JSON.stringify({steps});});
+  assert.equal((await planGuide(local,'choose a color',view,new AbortController().signal)).steps.length,2);
+  const c=new AbortController();c.abort();await assert.rejects(local('guide','task',c.signal));assert.equal(calls,1);
+  await assert.rejects(local('screen','image',new AbortController().signal));assert.equal(calls,1);
+});

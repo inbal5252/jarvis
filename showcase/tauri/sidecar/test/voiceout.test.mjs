@@ -49,16 +49,16 @@ const bursty = (p, id, t0) => { for (let i = 0; i < 40; i++) p.at(t0 + i * 0.1 +
 }
 { // Mac: preroll and adaptive buffering keep bursts together too.
   const p = player(false);
-  assert.equal(p.at(0, 'warm'), 0.3);
+  assert.equal(p.at(0, 'warm'), 0.7);
   bursty(p, 'b', 3);
   assert.ok(p.gaps(1) < 0.8, 'bursts remain joined');
-  assert.ok(p.out.lead() >= 0.3 && p.out.lead() <= 0.75);
+  assert.ok(p.out.lead() >= 0.7 && p.out.lead() <= 1.2);
 }
 { // A short observed underrun raises the next reply's cushion, instead of forgetting it on the first chunk.
   const p = player(false);
-  p.at(0, 'short'); p.at(0.45, 'short');
+  p.at(0, 'short'); p.at(0.85, 'short');
   const learned=p.out.lead();
-  assert.ok(learned > 0.3 && learned <= 0.75);
+  assert.ok(learned > 0.7 && learned <= 1.2);
   assert.ok(Math.abs(p.at(2, 'next')-learned)<1e-9);
 }
 {
@@ -66,7 +66,7 @@ const bursty = (p, id, t0) => { for (let i = 0; i < 40; i++) p.at(t0 + i * 0.1 +
   p.at(0, 'caption'); p.at(0, 'caption');
   p.out.caption('caption', text);
   assert.equal(p.out.captionText('caption', text), '', 'words wait for actual playback');
-  p.clock.t = 0.4;
+  p.clock.t = 0.8;
   const half = p.out.captionText('caption', text);
   assert.ok(half.length > 0 && half.length < text.length && !/\s$/.test(half));
   p.out.handle({ id: 'caption', end: true });

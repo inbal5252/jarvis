@@ -6,6 +6,7 @@ import vm from 'node:vm';
 const hasApp=name=>['Calculator','Notes','Google Chrome'].includes(name);
 assert.equal(parseQuickTask('Open Calculator',hasApp).tool,'open');
 assert.equal(parseQuickTask('Find me a cheap Mac Mini',hasApp).args.query,'cheap Mac Mini');
+assert.equal(parseQuickTask('Find me the cheapest 24 GB RAM 512 GB SSD Mac Mini in Israel',hasApp).args.query,'cheapest 24 GB RAM 512 GB SSD Mac Mini in Israel');
 assert.equal(parseQuickTask('Find me a cheap Mac Mini and buy it',hasApp),null);
 assert.deepEqual(parseQuickTask('In Calculator, press the 7 button.',hasApp).args.steps,[{do:'click_text',text:'7'}]);
 assert.equal(parseQuickTask('In Notes, press "New note"',hasApp).kind,'screen');

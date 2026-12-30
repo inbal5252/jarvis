@@ -38,7 +38,7 @@ export function createDesk(d) {
   async function action(input) {
     const t=tidy(input);
     if (!d.may() || !safeAction.test(t)) return 'I stopped before an unsupported action.';
-    if (/^tell me /i.test(t)) return t.slice(8);
+    if (/^tell me /i.test(t)) return t.slice(8).replace(/^to +/i,'');
     if (/^show (?:my )?routines$/i.test(t)) return names();
     if (/^open /i.test(t)&&!/(?:build|report|model|video)$/i.test(t)) {
       const app=t.slice(5);
