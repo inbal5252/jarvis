@@ -4770,8 +4770,9 @@ const extreme = createExtremeFocus({
 let awakeProc = null;
 var selfTest = createSelfTest({
   send: async (t) => { void enqueue(String(t)); },
-  running: (app) => osaOut([`tell application "System Events" to (name of processes) contains "${safeName(app)}"`]).then((o) => /true/.test(o)),
-  quit: (app) => osa([`if application "${safeName(app)}" is running then tell application "${safeName(app)}" to quit`]),
+  // pgrep/pkill need no macOS permission prompt, which nobody would answer at night. Only apps the self-test itself opened are quit.
+  running: (app) => new Promise((ok) => execFile('/usr/bin/pgrep', ['-x', String(app)], (e, out) => ok(!e && !!String(out).trim()))),
+  quit: (app) => new Promise((ok) => execFile('/usr/bin/pkill', ['-x', String(app)], () => ok())),
   openApp: (app) => new Promise((ok) => { const at = appBundle(app); execFile('/usr/bin/open', at ? [at] : ['-a', app], () => ok()); }),
   openUrl: (url) => new Promise((ok) => { const at = appBundle('Google Chrome'); execFile('/usr/bin/open', at ? ['-a', at, url] : [url], () => ok()); }),
   front: () => frontFn(),
