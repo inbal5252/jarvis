@@ -666,8 +666,8 @@
     Roamie.wake?.(); // the frame loop naps while the sidekick is hidden
     if (m.kind === 'speech') {
       // Discard buffered chunks until the sidecar acknowledges stop (also sent before a new voice).
-      if (m.stop) stoppingVoice = false;
-      if (!stoppingVoice || m.end) Roamie.voiceOut?.handle(m);
+      if (m.stop && !m.id) stoppingVoice = false;
+      if (!stoppingVoice || m.end || m.stop) Roamie.voiceOut?.handle(m);
       return;
     }
     if (m.kind === 'volume') { Roamie.voiceOut?.setVolume(m.v); if (Roamie.sfx) Roamie.sfx.volume = m.v; return; }

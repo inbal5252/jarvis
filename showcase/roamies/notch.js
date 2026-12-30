@@ -267,8 +267,9 @@
     + '<div class="nc-row"><span class="nc-mark">JARVIS</span><canvas class="nc-globe" aria-hidden="true"></canvas>'
     + '<div class="nc-status"><canvas class="nc-wave" aria-hidden="true"></canvas><span class="nc-label"></span></div></div>'
     + '<div class="nc-body"><div class="nc-content"><div class="nc-text"></div><button type="button" class="nc-copy" hidden>Copy</button><div class="nc-choices" hidden></div><div class="nc-rate" hidden></div></div></div>';
-  const dismiss=document.createElement('button'); dismiss.type='button'; dismiss.textContent='×'; dismiss.setAttribute('aria-label','Hide Jarvis pill');
-  dismiss.style.cssText='position:absolute;left:calc(100% + 8px);top:calc(var(--row, 40px) / 2 - 14px);z-index:9;width:28px;height:28px;padding:0;border:1px solid #ffffff33;border-radius:50%;background:#111;color:#eee;font:20px system-ui;pointer-events:auto;cursor:pointer';
+  const dismiss=document.createElement('button'); dismiss.type='button'; dismiss.setAttribute('aria-label','Hide Jarvis pill');
+  dismiss.innerHTML='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false" style="display:block"><path d="m4 4 8 8m0-8-8 8"/></svg>';
+  dismiss.style.cssText='position:absolute;left:calc(100% + 8px);top:calc(var(--row, 40px) / 2);transform:translateY(-50%);z-index:9;display:grid;place-items:center;box-sizing:border-box;width:28px;height:28px;padding:0;line-height:0;border:1px solid #ffffff33;border-radius:50%;background:#111;color:#eee;pointer-events:auto;cursor:pointer';
   dismiss.addEventListener('click',e=>{e.stopPropagation?.();R.notch.dismiss();});el.appendChild(dismiss);
   // Blur and threshold only the three shapes that form the liquid bridge.
   const goo = document.createElement('div');

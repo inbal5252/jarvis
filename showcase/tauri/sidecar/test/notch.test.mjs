@@ -49,6 +49,11 @@ const sr = els.find((e) => e.className === 'nc-sr');
 const flush = () => { while (timers.length) timers.shift()(); };
 const capsule = els.find((e) => e.className?.startsWith?.('nc '));
 assert.ok(sr && capsule, 'capsule and its screen-reader line are made');
+const closeIcon=els.find(e=>e.attrs['aria-label']==='Hide Jarvis pill');
+assert.match(closeIcon.style.cssText,/display:grid;place-items:center/);
+assert.match(closeIcon.style.cssText,/box-sizing:border-box/);
+assert.match(closeIcon.innerHTML,/viewBox="0 0 16 16"/);
+assert.match(closeIcon.style.cssText,/top:calc\(var\(--row, 40px\) \/ 2\);transform:translateY\(-50%\)/);
 assert.equal(capsule.attrs['aria-live'], undefined, 'the capsule itself is not a live region');
 
 R.notch.enabled = true;

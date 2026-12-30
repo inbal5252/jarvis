@@ -44,7 +44,7 @@ export function createChromeLook(run = (args) => exec('osascript', args, { timeo
   };
 }
 
-export function createMacParts({ helper, hands = process.env.ROAMIES_HANDS, run = exec, chrome = createChromeLook(), jarvisPid = process.ppid, spawnIt = spawn }) {
+export function createMacParts({ helper, hands = process.env.ROAMIES_HANDS, run = exec, chrome = createChromeLook(), jarvisPid = process.ppid, spawnIt = spawn, recordStartMs = 5000 }) {
   const call = async (bin, args, o) => lastJson(await run(bin, args, o));
   const running = async (name) => run('pgrep', ['-x', name]).then((o) => !!o.trim(), () => false);
   async function probe() {
@@ -75,17 +75,22 @@ export function createMacParts({ helper, hands = process.env.ROAMIES_HANDS, run 
   async function record(onEvent, onEnd) {
     const child = spawnIt(helper, ['watch', String(jarvisPid)], { stdio: ['pipe', 'pipe', 'ignore'] });
     let lastApp = '', url = null, hidden = false, stopped = false, looking = null;
+    let started=false, resolveReady, rejectReady;
+    const ready=new Promise((yes,no)=>{resolveReady=yes;rejectReady=no;});
+    child.stdin.on('error',()=>{});
     const closed = new Promise((res) => { child.on('close', res); child.on('error', res); });
     createInterface({ input: child.stdout }).on('line', (line) => {
       let e;
       try { e = JSON.parse(line); } catch { return; }
-      if (e.ev === 'ready') return;
-      if (e.ev === 'error') return onEnd('no-access');
+      if (e.ev === 'ready') { started=true;resolveReady();return; }
+      if (e.ev === 'error') { if(!started)rejectReady(new Error('The screen helper could not start its event monitor. Existing Accessibility access needs to be checked. No settings were changed.'));else onEnd('no-access');return; }
       if (e.ev === 'timeout') return onEnd('timeout');
       if (e.app) lastApp = e.app;
       onEvent({ ...e, t: Date.now() });
     });
-    void closed.then(() => { if (!stopped) onEnd('ended'); });
+    void closed.then(() => { if (!started) rejectReady(new Error('The screen helper closed before it was ready.')); else if (!stopped) onEnd('ended'); });
+    const starting=setTimeout(()=>rejectReady(new Error('The screen helper did not become ready in time.')),recordStartMs);
+    try { await ready; } catch(e) { stopped=true;try{child.stdin.end();child.kill();}catch{}throw e; } finally {clearTimeout(starting);}
     const look = async () => {
       const tab = await chrome.look();
       if (!tab) return;

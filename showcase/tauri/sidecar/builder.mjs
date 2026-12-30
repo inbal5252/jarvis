@@ -99,13 +99,18 @@ export function createBuilder(d) {
   const last=()=>d.load().last;
   const stop=()=>{ controller?.abort(); };
   async function build(c, signal, {open=true}={}) {
-    let p=c.prepared??await composeBuild(d,c,signal);
-    if(!['app','website','presentation'].includes(p.kind))throw Error('Invalid type');
-    try{renderBuild(p)}catch(e){
-      if(c.prepared)throw e;
-      signal.throwIfAborted();
-      p=await composeBuild(d,{...c,brief:clip(c.brief,750)+' Use short concrete text without placeholders or code.'},signal);
+    let p=c.prepared;
+    if (!p) for(let attempt=0;attempt<2;attempt++) {
+      try {
+        p=await composeBuild(d,attempt?{...c,brief:clip(c.brief,750)+' Use short concrete text without placeholders or code.'}:c,signal);
+        renderBuild(p);break;
+      } catch(e) {
+        signal.throwIfAborted();
+        if(attempt || !/draft was incomplete|enough slides|preview did not pass|on-device model could not complete/i.test(String(e?.message)))throw e;
+        d.log?.('builder_retry',{kind:c.kind,reason:'incomplete_local_draft'});
+      }
     }
+    if(!['app','website','presentation'].includes(p.kind))throw Error('Invalid type');
     signal.throwIfAborted();
     const html=renderBuild(p);
     let result;
@@ -177,7 +182,13 @@ export function createBuilder(d) {
     d.changed();
     void build(c,ctl.signal).then(p=>{
       if (!ctl.signal.aborted) d.tell({ref:p.ref,preview:previewOf(p),title:'Your '+p.kind+' is ready',body:p.title+(p.file?' is in Roamies → Builder.':' is in Studio → Apps.')});
-    }).catch(()=>{if (!ctl.signal.aborted) d.tell({title:'Builder stopped',body:'I couldn’t finish a checked preview. Try a shorter brief or check Apple Intelligence.'});})
+    }).catch(e=>{if (!ctl.signal.aborted) {
+      const text=String(e?.message??''), reason=/1 and 12 slides/.test(text)?'slide_count':/local processing is unavailable/i.test(text)?'local_unavailable':/on-device model could not complete/i.test(text)?'local_declined':/draft was incomplete|enough slides/.test(text)?'incomplete_draft':/Protected output folder/.test(text)?'protected_output':/preview did not pass/.test(text)?'validation':'save_or_build';
+      d.log?.('builder_failed',{kind:c.kind,reason});
+      const kept=last()?' Your previous build is still available.':'';
+      const body={slide_count:'Choose between 1 and 12 slides, including the cover.',local_unavailable:'Apple Intelligence is unavailable right now.',local_declined:'The local model could not complete the draft after two attempts. Try a shorter description.',incomplete_draft:'The local model returned an incomplete draft twice.',protected_output:'The output folder is protected, so I did not write there.',validation:'The draft did not pass the preview checks.',save_or_build:'I couldn’t save a checked preview.'}[reason];
+      d.tell({title:'Builder stopped',body:body+kept});
+    }})
       .finally(()=>{controller=null;d.changed();});
     return 'I’m building a private '+c.kind+' preview on this Mac.';
   }

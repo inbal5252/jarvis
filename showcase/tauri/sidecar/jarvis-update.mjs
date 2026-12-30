@@ -1,4 +1,4 @@
-// Update Jarvis: the panel's one button that pulls the latest source, rebuilds the dev app and restarts it, for a
+// Update Jarvis: the panel's one button that rebuilds the local source and restarts it, for a
 // self-built copy (the checkout is ~/Developer/roamies-src unless ROAMIES_SRC_DIR or the sourceDir setting says
 // otherwise). It runs one fixed script, ../scripts/jarvis-update.sh from that checkout, with no arguments from
 // anyone: the only inputs are the folder (a setting, never a model's argument) and the app's process id. It is

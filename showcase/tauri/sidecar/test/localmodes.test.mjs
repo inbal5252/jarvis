@@ -206,3 +206,17 @@ test('direct local replies speak once and a separately reported result is not re
   await assert.rejects(composeBuild(d,{kind:'presentation',brief:'13 slides'},signal),/1 and 12/);
   await assert.rejects(composeBuild({...d,local:async()=>data},{kind:'presentation',brief:'eight slides'},signal),/enough slides/);
  });
+
+ test('Builder retries only an incomplete local draft, writes once, and never retries a cancelled draft',async t=>{
+  const d=await rig(t),events=[];let calls=0;
+  d.log=(k,v)=>events.push([k,v]);d.local=async()=>++calls===1?{title:'Incomplete',sections:[]}:data;
+  const b=createBuilder(d);const p=await b.build({kind:'website',brief:'herbs'},new AbortController().signal);
+  assert.equal(calls,2);assert.equal(d.load().history.length,1);assert.equal((await fs.readdir(path.dirname(p.file))).length,1);assert.equal(events[0][0],'builder_retry');
+  const ctl=new AbortController();calls=0;d.local=async()=>{calls++;ctl.abort();throw Error('The draft was incomplete.');};
+  await assert.rejects(b.build({kind:'website',brief:'cancel'},ctl.signal),/aborted/);assert.equal(calls,1);
+ });
+ test('Builder reports a fixed failure category without logging a private brief',async t=>{
+  const d=await rig(t),events=[];d.log=(k,v)=>events.push([k,v]);d.local=async()=>{throw Error('Local processing is unavailable. Check that Apple Intelligence is available on this Mac.');};
+  const b=createBuilder(d);await b.run({op:'make',kind:'website',brief:'private test words'});await settle(()=>!b.busy);
+  assert.equal(events.at(-1)[1].reason,'local_unavailable');assert.doesNotMatch(JSON.stringify(events),/private test words/);assert.match(d.messages.at(-1).body,/Apple Intelligence is unavailable/);
+ });

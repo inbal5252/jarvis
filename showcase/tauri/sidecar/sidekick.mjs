@@ -3921,7 +3921,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const byApp = !intro && (!!news || String(text).startsWith('(System'));
   turnByApp = byApp; // a turn the app started itself (news, reminders): nobody is necessarily there, so Instinct sends are held
   // A Gemini Live model speaks for itself: its audio goes straight to the overlay, not through the voice service.
-  const liveOut = onLiveModel() ? (phoneGate.ctx() && !mobile.calling() ? null : speech.stop(), livePlayback({ emit: ui, stop: () => speech.stop(), id: `gl${requestNo + 1}-${Date.now().toString(36)}`, muted: textOnly || config.liveAudio === false, sink: phoneGate.ctx()?.pcm ?? null })) : null;
+  const liveOut = onLiveModel() ? (phoneGate.ctx() && !mobile.calling() ? null : speech.stop(), livePlayback({ emit: ui, stop: rid => ui({kind:'speech',id:rid,stop:true}), id: `gl${requestNo + 1}-${Date.now().toString(36)}`, muted: textOnly || config.liveAudio === false, sink: phoneGate.ctx()?.pcm ?? null })) : null;
   const rec = liveRecorder(); let heardLive = '';
   const voice = liveOut ?? (VOICE_ON() && !textOnly ? speech.start({ long: byApp && !!config.fishLongApp }) : (phoneGate.ctx() ? null : speech.stop(), null));
   turnVoice = voice;
@@ -4428,7 +4428,8 @@ async function setReplies(mode) {
 // is going, a timer) was only a bubble, and he wrote "no voice" next to it. Live says those lines too now, one after the other, and never over him.
 const liveLines = () => config.replies === 'voice' && onLiveModel() && config.liveAudio !== false && !onboarding;
 let liveLineEpoch = 0, liveLineActive = null, liveLineRunning = Promise.resolve();
-function cancelLiveLine() { liveLineEpoch++; const active = liveLineActive; liveLineActive = null; active?.ctl.abort(); active?.player.abort(); }
+const liveLinePlayers = new Set();
+function cancelLiveLine() { liveLineEpoch++; const active = liveLineActive; liveLineActive = null; active?.ctl.abort(); for(const player of liveLinePlayers)player.abort(); liveLinePlayers.clear(); }
 function sayLive(text, again = false, epoch = liveLineEpoch) {
   const line = String(text).replace(/https?:\/\/\S+/g, 'the link').replace(/\s+/g, ' ').trim(), asked = Date.now(); if (!line) return;
   // On a phone call the Mac stays quiet: he hears it on the phone (25 December: both talked at once). Not for "away" alone: with "I'm not home"
@@ -4437,8 +4438,8 @@ function sayLive(text, again = false, epoch = liveLineEpoch) {
   liveLineRunning = liveLineRunning.then(async () => {
     if (epoch !== liveLineEpoch || callQuiet.line(line)) return;
     for (let i = 0; i < 60 && voiceBusy && epoch === liveLineEpoch; i++) await new Promise((r) => { setTimeout(r, 200); }); if (epoch !== liveLineEpoch || voiceBusy || Date.now() - asked > 25_000) return;
-    const ctl = new AbortController(), id = `ll${Date.now().toString(36)}`, player = livePlayback({ emit: ui, stop: () => speech.stop(), id, muted: false, append: true }), stop = setInterval(() => { if (voiceBusy) ctl.abort(); }, 100), over = setTimeout(() => ctl.abort(), 40_000); let ok = false;
-    liveLineActive = { ctl, player };
+    const ctl = new AbortController(), id = `ll${Date.now().toString(36)}`, player = livePlayback({ emit: ui, stop: rid => ui({kind:'speech',id:rid,stop:true}), id, muted: false, append: true }), stop = setInterval(() => { if (voiceBusy) ctl.abort(); }, 100), over = setTimeout(() => ctl.abort(), 40_000); let ok = false;
+    liveLineActive = { ctl, player }; liveLinePlayers.add(player); if(liveLinePlayers.size>128)liveLinePlayers.delete(liveLinePlayers.values().next().value);
     try { for await (const e of liveEvents(liveSession(''), `(System, not ${userName}: say this to ${userName} now in your own voice, word for word and nothing else: ${JSON.stringify(clipWords(line, 600))} Call no tool, add nothing, promise nothing.)`, { player, signal: ctl.signal, runTool: async () => ({ text: 'Just say the line.', isError: true, images: [] }) })) { if (e.type === 'error') throw e.error; } ok = player.heard; if (ctl.signal.aborted) player.abort(); else player.end(); }
     catch (e) { player.abort(); logLine('live_line', { error: String(e?.message ?? e).slice(0, 120) }); } finally { clearInterval(stop); clearTimeout(over); if (liveLineActive?.ctl === ctl) liveLineActive = null; }
     logLine('live_line', { ok, ms: Date.now() - asked, chars: line.length });
@@ -5129,7 +5130,7 @@ const openLine = createOpenLine({
     return openSession;
   },
   runTool: (call, signal) => runLiveTool(tools, call, { signal, takes: { next: () => liveChat.nextTake() }, onLate: (l) => logLine('live_tool_late', { tool: l.name, result: String(redactResult(l.name, l.text)).slice(0, 200) }) }),
-  player: (id) => { openSpeechId=id; openCaptionStarted=false; return livePlayback({ emit: ui, stop: () => speech.stop(), id, muted: config.liveAudio === false }); }, recorder: liveRecorder,
+  player: (id) => { openSpeechId=id; openCaptionStarted=false; return livePlayback({ emit: ui, stop: rid => ui({kind:'speech',id:rid,stop:true}), id, muted: config.liveAudio === false }); }, recorder: liveRecorder,
   mic: (on) => send({ type: 'voice_open', on }), stopWords: asksToStop, headphones: () => config.openHeadphones === true,
   onEvent: (e) => {
     if (e.type === 'text_delta') {

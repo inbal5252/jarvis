@@ -32,3 +32,7 @@ assert.match(source,/function panelAsk[\s\S]*?cancelLiveLine\(\)/);
 assert.match(source,/function enqueue[\s\S]*?cancelLiveLine\(\)/);
 assert.match(source,/id === 'stop'[\s\S]*?cancelLiveLine\(\)/);
 console.log('Live app lines cannot block requests; Stop cancels active and queued speech without retry.');
+
+ctx.liveEvents=async function*(){};vm.runInContext("sayLive('A completed generated line.');",ctx);await flush();
+const completed=players.at(-1);assert.equal(completed.ended,true);
+vm.runInContext('cancelLiveLine()',ctx);assert.equal(completed.aborted,true,'a later request also cancels buffered audio after generation has ended');

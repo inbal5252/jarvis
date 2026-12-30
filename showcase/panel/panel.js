@@ -1469,13 +1469,13 @@
     ];
   }
   document.addEventListener('scroll', (e) => { if (e.target.classList?.contains('pane')) e.target.classList.toggle('up', e.target.scrollTop > 4); }, { capture: true, passive: true }); // the fade under the header (dash.css)
-  // Update Jarvis (self-built copies only: state.jarvisUpdate is null elsewhere). Asks once, then the app pulls,
+  // Update Jarvis (self-built copies only: state.jarvisUpdate is null elsewhere). Asks once, then the app rebuilds locally,
   // rebuilds and restarts itself; the last lines of progress show here meanwhile.
   function jarvisUpdateGroup() {
     const u = state.jarvisUpdate;
     if (!u) return null;
     const running = u.phase === 'running' || u.phase === 'done';
-    return group('Update Jarvis', 'Builds the newest version, the one on this Mac or else the latest online, and restarts me. It takes a few minutes. No Terminal needed.', null,
+    return group('Update Jarvis', 'Rebuilds the version already on this Mac and restarts me. Keeps your local changes. Nothing is uploaded. It takes a few minutes.', null,
       el('div', { className: 'links' },
         running ? el('span', { className: 'empty', role: 'status', textContent: u.phase === 'done' ? 'Restarting…' : `${u.step || 'Starting'}…` })
           : armed('Update Jarvis', 'Yes, update now', 'jarvis-update', 'jarvis_update', 'Update Jarvis and restart it')),

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {livePlayback} from '../geminilive.mjs';
 
 const noop = () => {};
 const src = fs.readFileSync(new URL('../../../roamies/voice-out.js', import.meta.url), 'utf8');
@@ -162,4 +163,34 @@ console.log('voiceout tests: passed');
   assert.equal(p.starts.length,count,'late chunks cannot revive a stopped reply');
   p.at(2,'new');
   assert.equal(p.starts.length,count+1,'the next reply still plays');
+}
+
+// A late abort belongs to its own stream, including after generation ended but before sound drained.
+{
+  const p=player(false),sent=[],emit=m=>{sent.push(m);p.out.handle(m);};
+  const old=livePlayback({id:'old-status',emit});
+  old.pcm(Buffer.alloc(4410*2),44100);old.end();
+  const next=livePlayback({id:'new-answer',emit});next.pcm(Buffer.alloc(4410*2),44100);
+  old.abort();assert.equal(p.out.speaking(),true,'late old cancellation cannot stop the new reply');
+  assert.deepEqual(sent.at(-1),{kind:'speech',id:'old-status',stop:true});
+  const count=p.starts.length;old.pcm(Buffer.alloc(4410*2),44100);assert.equal(p.starts.length,count);
+  next.end();next.abort();assert.equal(p.out.speaking(),false,'ended generation can still cancel its buffered sound');
+  const stops=sent.length;next.abort();assert.equal(sent.length,stops,'cancellation is idempotent');
+}
+{
+  const p=player(false);p.at(0,'main');
+  p.out.handle({id:'cancelled-update',pcm:chunk,append:true});
+  p.out.handle({id:'kept-update',pcm:chunk,append:true});
+  p.out.handle({id:'kept-update',end:true,append:true});
+  p.out.handle({id:'cancelled-update',stop:true});
+  p.out.handle({id:'main',end:true});p.clock.t=2;
+  for(const x of [...p.starts])x.source.onended();
+  assert.equal(p.starts.length,2,'only the cancelled queued stream is removed');
+  p.out.handle({stop:true});assert.equal(p.out.speaking(),false,'explicit Stop still cancels all audio');
+}
+
+{
+ const sent=[],p=livePlayback({id:'parent',emit:m=>sent.push(m)});
+ p.exact('A verified result.');p.end();p.abort();
+ assert.deepEqual(sent.filter(m=>m.stop).map(m=>m.id),['parent','parent-result'],'cancellation includes its own queued exact-result voice');
 }

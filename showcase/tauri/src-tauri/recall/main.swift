@@ -305,6 +305,11 @@ final class Watcher {
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { ev in
             if ev.type == .keyDown { self.key(ev) } else { self.click(ev) }
         }
+        guard monitor != nil else {
+            sign?.close()
+            emit(["ev": "error", "error": "no-access"])
+            exit(0)
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
             guard let a = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, !self.isJarvis(a.processIdentifier) else { return }
             self.flush()

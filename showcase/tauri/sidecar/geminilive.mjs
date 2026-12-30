@@ -1032,7 +1032,7 @@ export function livePlayback({ emit, stop, id, muted = false, sink = null, appen
   // muted (text-only): the audio is still requested (native-audio Live models answer only in audio) but dropped here:
   // nothing is sent to the overlay, so it has no speech to wait for (no id) and the transcript is the reply. sink: a call from his phone gets it instead.
   if (muted || sink) return { id: null, say() {}, beat() { return false; }, get heard() { return false; }, pcm(buf, rate = LIVE_RATE) { if (buf?.length) sink?.(buf, rate); }, end() {}, abort() {}, muted: true };
-  let done = false, heard = false;
+  let done = false, heard = false, cancelled = false, exactQueued = false;
   return {
     id,
     say() {}, beat() { return false; },
@@ -1042,10 +1042,11 @@ export function livePlayback({ emit, stop, id, muted = false, sink = null, appen
       heard = true;
       emit({ kind: 'speech', id, rate, pcm: Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength & ~1).toString('base64'), ...(append ? {append:true} : {}) });
     },
-    exact(text){if(done||!text)return;emit({kind:'speech',id:id+'-result',local:String(text),append:true});},
+    exact(text){if(done||!text)return;exactQueued=true;emit({kind:'speech',id:id+'-result',local:String(text),append:true});},
     fallback(text) {if(done||heard||!text)return false;heard=true;emit({kind:'speech',id,local:String(text)});return true;},
     end() { if (done) return; done = true; emit({ kind: 'speech', id, end: true, ...(append ? {append:true} : {}) }); },
-    abort() { if (done) return; done = true; stop?.(); },
+    // Generation may have ended while its buffered audio is still playing. Cancellation owns only this reply.
+    abort() { if (cancelled) return; cancelled = true; done = true; for(const rid of exactQueued?[id,id+'-result']:[id]) { if (stop) stop(rid); else emit({kind:'speech',id:rid,stop:true}); } },
   };
 }
 

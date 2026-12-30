@@ -91,6 +91,16 @@
     for (const m of queue) R.voiceOut.handle(m);
   };
 
+  const stopReply = (rid) => {
+    if (!rid) return stop(); // an explicit user Stop still stops everything
+    isOver(rid);
+    for (let i=pendingSpeech.length-1;i>=0;i--) if (pendingSpeech[i].id===rid) pendingSpeech.splice(i,1);
+    if (id !== rid) return; // a late cancellation cannot cut off the next reply
+    const waiting=pendingSpeech.splice(0);
+    stop();
+    pendingSpeech.push(...waiting); drain();
+  };
+
   const play = (m) => {
     const a = ctx();
     if (m.id !== id) { stop(); id = m.id; secs = cursor = heard = 0; sched = []; captions=[]; captionChars=captionEnd=0; if (!late && (++smoothReplies >= (window.ROAMIE_LINUX ? 1 : 6))) { lead = Math.max(LEAD, lead * 0.75); smoothReplies = 0; } if (late) smoothReplies = 0; late = false; }
@@ -117,7 +127,7 @@
   R.voiceOut = {
     setVolume(v) { volume = Number.isFinite(Number(v)) ? Math.max(0, Math.min(1, Number(v))) : 1; if (vol) vol.gain.value = volume; },
     handle(m) {
-      if (m.stop) return stop();
+      if (m.stop) return stopReply(m.id);
       if (m.append && m.id !== id && (live.size || localVoice || (id && !over.has(id)))) { pendingSpeech.push(m); return; }
       if ('feel' in m) {
         if (!feels.has(m.id)) { feels.set(m.id, []); if (feels.size > 8) feels.delete(feels.keys().next().value); }
