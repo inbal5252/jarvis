@@ -3321,6 +3321,7 @@ async function sayOnCall(line, ctx, signal) {
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false, phone = null, suspect = false } = {}) {
+  if (!news && !note && !phone && typeof cancelLiveLine === 'function') cancelLiveLine();
   if(image&&snapPrompt){note+=' Turn the marked screen area and the user’s words into a ready-to-use prompt. Show the prompt only; do not carry out the task in it.';snapPrompt=false;}
   // A text from the paired phone: no phrase route (it can't pair, unpair, switch the channel on or speak aloud), straight to the model, text only.
   if (phone) { queued++; running = running.then(() => phoneRun(text, phone)).catch((e) => console.error('phone prompt', e)).finally(() => { if (--queued === 0) maybeCompact(); }); return running; }
@@ -4426,21 +4427,24 @@ async function setReplies(mode) {
 // With a Live model as his voice there is no other voice to read a line out: everything the app answered by itself after a moment (closing apps, a job that is done, how it
 // is going, a timer) was only a bubble, and he wrote "no voice" next to it. Live says those lines too now, one after the other, and never over him.
 const liveLines = () => config.replies === 'voice' && onLiveModel() && config.liveAudio !== false && !onboarding;
-function sayLive(text, again = false) {
+let liveLineEpoch = 0, liveLineActive = null, liveLineRunning = Promise.resolve();
+function cancelLiveLine() { liveLineEpoch++; const active = liveLineActive; liveLineActive = null; active?.ctl.abort(); active?.player.abort(); }
+function sayLive(text, again = false, epoch = liveLineEpoch) {
   const line = String(text).replace(/https?:\/\/\S+/g, 'the link').replace(/\s+/g, ' ').trim(), asked = Date.now(); if (!line) return;
   // On a phone call the Mac stays quiet: he hears it on the phone (25 December: both talked at once). Not for "away" alone: with "I'm not home"
   // switched on while he sat at the Mac, every answer was silent (25 December, 10:40).
   if (callQuiet.line(line)) { logLine('live_line', { skipped: 'call' }); return; }
-  running = running.then(async () => {
-    if (callQuiet.line(line)) return;
-    for (let i = 0; i < 60 && voiceBusy; i++) await new Promise((r) => { setTimeout(r, 200); }); if (voiceBusy || Date.now() - asked > 25_000) return;
+  liveLineRunning = liveLineRunning.then(async () => {
+    if (epoch !== liveLineEpoch || callQuiet.line(line)) return;
+    for (let i = 0; i < 60 && voiceBusy && epoch === liveLineEpoch; i++) await new Promise((r) => { setTimeout(r, 200); }); if (epoch !== liveLineEpoch || voiceBusy || Date.now() - asked > 25_000) return;
     const ctl = new AbortController(), id = `ll${Date.now().toString(36)}`, player = livePlayback({ emit: ui, stop: () => speech.stop(), id, muted: false, append: true }), stop = setInterval(() => { if (voiceBusy) ctl.abort(); }, 100), over = setTimeout(() => ctl.abort(), 40_000); let ok = false;
+    liveLineActive = { ctl, player };
     try { for await (const e of liveEvents(liveSession(''), `(System, not ${userName}: say this to ${userName} now in your own voice, word for word and nothing else: ${JSON.stringify(clipWords(line, 600))} Call no tool, add nothing, promise nothing.)`, { player, signal: ctl.signal, runTool: async () => ({ text: 'Just say the line.', isError: true, images: [] }) })) { if (e.type === 'error') throw e.error; } ok = player.heard; if (ctl.signal.aborted) player.abort(); else player.end(); }
-    catch (e) { player.abort(); logLine('live_line', { error: String(e?.message ?? e).slice(0, 120) }); } finally { clearInterval(stop); clearTimeout(over); }
+    catch (e) { player.abort(); logLine('live_line', { error: String(e?.message ?? e).slice(0, 120) }); } finally { clearInterval(stop); clearTimeout(over); if (liveLineActive?.ctl === ctl) liveLineActive = null; }
     logLine('live_line', { ok, ms: Date.now() - asked, chars: line.length });
     // Cut off before a single sound, within a few seconds (the end of his own sentence still in the microphone): said once more when it is quiet,
     // instead of the answer being lost and Jarvis seeming to have no voice (25 December, 09:13).
-    if (!ok && !again && ctl.signal.aborted && Date.now() - asked < 8000) { logLine('live_line', { again: true }); setTimeout(() => sayLive(text, true), 600); }
+    if (epoch === liveLineEpoch && !ok && !again && ctl.signal.aborted && Date.now() - asked < 8000) { logLine('live_line', { again: true }); setTimeout(() => { if (epoch === liveLineEpoch) sayLive(text, true, epoch); }, 600); }
   }).catch((e) => console.error('live line', e));
 }
 function speakLine(text, mood = 'happy') {
@@ -5327,6 +5331,7 @@ function panelAsk({ id, text, chat = false }) {
   if (!Number.isSafeInteger(id)) return;
   const reply = (error) => send({ type: 'panel', msg: { kind: 'asked', id, error } });
   if (typeof text !== 'string' || !text.trim() || text.length > 2000) return reply('Enter a question of up to 2,000 characters.');
+  if (typeof cancelLiveLine === 'function') cancelLiveLine();
   if (voiceAsks.answer(text)) { logLine('asked_answer', { by: 'typed' }); return reply(null); } // "yes" typed under the question it belongs to
   const switched = switchRequest && Date.now() - switchRequest.at < 45_000 ? switchRequest : null;
   if (switched && /^(?:yes[, ]*)?(?:stop (?:it|that) and )?switch[.!]?|^yes[.!]?$/i.test(text.trim())) {
@@ -5390,7 +5395,7 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'openline') { const line = openLineDo(!openLine.on); if (line && !openLine.on && line !== 'I stopped listening.') panelNote(line, true); } else if (id === 'openheadphones') { config.openHeadphones = !config.openHeadphones; saveConfig(); menu(); }
-  else if (id === 'stop') {for(const ctl of checkingApps.values())ctl.abort();standby.off('stop');send({type:'panel_standby',on:false});quickTasks.stop(); stopTaskSpeech(); helpers?.stopLocal(); atelier?.stop(); business?.stop(); phoneLine?.hangUp(); if(callMe?.view().ring)void callMe.act({id:callMe.view().ring.id,do:'decline'}); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') {if(typeof cancelLiveLine === 'function')cancelLiveLine();for(const ctl of checkingApps.values())ctl.abort();standby.off('stop');send({type:'panel_standby',on:false});quickTasks.stop(); stopTaskSpeech(); helpers?.stopLocal(); atelier?.stop(); business?.stop(); phoneLine?.hangUp(); if(callMe?.view().ring)void callMe.act({id:callMe.view().ring.id,do:'decline'}); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') { quickFacts=[];localChat.clear(); atelier?.clear();
     endIntro();
     freshSession('new'); menu();
@@ -6450,7 +6455,7 @@ if (!config.onboarded) send({ type: 'onboarding' });
   });
   stopTaskSpeech = () => { for (const id of tracked.keys()) suppressed.add(id); n.reset(); tracked.clear(); };
   setInterval(() => {
-    const rows = goingOn().filter(x => labels[x.id] || /^(?:mission|agent|job)/.test(x.id));
+    const rows = goingOn().filter(x => x.label !== 'Watch and act' && (labels[x.id] || /^(?:mission|agent|job)/.test(x.id)));
     const ids = new Set(rows.map(x=>x.id));
     for (const id of suppressed) if (!ids.has(id)) suppressed.delete(id);
     for (const id of tracked.keys()) if (!ids.has(id)) { n.end(id,false); tracked.delete(id); }

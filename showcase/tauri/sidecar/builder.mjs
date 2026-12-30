@@ -75,14 +75,22 @@ export function renderBuild(p) {
 }
 export async function composeBuild(d, c, signal) {
   const {brief,kind} = c;
-  const mode = c.mode||(/kanban|project board|task board|pipeline|board app/i.test(brief)?'board':/pomodoro|focus timer|countdown/i.test(brief)?'timer':/practice|tutor|study lab/i.test(brief)?'practice':/flash ?cards?|quiz|study cards/i.test(brief) ? 'cards' : /expense|budget|amount|calorie|cost|spent|spending|savings|miles|weight|sales|finance|money|income|revenue|quantity|water intake/i.test(brief) ? 'tracker' : 'list');
+  const mode = c.mode||(/kanban|project board|task board|pipeline|board app/i.test(brief)?'board':/pomodoro|\btimer\b|countdown/i.test(brief)?'timer':/practice|tutor|study lab/i.test(brief)?'practice':/flash ?cards?|quiz|study cards/i.test(brief) ? 'cards' : /expense|budget|amount|calorie|cost|spent|spending|savings|miles|weight|sales|finance|money|income|revenue|quantity|water intake/i.test(brief) ? 'tracker' : 'list');
+  const words=['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
+  const count = kind === 'presentation' && /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[ -]slides?\b/i.exec(brief);
+  const total = count ? Number(count[1]) || words.indexOf(count[1].toLowerCase()) + 1 : null;
+  if (total !== null && (total < 1 || total > 12)) throw new Error('Choose between 1 and 12 slides for a local presentation.');
   const role = kind !== 'app' ? kind === 'website' ? 'a one-page website. Write engaging copy for visitors. Give distinct sections with real detail, no invented testimonials or contact information' :
     'a slide presentation. Write a cover then one section per remaining slide. Give concrete examples and a conclusion' :
     mode === 'timer'?'a focus timer. Provide focus habits':mode === 'board'?'a project board. Provide project milestones':mode === 'cards'||mode==='practice' ? 'a study app. Each section title is one concise question. Each body is the correct answer' :
     `a ${mode==='tracker'?'numeric tracker with a running total':'checklist with completion progress'}. Each section title is a short user-selectable category. No invented features`;
-  const data = await d.local('project', `Write content for ${role}. Request: ${JSON.stringify(brief)}. Return 3 to 6 sections unless otherwise specified.`,signal);
-  const sections = data.sections?.slice(0,11).map(s=>({title:clip(s.title,90),body:clip(s.body,350)})).filter(s=>s.title&&s.body);
+  const data = await d.local('project', `Write content for ${role}. Request: ${JSON.stringify(brief)}. ${total ? `Use exactly ${total} slides in total: the cover plus ${total-1} content sections.` : 'Return 3 to 6 sections unless otherwise specified.'}`,signal);
+  let sections = data.sections?.slice(0,11).map(s=>({title:clip(s.title,90),body:clip(s.body,350)})).filter(s=>s.title&&s.body);
   if (!data.title || !sections?.length) throw new Error('The draft was incomplete.');
+  if (total) {
+    if (sections.length < total-1) throw new Error('The draft did not contain enough slides. Please try again.');
+    sections = sections.slice(0,total-1);
+  }
   return {kind,mode,brief,title:clip(data.title,75),intro:clip(data.intro,200),sections};
 }
 

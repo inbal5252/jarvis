@@ -33,7 +33,7 @@ const reply={text:'The page is still loading, so I’m waiting for its response.
 {
   let calls=0;const f=fixture(async()=>{calls++;return reply;});f.n.start('a','Waiting');f.allow(false);f.time(7000);await f.n.tick();assert.equal(calls,0,'approval waits stay quiet');f.n.stop();
 }
-for (const text of ['I found your answer and finished the task.', 'The export is almost ready.', 'It is 80% complete.']) {
+for (const text of ['I found your answer and finished the task.', 'The export is almost ready.', 'It is 80% complete.', "I'm monitoring the situation closely to see how things develop.", "I'm figuring out how to proceed."]) {
   const f=fixture(async()=>({...reply,text}));f.n.start('a','Rendering');f.time(7000);await f.n.tick();assert.equal(f.events.length,0,'activity alone cannot justify an invented outcome');f.n.stop();
 }
 console.log('conversation tests passed');

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createBuilder, parseBuild, renderBuild } from '../builder.mjs';
+import { createBuilder, parseBuild, renderBuild, composeBuild } from '../builder.mjs';
 import { createGoalMode, parseGoalMode } from '../goalmode.mjs';
 import { createLiveGuide } from '../liveguide.mjs';
 import { createArLens } from '../arlens.mjs';
@@ -195,3 +195,14 @@ test('direct local replies speak once and a separately reported result is not re
  chat.receive('guide',()=>Promise.resolve('Step one.'));await new Promise(setImmediate);assert.deepEqual(heard,['Step one.']);
  let done;chat.receive('build',()=>new Promise(r=>done=r));chat.note({title:'Your website is ready',body:'Open it.',ref:'abcdef12'});done('Your website is ready');await new Promise(setImmediate);assert.equal(heard.length,1);
 });
+
+ test('Builder honors slide totals including the cover and recognizes a plain timer request',async()=>{
+  const signal=new AbortController().signal, prompts=[];
+  const d={local:async(_m,p)=>{prompts.push(p);return {...data,sections:Array.from({length:5},(_,i)=>({title:'Part '+i,body:'A fact.'}))};}};
+  const p=await composeBuild(d,{kind:'presentation',brief:'solar system with four slides'},signal);
+  assert.equal(p.sections.length+1,4);assert.match(prompts[0],/cover plus 3 content sections/);
+  assert.match(renderBuild(p),/01 \/ 04/);
+  assert.equal((await composeBuild(d,{kind:'app',brief:'local timer for studying'},signal)).mode,'timer');
+  await assert.rejects(composeBuild(d,{kind:'presentation',brief:'13 slides'},signal),/1 and 12/);
+  await assert.rejects(composeBuild({...d,local:async()=>data},{kind:'presentation',brief:'eight slides'},signal),/enough slides/);
+ });
