@@ -1354,6 +1354,18 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
         execute: async ({ target = 'front', steps: given }, ctx) => {
           const asked = String(target || 'front');
           const steps = given.filter((s) => !['read_window', 'take_screenshot', 'screenshot'].includes(s.do));
+          // Renaming a Google Doc, Sheet or Slides file: its own menu search (⌥/ "rename") puts the cursor in the title, so nothing is
+          // aimed at (30 Dec: fills landed in "Menus" and the document body). Done only when the title is seen to change.
+          {
+            const newName = steps.find((s) => ['fill', 'type', 'paste'].includes(s.do) && String(s.text ?? '').trim())?.text;
+            const f = CAN_RUN && newName && /\b(?:rename|name (?:this|the|it|a new)|call (?:it|this)|title (?:it|this)|document.*(?:called|name))\b/i.test(getTurnWords()) ? await frontNow().catch(() => null) : null;
+            if (f && /chrome|safari|arc|brave|edge/i.test(String(f.app)) && /- Google (?:Docs|Sheets|Slides)\b/i.test(String(f.title ?? ''))) {
+              const name = String(newName).replace(/\s+/g, ' ').trim().slice(0, 200);
+              await hands('act', JSON.stringify({ app: f.app, steps: [{ do: 'key', key: 'alt+/' }, { do: 'wait', seconds: 0.6 }, { do: 'type', text: 'rename' }, { do: 'wait', seconds: 0.8 }, { do: 'key', key: 'return' }, { do: 'wait', seconds: 0.6 }, { do: 'key', key: 'cmd+a' }, { do: 'type', text: name }, { do: 'key', key: 'return' }] }));
+              for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 400)); const now = await frontNow().catch(() => null); if (String(now?.title ?? '').toLowerCase().startsWith(name.toLowerCase())) { agentChangesScreen(); return `Renamed the document to "${name}" (checked: the window title now reads "${String(now.title).slice(0, 120)}"). Nothing else was typed.`; } }
+              throw new Error(`I tried to rename the document through its menu, but the title didn't change to "${name}". Nothing else was typed. Say so plainly.`);
+            }
+          }
           // Only reading steps (models sometimes send read_window here): read the window instead of failing the call.
           if (!steps.length) return readWindow(asked);
           if (!allowActions()) throw new Error(actionsOff);

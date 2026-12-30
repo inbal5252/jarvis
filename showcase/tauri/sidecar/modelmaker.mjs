@@ -9,7 +9,7 @@ import { createItems } from './aritems.mjs';
 
 export function createModelMaker(d) {
   const lens = createArLens({ key: d.key, fetchImpl: d.fetchImpl, log: d.log });
-  let job = null;
+  let job = null, lastSubject = null, lastAt = 0;
   function stop() {
     if (!job) return false;
     job.abort();
@@ -32,6 +32,7 @@ export function createModelMaker(d) {
     await d.modelFiles?.save({file});
     signal.throwIfAborted();
     d.open(file);
+    lastSubject = subject; lastAt = Date.now();
     d.tell({title:'Your 3D model is ready', body:name+' is in Roamies → Models.'});
   }
   return {
@@ -40,6 +41,10 @@ export function createModelMaker(d) {
       if (phone) return null;
       if (/^(?:stop|cancel) (?:the |my )?(?:(?:3 ?d )?model|modeling|modelling)[.!]?$/i.test(text))
         return Promise.resolve(stop() ? 'I stopped making the model.' : 'No model is running.');
+      // A change right after a model ("add details and a rocket ship flying to it"): the same subject made again with it (30 Dec:
+      // it went to a general helper and was stuck for 90 s). Only within ten minutes of the last model.
+      const more = lastSubject && Date.now() - lastAt < 10 * 60_000 ? /^(?:(?:now|and|also|please|ok(?:ay)?|can you|could you)[, ]+)*(?:add|put|give it|include|make it|change it to|turn it|with)\b(.{2,200})$/i.exec(String(text).trim().replace(/[.!]+$/, '')) : null;
+      if (more && !job) { const remade = `${lastSubject}, ${more[0].replace(/^(?:(?:now|and|also|please|ok(?:ay)?|can you|could you)[, ]+)*/i, '').replace(/\b(?:it|to it)\b/gi, '').replace(/\s+/g, ' ').trim()}`.slice(0, 300); const controller = job = new AbortController(); d.changed?.(); void make(remade, controller.signal).catch(() => { if (!controller.signal.aborted) d.tell({ title: 'I couldn’t change that model', body: 'Try describing the whole model again, for example “make a 3D model of Saturn with a rocket”.' }); }).finally(() => { job = null; d.changed?.(); }); return Promise.resolve(`I’m making the ${lastSubject} model again with that added. I’ll open it when it’s ready.`); }
       if (!/\b(?:3 ?d|three[- ]d|hologram)\b/i.test(text)) return null;
       const subject = modelSubject(text);
       if (!subject) return null;

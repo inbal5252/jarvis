@@ -84,7 +84,8 @@ export function createAtelier(d){
     }
     const body=await synthesize(d,topic,rows,signal);
     return result((kind==='research'?'Research · ':'Money Scout · ')+clip(topic,70),
-      (kind==='scout'?'Amounts in excerpts may describe different items or terms. '+comparison(rows)+'\n\n':'')+body,rows,signal);
+      // The answer first, the comparison and its caveat after it (30 Dec: the caveat came first and the report read badly).
+      body+(kind==='scout'?'\n\n'+comparison(rows)+'\nNote: amounts in excerpts may describe different items or terms.':''),rows,signal);
   }
   async function tick(){
     const w=scout.load();

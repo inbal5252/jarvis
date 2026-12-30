@@ -66,7 +66,7 @@ export function createHelpers(d) {
     const media=t.replace(/^(?:i (?:want|need)|give me)(?: to (?:make|create))? /i,'make ').replace(/^(?:a )?motion[ -]graphics? (?:video )?(?:of |about |for )?/i,'make a motion graphics video about ');
     const command=parseVideo(media);
     if (command?.do==='motion'||(command?.do==='stop'&&video.busy)) return d.may()?video.said(media):Promise.resolve('Actions are off.');
-    if (/\b(?:3 ?d|three[- ]d|hologram)\b/i.test(media)||/^stop (?:the )?model$/i.test(media)) {
+    if (/\b(?:3 ?d|three[- ]d|hologram)\b/i.test(media)||/^stop (?:the )?model$/i.test(media)||/^(?:(?:now|and|also|please|ok(?:ay)?|can you|could you)[, ]+)*(?:add|put|give it|include|make it|change it to|turn it|with)\b/i.test(media)) { // a change right after a model: models.said takes it only then
       const r=d.may()?models.said(media):Promise.resolve('Actions are off.');
       if(r)return r;
     }

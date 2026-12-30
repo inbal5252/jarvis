@@ -6,7 +6,7 @@ import { APP_CATALOG, appCallGuard, connectionRows, installedAppName } from './a
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
 import { chromeOpenArgs, chromeProfiles, profileFor } from './chromeprofiles.mjs';
-import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs'; import { restMemory } from './restmemory.mjs'; import { appBundle, NEW_DOC } from './appfind.mjs';
+import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs'; import { restMemory } from './restmemory.mjs'; import { appBundle, NEW_DOC } from './appfind.mjs'; import { createExtremeFocus, parseExtreme, EXTREME_END } from './extremefocus.mjs';
 import { createChromeDirect } from './chromedirect.mjs'; import { createStandby, parseStandby } from './standby.mjs'; import { recallHelper } from './recallwire.mjs'; import { createAvoid, createBrowsers, createObscura, parseObscura } from './obscura.mjs'; import { removedLine } from './removed.mjs'; import { handsClicker, SKIP_WORDS, skipAdNow } from './skipad.mjs'; import { parseWebFast } from './webfast.mjs'; import { createSeen } from './seenclick.mjs'; import { isScreenJob, restUntil, SCREEN_FIRST_MS } from './jobfast.mjs'; import { stockRefusal, answerAgain } from './refusal.mjs'; import { AUTOMATION_HELP } from './chromeui.mjs';
 import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
@@ -1335,6 +1335,12 @@ function noteDid(asked, reply) {
 }
 function speakLocalResult(line){
   if(!line||standbyQuiet)return;
+  // A long local answer (a second opinion, a Money Scout report) by any route: the full text in a page, the gist out loud.
+  if (config.replies === 'voice' && String(line).length > LONG_SPOKEN) {
+    const head = String(line).split(/\n|[.:]\s/)[0].trim().slice(0, 50) || 'Answer';
+    void longAnswerDoc(head, String(line)).then(() => speakLocalResult(`${gist(line)} I've opened the full answer for you to read.`), () => speakLine(clipWords(String(line), 500)));
+    return;
+  }
   if (liveLines() && !atelier?.offline) return speakLine(line);
   say(line,'happy');
   if(config.voice!==false&&config.liveAudio!==false)ui({kind:'speech',id:'local-'+Date.now().toString(36),local:line});
@@ -1348,7 +1354,7 @@ async function longAnswerDoc(title, body) {
   if (MAC) execFile('/usr/bin/open', ['-a', 'TextEdit', f], () => {});
   return f;
 }
-const gist = (t) => { const s = String(t).replace(/\s+/g, ' ').trim().match(/[^.!?]+[.!?]+/g) ?? [String(t)]; let g = ''; for (const x of s) { if ((g + x).length > 200 && g) break; g += x; } return g.trim(); };
+const gist = (t) => { const s = String(t).replace(/\s+/g, ' ').trim().match(/[^.!?]+[.!?]+/g) ?? [String(t)]; let g = ''; for (const x of s) { if ((g + x).length > 200 && g) break; g += x; } g = g.trim(); return g.length > 220 ? `${g.slice(0, 217).replace(/\s+\S*$/, '')}…` : g; }; // short enough never to be long again
 function localNotice(x){
   localChat.note(x);
   if(!chatWatch || config.replies === 'voice'){
@@ -2696,6 +2702,7 @@ function liveHeardHook(heard, early = false) {
     if (typeof clipRoute === 'function' && clipRoute(h, { live: true })) return true; // "paste the second thing I copied" said to a Live model
     if (typeof weekRoute === 'function' && weekRoute(h, { live: true })) return true; // "how was my week"
     if (wrapRoute(h, { live: true })) return true; // "wrap up my day" said to a Live model
+    if (typeof extremeRoute === 'function' && extremeRoute(h, { live: true })) return true; // "extreme focus for 2 hours"
     if (focusRoute(h, { live: true })) return true; // "focus for 45 minutes" said to a Live model
     if (typeof dashboardRoute === 'function' && dashboardRoute(h, { live: true })) return true; // "show my dashboard", "how did I sleep", goals said to a Live model
     if (typeof workflowRoute === 'function' && workflowRoute(h, { live: true })) return true; // "watch me and learn" / "stop recording" said to Live
@@ -3374,7 +3381,7 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
   if (phone) { queued++; running = running.then(() => phoneRun(text, phone)).catch((e) => console.error('phone prompt', e)).finally(() => { if (--queued === 0) maybeCompact(); }); return running; }
   if (!news && !note && !intro) text = fromHebrew(text); // his own quick commands work in Hebrew too
   if (!suspect && !news && !note && !intro && !listenAfter && !image && quickRoute(text,{textOnly})) return running;
-  if (!news && !note && !listenAfter && !image && (instinctRoute(text, { textOnly }) || everydayRoute(text, { textOnly }) || mobileRoute(text, { textOnly }) || openLineRoute(text, { textOnly }) || healthRoute(text, { textOnly }) || pictureRoute(text, { textOnly }) || phoneRoute(text, { textOnly }) || readRoute(text, { textOnly }) || transcribeRoute(text) || dashboardRoute(text, { textOnly }) || workflowRoute(text, { textOnly }) || macroRoute(text, { textOnly }) || clipRoute(text, { textOnly }) || weekRoute(text, { textOnly }) || appleRoute(text, { textOnly }) || captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }) || webRoute(text, { textOnly }) || jobRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
+  if (!news && !note && !listenAfter && !image && (extremeRoute(text, { textOnly }) || instinctRoute(text, { textOnly }) || everydayRoute(text, { textOnly }) || mobileRoute(text, { textOnly }) || openLineRoute(text, { textOnly }) || healthRoute(text, { textOnly }) || pictureRoute(text, { textOnly }) || phoneRoute(text, { textOnly }) || readRoute(text, { textOnly }) || transcribeRoute(text) || dashboardRoute(text, { textOnly }) || workflowRoute(text, { textOnly }) || macroRoute(text, { textOnly }) || clipRoute(text, { textOnly }) || weekRoute(text, { textOnly }) || appleRoute(text, { textOnly }) || captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }) || webRoute(text, { textOnly }) || jobRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
   if (!news && !note && !intro && !String(text).startsWith('(') && reader.active()) reader.pause('question'); // a question mid-reading: paused, and the model is shown what was read
   if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
@@ -4729,6 +4736,7 @@ function startFocus(minutes, task, { source = 'voice', until, eventId } = {}) {
 }
 // Ends the block (why: 'early' | 'time' | 'expired'): the nudging stops, the pill clears, held notices are released. → { line, held, minutes, queue, drifts } or null when none ran.
 function endFocus(why = 'early') {
+  try { extreme?.stop(why); } catch { /* before it exists */ }
   const b = focusBlock, res = focusQuiet.end(why);
   focusBlock = null; clearInterval(focusTimer); focusTimer = null;
   istate('focus', '');
@@ -4740,6 +4748,32 @@ function endFocus(why = 'early') {
   if (config.heldReminders?.length) { config.heldReminders = []; saveConfig(); } // scheduled reminders that waited: notifications now
   stir(); setTimeout(() => remindTick().catch(() => {}), 1500).unref?.(); // what waited is said by the desks and the reminder timer from here on
   return { ...(res ?? { minutes: 0, queue: [], line: '' }), held, drifts: b?.drifts ?? 0 };
+}
+// Extreme focus (extremefocus.mjs): during the block, a distracting app is quit and a distracting tab closed at once.
+const osa = (lines) => new Promise((ok) => execFile('osascript', lines.flatMap((l) => ['-e', l]), { timeout: 4000 }, (e) => ok(!e)));
+const safeName = (a) => String(a).replace(/["\\]/g, '');
+const extreme = createExtremeFocus({
+  front: () => frontFn(),
+  closeTab: (app) => osa(/safari/i.test(app) ? ['tell application "Safari" to close current tab of front window'] : [`tell application "${safeName(app)}" to close active tab of front window`]),
+  quitApp: (app) => osa([`tell application "${safeName(app)}" to quit`]),
+  say: (line) => { if (!callQuiet.line(line)) speakLine(line, 'concerned'); },
+  on: () => focusQuiet.active(),
+  lists: () => ({ ...(Array.isArray(config.extremeFocusApps) ? { apps: config.extremeFocusApps } : {}), ...(Array.isArray(config.extremeFocusSites) ? { sites: config.extremeFocusSites } : {}) }),
+  log: (k, d) => logLine(k, d),
+});
+function extremeRoute(text, opts = {}) {
+  try {
+    if (!MAC) return false;
+    const t = String(text ?? '');
+    if (EXTREME_END.test(t.trim())) { extreme.stop('asked'); const res = endFocus('early'); deliverLocal(t, `Extreme focus is off.${res ? ` You stayed with it for ${res.minutes} minutes.` : ''}`, opts); return true; }
+    const c = parseExtreme(t); if (!c) return false;
+    if (!config.allowActions) { deliverLocal(t, 'Actions are switched off on this Mac, so I can’t close things for you.', opts); return true; }
+    if (!focusQuiet.active()) startFocus(Math.min(240, c.minutes ?? 60), c.task, { source: 'voice' });
+    extreme.start();
+    const b = focusQuiet.block();
+    deliverLocal(t, `Extreme focus is on until ${fmtWhen(b?.until ?? Date.now() + 3_600_000)}. I’ll close anything distracting the moment it opens, like YouTube, WhatsApp or games. Say “stop extreme focus” to end it.`, opts);
+    return true;
+  } catch { return false; }
 }
 // An end he did not ask for (time up, or expired while the app was closed): said, not typed into the chat.
 function announceFocus(res) {
