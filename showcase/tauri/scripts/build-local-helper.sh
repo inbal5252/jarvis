@@ -21,9 +21,11 @@ reuse() {
 }
 if [ -n "${JARVIS_PREBUILT_LOCAL:-}" ]; then
   reuse "$JARVIS_PREBUILT_LOCAL" no || { echo 'Cached local helper source does not match.' >&2; exit 1; }
+elif reuse "$cache" yes; then
+  : # Unchanged, verified source needs no compiler or missing compiler plug-in.
 elif swiftc -O -swift-version 5 "$source_file" -o "$output"; then
   echo 'Built the local Apple helper.'
-elif ! reuse "$cache" yes; then
+else
   echo 'The Apple helper could not compile, and no verified helper matches this source. Install the matching Xcode tools before rebuilding changed Swift code.' >&2
   exit 1
 fi
