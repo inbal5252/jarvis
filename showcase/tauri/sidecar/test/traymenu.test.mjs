@@ -36,5 +36,3 @@ assert.ok(!idle.some((x) => x.id === 'jarvis_update_page'));
 assert.equal(menuItems({ look: 'JARVIS', selfBuilt: true }).find((x) => x.id === 'jarvis_update_page')?.label, 'Update Jarvis…');
 
 console.log('tray menu tests: passed');
-
-{const menu=menuItems({look:'Jarvis',workspace:true});for(const page of ['chat','voice','standby','overview','notes','tasks','workspaceSettings','pause'])assert.ok(menu.some(i=>i.id==='workspace:'+page));}

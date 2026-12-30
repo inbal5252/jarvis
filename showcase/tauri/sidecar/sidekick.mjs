@@ -5,7 +5,6 @@ import { APP_CATALOG, appCallGuard, connectionRows, installedAppName } from './a
 //
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
-import { createPanelWorkspace } from './panelworkspace.mjs';
 import { chromeOpenArgs, chromeProfiles, profileFor } from './chromeprofiles.mjs';
 import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
 import { createChromeDirect } from './chromedirect.mjs'; import { createStandby, parseStandby } from './standby.mjs'; import { recallHelper } from './recallwire.mjs'; import { createAvoid, createBrowsers, createObscura, parseObscura } from './obscura.mjs'; import { removedLine } from './removed.mjs'; import { handsClicker, SKIP_WORDS, skipAdNow } from './skipad.mjs'; import { parseWebFast } from './webfast.mjs'; import { createSeen } from './seenclick.mjs'; import { isScreenJob, restUntil, SCREEN_FIRST_MS } from './jobfast.mjs'; import { stockRefusal, answerAgain } from './refusal.mjs'; import { AUTOMATION_HELP } from './chromeui.mjs';
@@ -4237,6 +4236,7 @@ function ask(opts, signal) { return gatedAsk(opts, signal); }
 function showAsk(opts, signal) {
   let missionInfo = null;
   if (opts && ('command' in opts || 'reason' in opts || 'mission' in opts)) { const { command: _c, reason: _r, mission, ...plain } = opts; missionInfo = mission ?? null; opts = plain; } // only a mission's approvals use these
+  if(opts.review?.fields?.length)opts={...opts,placeholder:opts.review.title+'\n\n'+opts.review.fields.map(f=>f.label+': '+f.text).join('\n\n')};
   const id = `a${++askSeq}`;
   const to = onboarding ? ob : ui;
   // The setup guide has no buttons: its answer box takes a typed y.
@@ -4893,10 +4893,9 @@ async function saveDiagnostics() {
 // The right-click menu: the basics. Everything else (memory, model, settings, updates) is in the panel.
 // Grouped by what you'd open it for: asking first, then the panel and the update, then housekeeping at the bottom.
 function menu() {
-  try{ui({kind:'quick_actions',off:config.quickActionsOff??[]});}catch{}
-  send({ type: 'menu', items: menuItems({
+    send({ type: 'menu', items: menuItems({
     look: lookName(), busy, loggingIn: loggingIn ? PROVIDER_LABELS[loggingIn] : null, model: getModel(config.model)?.name ?? null,
-    workspace:true, snap: SNAP_OK, keys: HOTKEYS_OK ? keys() : null, update, diagnosing, mac: process.platform === 'darwin', selfBuilt: (() => { try { return !!jarvisUpdate.view(); } catch { return false; } })(), // menu() can run before jarvisUpdate exists
+    snap: SNAP_OK, keys: HOTKEYS_OK ? keys() : null, update, diagnosing, mac: process.platform === 'darwin', selfBuilt: (() => { try { return !!jarvisUpdate.view(); } catch { return false; } })(), // menu() can run before jarvisUpdate exists
   }) });
   panel();
 }
@@ -4918,7 +4917,7 @@ function startJarvisUpdate() {
 // The panel that opens from the menu bar or tray icon: what's going on, memory and settings. It asks for the
 // state when it opens and gets it again after each change, at most once per tick, only while it's open.
 // The Chat tab's streamed reply refreshes the panel at most every 150 ms (the state holds the whole conversation).
-let panelMeter=false;
+
 const appConnectionChecks={};var checkingApps=new Map();
 const QUICK_ACTIONS=[['point','Ask about an area'],['rewrite','Rewrite selected text'],['music','Control music'],['prompt','Create a prompt'],['reminder','Set a reminder'],['open','Open an app']];
 let afterPanelAction=null,snapPrompt=false;
@@ -4932,7 +4931,6 @@ async function runQuickAction(id){
  if(id==='reminder'||id==='open'){openPanel('chat');send({type:'panel',msg:{kind:'compose',text:id==='reminder'?'Remind me to ':'Open '}});}
 }
 
-const panelWorkspace=createPanelWorkspace({dir:ROAMIES_DIR,knowledge,checkRead:p=>checkRead(p,HOME),secret:secretText,changed:()=>panel(),open:p=>new Promise((ok,no)=>execFile(MAC?'open':'xdg-open',[p],e=>e?no(e):ok()))});
 let chatTimer = null;
 const localChat=createLocalChat({messages:()=>session?.messages??[],changed:()=>panel(),speak:line=>{if(config.replies==='voice')speakLocalResult(line);}});
 const chatPush = () => { if (chatTimer) return; chatTimer = setTimeout(() => { chatTimer = null; panel(); }, 150); };
@@ -4982,7 +4980,7 @@ function panelState() {
     workspaceAppearance:{orbSize:config.workspaceOrbSize??'default',accent:config.workspaceAccent??'blue'},
     asks:asksNow(),
     quickActions:QUICK_ACTIONS.map(([id,title])=>({id,title,on:!config.quickActionsOff?.includes(id)})),
-    workspace: wsInfo(), workspaceData: panelWorkspace.view(),
+    workspace: wsInfo(),
     workspaceHome: {...safe(()=>dashboard.view('home'),{}),...safe(()=>dashboard.view('content'),{})},
     appConnections: connectionRows({rows:mcp.status(),disabled:config.disabledApps,checked:appConnectionChecks,checking:checkingApps}),
     doneToday: safe(()=>{const l=listItems();return [...l.today,...l.later].filter(i=>i.done&&!i.unread).map(i=>({id:i.id,text:i.text,at:i.doneAt??Date.now()}));},[]),
@@ -5917,12 +5915,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if(m.type==='panel_approval'){const a=openAsks.get(m.id);if(a&&Number.isInteger(m.choice)&&m.choice>=0&&m.choice<a.choices.length)chooseAsk(m.id,a.review?(m.choice===0?'yes':'no'):a.choices[m.choice]);}
   else if(m.type==='quick_action')void runQuickAction(m.id).catch(()=>panelNote('That action did not finish.',true));
   else if(m.type==='quick_action_toggle'&&QUICK_ACTIONS.some(([id])=>id===m.id)){config.quickActionsOff=(config.quickActionsOff??[]).filter(id=>id!==m.id);if(m.on!==true)config.quickActionsOff.push(m.id);saveConfig();menu();}
-  else if(m.type==='panel_meter_watch'){panelMeter=m.on===true;ui({kind:'panel_meter_watch',on:panelMeter});}
-  else if(m.type==='voice_meter'&&panelMeter&&Number.isFinite(m.v))send({type:'panel',msg:{kind:'voice_meter',v:Math.max(0,Math.min(1,m.v))}});
-  else if(m.type==='panel_workspace'){
-    const op=m.action==='save_note'?panelWorkspace.saveNote({id:m.id,text:m.text}):m.action==='open_file'?panelWorkspace.openFile(m.id):m.action==='refresh'?panelWorkspace.refresh():Promise.reject(Error('Unknown workspace action.'));
-    void op.then(id=>{if(m.action==='save_note')send({type:'panel',msg:{kind:'note_saved',id}});}).catch(e=>panelNote(String(e.message).slice(0,180),true));
-  }
   else if (m.type === 'panel_preview_data' && /^[a-f0-9]{8}$/.test(m.ref) && Number.isSafeInteger(m.id) && ['load','save'].includes(m.action)) {
     void helpers?.builder.panelAction(m.ref,m.action,m.value).then(value=>send({type:'panel',msg:{kind:'builder_data',ref:m.ref,id:m.id,value}})).catch(e=>send({type:'panel',msg:{kind:'builder_data',ref:m.ref,id:m.id,error:String(e.message).slice(0,180)}}));
   }
@@ -5956,9 +5948,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'camera_frame') camera.frame(m.data);
   else if (m.type === 'coach_stop') coach.stop('button');
   else if(m.type==='panel_connection'&&APP_CATALOG.some(a=>a.id===m.app))void panelConnection(m).catch(()=>panelNote('That connection action did not finish.',true));
-  else if (m.type === 'panel_open') { if (recall?.available() && !recall.view().screen.asked && !recall.askedHim) { recall.askedHim = true; setTimeout(() => panelNote('New: I can remember what was on your screen, so you can ask about it later. Open Recall to turn it on.'), 1200).unref?.(); } panelOpen = true; void panelWorkspace.refresh().catch(()=>{}); void dashboard.want('home').catch(()=>{}); void dashboard.want('content').catch(()=>{}); panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
+  else if (m.type === 'panel_open') { if (recall?.available() && !recall.view().screen.asked && !recall.askedHim) { recall.askedHim = true; setTimeout(() => panelNote('New: I can remember what was on your screen, so you can ask about it later. Open Recall to turn it on.'), 1200).unref?.(); } panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
-  else if (m.type === 'panel_closed') { panelOpen = false; chatWatch = false;panelMeter=false;ui({kind:'panel_meter_watch',on:false});wakeView = false;if(afterPanelAction){const action=afterPanelAction;afterPanelAction=null;void runQuickAction(action).catch(()=>say('That action did not finish.','concerned'));}if(standby.active){standby.off('closed');send({type:'panel_standby',on:false});} if (handsOn) handMode(false); logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
+  else if (m.type === 'panel_closed') { panelOpen = false; chatWatch = false;wakeView = false;if(afterPanelAction){const action=afterPanelAction;afterPanelAction=null;void runQuickAction(action).catch(()=>say('That action did not finish.','concerned'));}if(standby.active){standby.off('closed');send({type:'panel_standby',on:false});} if (handsOn) handMode(false); logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
     const id = typeof m.kind === 'string' ? m.kind : m.provider;
     const label = PROVIDER_LABELS[m.provider] ?? m.provider;

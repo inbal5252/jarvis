@@ -210,10 +210,6 @@
     update: 'M20 5v6h-6M4 19v-6h6M20 11a8 8 0 00-15-3m-1 5a8 8 0 0015 3',
     stop: 'M5 5h14v14H5z',
     mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3ZM5.500 11a6.500 6.500 0 0013 0M12 17.500V21',
-    folder: 'M3 6h7l2 2h9v12H3zM3 6V4h7l2 2',
-    connect: 'M9 8l6 8M7 3l4 4-4 4-4-4zM17 13l4 4-4 4-4-4z',
-    moon: 'M20 15A9 9 0 019 4a9 9 0 1011 11Z',
-    gear: 'M12 8a4 4 0 100 8 4 4 0 000-8M10 2h4l1 4 4 1 3 5-3 5-4 1-1 4h-4l-1-4-4-1-3-5 3-5 4-1z',
     camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 100-8 4 4 0 000 8',
   };
   const icon = (name) => {
@@ -438,7 +434,7 @@
   // The chat keeps the full reply. Speech follows the owner's existing Voice/Text preference.
   // the sidecar sends its last 30 messages (state.chat, only while this tab is open) and the turn running now. The input
   // is one element kept across renders so a draft, focus and the caret survive live updates.
-  let chatInput = null, chatSig = '',chatFollow=true;
+  let chatInput = null, chatSig = '';
   function submitChat(e) {
     e?.preventDefault();
     if (!state || pending) return;
@@ -482,7 +478,7 @@
   function updateChat() {
     const sig = JSON.stringify([state.name, state.chat?.messages ?? null]), list = $('chat-list');
     if (sig !== chatSig) { chatSig = sig; list.replaceChildren(...chatRows()); list.scrollTop = list.scrollHeight; $('chat-ideas').hidden = (state.chat?.messages?.length ?? 0) > 3; }
-    chatControls(); workspaceUi?.chrome(tab);if(chatFollow)requestAnimationFrame(()=>{const l=$('chat-list');if(l&&chatFollow)l.scrollTop=l.scrollHeight;});const listen=$('workspace-listening');if(listen)listen.textContent=state.openLine?.on?'Listening':state.localWork||state.status?.text||'Ready when you are';
+    chatControls();
   }
   // One line to start with, taller as he writes (max-height stops it, then it scrolls).
   function growChat() { if (!chatInput) return; chatInput.style.height = 'auto'; if (chatInput.value && chatInput.scrollHeight) chatInput.style.height = `${chatInput.scrollHeight}px`; }
@@ -498,12 +494,10 @@
     }
     chatInput.setAttribute('aria-label', `Message ${state.name}`);
     chatSig = JSON.stringify([state.name, state.chat?.messages ?? null]);
-    chatFollow=true;
-    const list = el('ol', { on:{scroll:e=>{const l=e.target;chatFollow=l.scrollHeight-l.scrollTop-l.clientHeight<40;}},id: 'chat-list', className: 'chat-list', role: 'log', tabIndex: 0, 'aria-label': `Conversation with ${state.name}` }, ...chatRows());
-    const page = el('div', { className: 'chat' }, ...(window.PanelWorkspace?[el('div',{className:'workspace-chat-lead'},el('div',{className:'workspace-orb','aria-hidden':'true'}),el('div',{},el('h2',{textContent:(new Date().getHours()<12?'Good morning':new Date().getHours()<18?'Good afternoon':'Good evening')+', sir'}),el('p',{id:'workspace-listening',textContent:state.openLine?.on?'Listening':'Ready when you are'})))]:[]),list, chatIdeas(),
+    const list = el('ol', { id: 'chat-list', className: 'chat-list', role: 'log', tabIndex: 0, 'aria-label': `Conversation with ${state.name}` }, ...chatRows());
+    const page = el('div', { className: 'chat' }, list, chatIdeas(),
       el('p', { id: 'chat-busy', className: 'chat-busy', role: 'status', hidden: !(state.busy||state.localWork), textContent: state.localWork||`${state.name} is working…` }),
       el('form', { className: 'chat-box', on: { submit: submitChat } }, chatInput,
-        ...(window.PanelWorkspace?[el('button',{type:'button',className:'px btn ghost','aria-label':'Talk to Jarvis',on:{click:()=>act('openline')}},icon('mic'))]:[]),
         el('button', { id: 'chat-stop', className: 'px btn ghost', type: 'button', hidden: !(state.busy||state.localWork), 'data-k': 'chat-stop', 'aria-label': `Stop ${state.name}`, title: `Stop ${state.name}`, on: { click: () => act('stop') } }, icon('stop')),
         el('button', { id: 'chat-send', className: 'px btn primary', type: 'submit', disabled: !!pending, 'data-k': 'chat-send', 'aria-label': 'Send message' }, icon('send'))));
     chatInput.placeholder = state.busy ? `Ask ${state.name} to switch tasks…` : `Message ${state.name}…`;
@@ -1110,7 +1104,7 @@
   function speakingPage() {
     // The service that speaks, each with its own key: Fish Audio's voice is the look's and it has models to pick
     // from; Gemini has a list of voices and two models; VoiceStudio runs on this computer and needs no key.
-    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio', hasKey = local || !!state[`${tts}Key`];
+    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio', hasKey = !!state.geminiLiveVoice || local || !!state[`${tts}Key`];
     // Gemini can speak with the key the AI already has (the Model page), until the voice gets one of its own.
     const shared = tts === 'gemini' && hasKey && !!state.geminiShared;
     return [
@@ -1540,22 +1534,12 @@
   }
 
   // ---------------------------------------------------------------- render
-  const workspaceUi=window.PanelWorkspace?.({el,icon,send,act,show,get:()=>state,
-    voiceSettings:()=>[...(state.geminiLiveVoice?[group('Conversation voice',null,null,el('p',{textContent:'Gemini Live · '+state.geminiLiveVoice}),toggle('Speak replies','Hear replies and task updates in the same voice.',state.replies==='voice',()=>act('replies:'+(state.replies==='voice'?'text':'voice')),'workspace-speech'),volumeRow())]:speakingPage()),...listeningPage()],settings:generalPage,
-    fill:t=>{if(!chatInput)chatPage();chatInput.value=t;growChat();chatInput.focus();},
-    legacy:{render,card:taskCard,areas:()=>dashUi?.areas()??[]}})??null;
-  if(workspaceUi)for(const name of Object.keys(workspaceUi.pages)){
-    const b=el('button',{id:'nav-'+name,type:'button','data-page':name,textContent:({workspaceSettings:'Settings',appconnections:'Connections'})[name]??name[0].toUpperCase()+name.slice(1)});
-    document.querySelector('.nav').append(el('li',{},b));
-    document.querySelector('.body').append(el('section',{className:'pane',id:'pane-'+name,hidden:true,'aria-label':name}));
-  }
-  const PANES = { home, chat: chatPage, memory, abilities: abilitiesPage, activity: activityPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage, ...(workspaceUi?.pages??{}) };
+  const PANES = { home, chat: chatPage, memory, abilities: abilitiesPage, activity: activityPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
     const active = document.activeElement;
     head();
-    if(!focusKey&&tab==='notes'&&active?.id==='workspace-note')return;
     try { dashUi?.chrome($('frame'), tab); } catch (e) { console.error('dashboard header', e); }
     // The Chat tab updates in place: its input keeps focus, its draft and its caret.
     if (tab === 'chat' && !focusKey && !animate && $('chat-list') && !$('pane-chat').hidden) return updateChat();
@@ -1593,7 +1577,6 @@
       updateAfter(active.closest('.composer'), ...rest);
     } else pane.replaceChildren(...(paged ? [scroller, footer].filter(Boolean) : content));
     keepGone();
-    workspaceUi?.chrome(tab);
     fit();
     if (draft && ui.key) {
       const input = pane.querySelector(`#key-${CSS.escape(ui.key)}`);
@@ -1650,9 +1633,7 @@
     if (!Object.hasOwn(PANES, name)) name = name === 'settings' ? 'model' : 'home';
     const changed = name !== tab;
     if (!changed && !focus) return;
-    if (changed && (['chat','voice'].includes(tab) || ['chat','voice'].includes(name))) send({type:'chat_watch',on:['chat','voice'].includes(name)});
-    if(changed&&['notes','files','overview','appconnections'].includes(name))workspaceUi?.refresh(); // the sidecar sends the messages only while the tab is open
-    if(changed&&(tab==='voice'||name==='voice'))send({type:'panel_meter_watch',on:name==='voice'});
+    if (changed && (tab === 'chat' || name === 'chat')) send({ type: 'chat_watch', on: name === 'chat' }); // the sidecar sends the messages only while the tab is open
     tab = name; if (name === 'activity') { ui.task = null; send({ type: 'dash', do: 'history' }); }
     disarm(); ui.key = null; ui.rec = null;
     for (const t of TABS) {
@@ -1738,7 +1719,7 @@
     render(null, true);
   };
   window.__panelShut = () => {
-    send({type:'panel_meter_watch',on:false});window.Rise?.end(); if (window.HandMode?.on) window.HandMode.leave(false); // the camera never runs behind a closed window
+    window.Rise?.end(); if (window.HandMode?.on) window.HandMode.leave(false); // the camera never runs behind a closed window
     disarm(); ui.key = null; unarmQuit();
     body.classList.remove('opening');
     if (REDUCED.matches) { body.classList.add('shut'); return; }
@@ -1772,16 +1753,12 @@
   window.__panel = (m) => {
     window.HandMode?.receive(m);
     if (m.kind === 'state') {
-      const first = !state,notesChanged=tab==='notes'&&state?.workspaceData?.at!==m.state.workspaceData?.at; state = m.state;
+      const first = !state; state = m.state;
       if (m.state.mtab === 'facts' || m.state.mtab === 'commits') ui.mtab = m.state.mtab;
       if (ui.arm && !document.querySelector(`[data-k="${CSS.escape(ui.arm)}"]`)) ui.arm = null;
-      if(!state.standby){render(notesChanged?'workspace-note':null, first);resumeAvatar();} if (!CARD) window.Rise?.state(state);
-      if(first&&workspaceUi&&!m.state.tab&&!CARD)show('chat',true);
+      if(!state.standby){render(null, first);resumeAvatar();} if (!CARD) window.Rise?.state(state);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }
-    else if(m.kind==='compose'){show('chat');chatInput.value=String(m.text??'');growChat();chatInput.focus();}
-    else if(m.kind==='voice_meter')workspaceUi?.meter(m.v);
-    else if (m.kind === 'note_saved') {workspaceUi?.saved(m.id);note('Note saved.');render('workspace-note');}
     else if (m.kind === 'builder_preview') showBuildPreview(m.preview);
     else if (m.kind === 'builder_data' && m.ref===buildRef) buildFrame?.contentWindow.postMessage({jarvis:1,i:m.id,v:m.value,no:m.error},'*');
     else if (m.kind === 'asked') asked(m.id, m.error);

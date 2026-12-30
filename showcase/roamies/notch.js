@@ -57,11 +57,6 @@
 @property --w { syntax: '<length>'; inherits: true; initial-value: 180px; }
 @property --h { syntax: '<length>'; inherits: true; initial-value: 32px; }
 @property --r { syntax: '<length>'; inherits: true; initial-value: 0px; }
-.nc-quick { display:flex;flex-wrap:wrap;gap:6px;padding:10px 0 2px;pointer-events:none }
-.nc.full .nc-quick {pointer-events:auto}
-.nc:not(.full) .nc-quick {visibility:hidden}
-.nc-quick button { border:1px solid #ffffff30;border-radius:20px;padding:5px 9px;font:11px -apple-system,sans-serif;background:#ffffff0f;color:#eee;cursor:pointer }
-.nc-quick button[hidden],.nc[data-mode=ask] .nc-quick {display:none}
 .nc.on { visibility: visible; }
 .nc.hot { pointer-events: auto; cursor: default; }
 /* Folding back: no spring, it should look like it's being drawn in. */
@@ -272,15 +267,9 @@
     + '<div class="nc-row"><span class="nc-mark">JARVIS</span><canvas class="nc-globe" aria-hidden="true"></canvas>'
     + '<div class="nc-status"><canvas class="nc-wave" aria-hidden="true"></canvas><span class="nc-label"></span></div></div>'
     + '<div class="nc-body"><div class="nc-content"><div class="nc-text"></div><button type="button" class="nc-copy" hidden>Copy</button><div class="nc-choices" hidden></div><div class="nc-rate" hidden></div></div></div>';
-  const quick=document.createElement('div');quick.className='nc-quick';
-  for(const [id,title] of [['previous','Previous track'],['play','Play'],['pause','Pause'],['next','Next track'],['rewrite','Rewrite selection'],['point','Ask about an area'],['prompt','Create prompt']]){
-    const b=document.createElement('button');b.type='button';b.textContent=title;b.dataset.quick=id;b.addEventListener('click',e=>{e.stopPropagation();R.notchAction?.(id);});quick.appendChild(b);
-  }
-  el.querySelector('.nc-content').appendChild(quick);
-  R.notchQuickConfig=off=>{for(const b of quick.querySelectorAll('button'))b.hidden=off.includes(['previous','play','pause','next'].includes(b.dataset.quick)?'music':b.dataset.quick);};
   const dismiss=document.createElement('button'); dismiss.type='button'; dismiss.textContent='×'; dismiss.setAttribute('aria-label','Hide Jarvis pill');
-  dismiss.style.cssText='position:absolute;right:5px;top:4px;z-index:9;width:28px;height:28px;border:0;border-radius:50%;background:#222;color:#ddd;font:20px system-ui;pointer-events:auto';
-  dismiss.addEventListener('click',e=>{e.stopPropagation();st.userHidden=true;R.notch.close(true);});el.appendChild(dismiss);
+  dismiss.style.cssText='position:absolute;left:calc(100% + 8px);top:calc(var(--row, 40px) / 2 - 14px);z-index:9;width:28px;height:28px;padding:0;border:1px solid #ffffff33;border-radius:50%;background:#111;color:#eee;font:20px system-ui;pointer-events:auto;cursor:pointer';
+  dismiss.addEventListener('click',e=>{e.stopPropagation?.();R.notch.dismiss();});el.appendChild(dismiss);
   // Blur and threshold only the three shapes that form the liquid bridge.
   const goo = document.createElement('div');
   goo.className = 'nc-goo';
@@ -427,12 +416,13 @@
     refit();
     if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
   };
-  const close = () => {
+  const close = (immediate=false) => {
+    if(immediate){clearTimeout(st.retractT);st.retractT=0;}
     if (!st.open || st.retractT) return;
     clearTimeout(announceT);
     st.hover = false;
     // A card out: it slides back up into the pill first, then the pill goes into the notch.
-    if (drop() && shape === 'full' && !reduced()) {
+    if (drop() && shape === 'full' && !reduced() && !immediate) {
       gone(); st.prompt = null; st.lingerAt = 0; hot(false);
       st.retractT = setTimeout(() => { st.retractT = 0; close(); }, 320);
       apply('compact');
@@ -444,12 +434,13 @@
     el.classList.add('closing');
     apply('rest');
     clearTimeout(st.closeT);
-    st.closeT = setTimeout(() => {
+    const finishClose = () => {
       if (st.open) return;
       el.classList.remove('on', 'closing');
       st.liq = null; goo.style.display = 'none'; el.classList.remove('liquid'); st.folded = false; st.minW = 0; st.statusW = null;
       st.text = ''; st.heard = ''; st.speech = null; st.follow = true; textEl.textContent = ''; choicesEl.hidden = true; choicesEl.textContent = ''; unrate(); copyEl.hidden = true; copyEl.textContent = 'Copy'; setMode(null, '');
-    }, reduced() ? 200 : 760);
+    };
+    if(immediate){finishClose();if(raf)cancelAnimationFrame(raf);raf=0;}else st.closeT=setTimeout(finishClose,reduced()?200:760);
   };
   // Which ends of the text have more past them (they fade), and whether the newest line is in view.
   const edges = () => {
@@ -742,7 +733,10 @@
   };
   // Clicks go to the app below unless there's something to act on: Allow buttons, or a reply to fold or open.
   const takes = () => !!st.prompt || !!st.text;
+  R.notchDismissRect=()=>{if(!st.open||st.retractT||st.userHidden||closing())return null;const r=dismiss.getBoundingClientRect();return [r.left,r.top,r.width,r.height];};
+  R.notchDismissHit=(x,y)=>{const r=R.notchDismissRect();return !!r&&x>=r[0]&&x<=r[0]+r[2]&&y>=r[1]&&y<=r[1]+r[3];};
   R.notchHit = (x, y, sample = true) => {
+    if(R.notchDismissHit(x,y)){if(sample)hot(true);return true;}
     if (!sample) return inside(x, y) && takes();
     st.px = x; st.py = y;
     const on = inside(x, y);
@@ -1041,6 +1035,7 @@
     },
     // Closing for real (Esc, hiding it, switching it off) passes force; any other close while a mission runs goes
     // back to the mission's label, so the capsule never vanishes under a running mission.
+    dismiss(){st.userHidden=true;st.mission=null;st.work=null;st.shown=null;close(true);},
     close(force) { if (force === true) { st.mission = null; st.work = null; st.shown = null; close(); } else settle(); },
     rect: () => R.notchRect(),
     // The host says whether a turn is still going, so an answered prompt goes back to thinking instead of closing.

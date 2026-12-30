@@ -7,8 +7,6 @@
   if (!invoke) return;
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
   if (Roamie.voiceOut) Roamie.voiceOut.report = (event) => send({type:'playback',...event});
-  let meterTimer=null,micLevel=0;
-  const meterWatch=on=>{clearInterval(meterTimer);meterTimer=null;if(on)meterTimer=setInterval(()=>send({type:'voice_meter',v:Math.max(micLevel,Roamie.voiceOut?.level?.()??0)}),100);};
   const typing = (on) => invoke('set_typing', { on }).catch(() => {});
   // Drawings (ink.js) talk to the sidecar (started, waits done, buttons, closed cards) and arm the shell's click watch.
   if (Roamie.ink) { Roamie.ink.send = send; Roamie.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
@@ -17,7 +15,6 @@
   if (Roamie.working) Roamie.working.send = send;
   // The capsule's Copy chip: the full text goes to the sidecar, which puts it on the clipboard.
   Roamie.notchCopy = (text) => send({ type: 'notch_copy', text });
-  Roamie.notchAction=id=>send({type:'quick_action',id});
   window.__roamieClick = (x, y) => Roamie.ink?.click(x, y);
 
   window.__roamieSafe = (s) => Roamie.setSafe?.(s);
@@ -45,13 +42,13 @@
     Roamie.ink?.ptr(x, y);
     Roamie.askBar?.ptr(x, y);
     const h = Roamie.ptr(x, y, t);
-    setHot(h && !handsBusy && !Roamie.game);
+    setHot(((h&&!handsBusy)||Roamie.notchDismissHit?.(x,y))&&!Roamie.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas instead (below).
   let checkPointer = () => {
-    if (cursor && window.Roamie?.ptr) setHot(Roamie.ptr(cursor[0], cursor[1]) && !handsBusy && !Roamie.game);
+    if (cursor && window.Roamie?.ptr) setHot(((Roamie.ptr(cursor[0],cursor[1])&&!handsBusy)||Roamie.notchDismissHit?.(cursor[0],cursor[1]))&&!Roamie.game);
   };
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
@@ -88,6 +85,7 @@
       for (const r of Roamie.homeRects?.() ?? []) grown(r);
       const capsule = Roamie.notchTakes?.() ? Roamie.notchRect?.() : null;
       if (capsule) grown(capsule);
+      const dismiss=Roamie.notchDismissRect?.();if(dismiss)grown(dismiss);
       const work = Roamie.workingRect?.();
       if (work) grown(work);
       // Sampled a little past the canvas: hit areas can reach beyond what's drawn.
@@ -587,7 +585,7 @@
       listen = a.listen({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' });
     // In a live conversation (Roamie.live) what they say isn't written out: it's a conversation, not dictation.
     } else if (m.type === 'partial') { if (!Roamie.live) { listen?.set(m.text); if (notchOn()) N().heard(m.text); } }
-    else if (m.type === 'level') { micLevel=Number(m.v)||0;listen?.level(m.v); if (notchOn()) N().level(m.v); }
+    else if (m.type === 'level') { listen?.level(m.v); if (notchOn()) N().level(m.v); }
     else if (m.type === 'state' && m.state === 'processing') listen?.processing();
     else if (m.type === 'final') {
       heardText = true;
@@ -601,7 +599,7 @@
       // Keep what was heard on screen until the agent starts thinking.
       if (listen) { (Roamie.live ? listen : listen.set(m.text)).processing(); heard = listen; listen = null; }
       Roamie.sfx?.play('heard');
-    } else if (m.type === 'state' && m.state === 'idle') {micLevel=0;
+    } else if (m.type === 'state' && m.state === 'idle') {
       // Nothing was heard (or it was cancelled): no answer is coming for that talk.
       if (m.cancelled || !heardText) {
         waveTurn = false;
@@ -672,8 +670,6 @@
       if (!stoppingVoice || m.end) Roamie.voiceOut?.handle(m);
       return;
     }
-    if(m.kind==='quick_actions'){Roamie.notchQuickConfig?.(m.off??[]);return;}
-    if(m.kind==='panel_meter_watch'){meterWatch(m.on===true);return;}
     if (m.kind === 'volume') { Roamie.voiceOut?.setVolume(m.v); if (Roamie.sfx) Roamie.sfx.volume = m.v; return; }
     if (m.kind === 'camera') { Roamie.camera?.set(m.on); return; }
     if (m.kind === 'camera_preview') { Roamie.camera?.preview(m); return; }

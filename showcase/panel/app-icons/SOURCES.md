@@ -1,1 +1,0 @@
-Official service marks provided by the Composio toolkit catalog, downloaded for local display. Each file comes from https://logos.composio.dev/api/<toolkit>. Brand marks belong to their respective owners. No runtime request is made to load them.

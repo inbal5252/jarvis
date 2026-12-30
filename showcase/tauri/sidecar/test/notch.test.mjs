@@ -24,7 +24,7 @@ function node(tag) {
     tag, attrs, style: { set: [], setProperty(k, v) { this.set.push([k, v]); } }, dataset: {}, get textContent() { return this.text ?? ''; }, set textContent(v) { kids.length = 0; this.text = v; }, hidden: false, isConnected: true, width: 0, height: 0,
     classList: { set: new Set(), add(...c) { c.forEach((x) => this.set.add(x)); }, remove(...c) { c.forEach((x) => this.set.delete(x)); }, contains(c) { return this.set.has(c); }, toggle(c, on) { if (on ?? !this.set.has(c)) this.set.add(c); else this.set.delete(c); return this.set.has(c); } },
     setAttribute(k, v) { attrs[k] = String(v); }, getAttribute: (k) => attrs[k] ?? null,
-    getBoundingClientRect: () => ({ left: 0, top: 0, right: 500, bottom: 60, width: 500, height: 60 }),
+    getBoundingClientRect: () => attrs['aria-label']==='Hide Jarvis pill'?({left:600,top:10,right:628,bottom:38,width:28,height:28}):({ left: 0, top: 0, right: 500, bottom: 60, width: 500, height: 60 }),
     querySelector: (q) => (found[q] ??= node('div')), querySelectorAll: () => [], appendChild: (c) => { kids.push(c); c.remove = () => kids.splice(kids.indexOf(c), 1); }, append: (...c) => kids.push(...c),
     replaceChildren(...c) { kids.length = 0; kids.push(...c); }, get children() { return kids; },
     on: {}, addEventListener(t, f) { (this.on[t] ??= []).push(f); }, fire(t) { (this.on[t] ?? []).forEach((f) => f({})); }, animate: () => ({ cancel: noop }), getAnimations: () => [], getContext: () => new Proxy({}, { get: () => noop }),
@@ -280,6 +280,15 @@ for (const style of ['drop', 'spread']) {
   assert.equal(R.notch.active, false, 'a reply that was heard (voice only) closes quietly');
   delete R.voiceOut;
 }
+// The side close control receives clicks even for a status-only pill (which otherwise passes clicks through).
+{const close=els.find(e=>e.attrs?.['aria-label']==='Hide Jarvis pill');
+close.getBoundingClientRect=()=>({left:600,top:10,right:628,bottom:38,width:28,height:28});
+R.notch.begin();assert.equal(R.notch.active,true);assert.equal(R.notchHit(610,20,false),true);
+assert.match(close.style.cssText,/left:calc\(100% \+ 8px\)/);
+close.fire('click');assert.equal(R.notch.active,false,'hides immediately');assert.equal(R.notchDismissHit(610,20),false,'no invisible click area');
+R.notch.tool('Still checking');assert.equal(R.notch.active,false,'the same task cannot reopen a dismissed pill');
+R.notch.begin();assert.equal(R.notch.active,true,'the next request may show it');R.notch.close(true);flush();}
+
 // Regression (#134): Linux's WebKitGTK drew the liquid pour (SVG blur and threshold filters) as a solid black shape
 // that broke into stripes, so on Linux the capsule opens without it; elsewhere it still pours.
 for (const linux of [false, true]) {
