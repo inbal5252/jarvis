@@ -21,15 +21,16 @@ Answer with the new text only: no quotation marks around it, no introduction, no
 const bare = (s) => String(s ?? '').replace(/^```\w*\n?|\n?```$/g, '').replace(/^(?:here(?:'s| is)[^\n:]{0,60}:|sure[^\n]{0,40}:)\s*/i, '').replace(/^"([^"]+)"$/s, '$1').trim();
 /** d: { copy() -> { ok, text, reason }, put(text) -> true or { say }, ask(system, text), front(), isPrivate(f), remember({ was, now, app }) } */
 export function createRewriter(d) {
-  let busy = false;
-  return { async run({ how }) {
-    if (busy) return 'One moment, I am still on the last one.'; busy = true;
+  let busy = false,generation=0,pending=null;
+  return {cancel(){generation++;pending?.abort();},get busy(){return busy;},async run({ how }) {
+    if (busy) return 'One moment, I am still on the last one.'; busy = true;const mine=generation,ctl=pending=new AbortController();d.changed?.();
     try {
       const f = await d.front().catch(() => null); if (f && d.isPrivate(f)) return 'I don’t touch text in windows that hold passwords.'; const c = await d.copy(); if (!c.ok) return /nothing/.test(c.reason ?? '') ? 'Select the text first, then say it again.' : `I could not read the selection: ${c.reason}.`; const was = c.text; if (was.length > MAX_EDIT) return 'That is too much at once. Select less, up to about four pages.'; if (hasSensitiveNumber(was)) return 'There is a card or ID number in it, so I leave it alone.';
-      const now = bare(await d.ask(rewritePrompt(how), `---\n${was}`)); if (!now) return 'No model answered just now. Your text is unchanged.'; if (now === was.trim()) return 'I would not change anything in it.'; if (now.length > was.length * 6 + 400) return 'The answer was far too long, so I left your text as it is.';
-      const g = await d.front().catch(() => null); if (f && g && (g.app !== f.app || (g.title ?? '') !== (f.title ?? ''))) { await d.clip(now); return 'You moved to another window, so I put nothing in. The new text is on your clipboard.'; }
+      const now = bare(await d.ask(rewritePrompt(how), `---\n${was}`,ctl.signal));if(mine!==generation)return ''; if (!now) return 'No model answered just now. Your text is unchanged.'; if (now === was.trim()) return 'I would not change anything in it.'; if (now.length > was.length * 6 + 400) return 'The answer was far too long, so I left your text as it is.';
+      const g = await d.front().catch(() => null);if(mine!==generation)return ''; if (f && g && (g.app !== f.app || (g.title ?? '') !== (f.title ?? ''))) { await d.clip(now); return 'You moved to another window, so I put nothing in. The new text is on your clipboard.'; }
+      if(mine!==generation)return '';
       const lead = /^\s*/.exec(was)[0], tail = /\s*$/.exec(was)[0], ok = await d.put(lead + now + tail); if (ok !== true) { await d.clip(now); return `${ok?.say ?? 'I could not type there.'} The new text is on your clipboard.`; } d.remember({ was, now, app: f?.app ?? '' }); d.log?.('rewrite', { from: was.length, to: now.length }); return 'Done. Say “undo that” if you liked the old one better.';
-    } finally { busy = false; }
+    }catch(error){if(ctl.signal.aborted)return '';throw error;} finally {busy=false;pending=null;d.changed?.();}
   } };
 }
 

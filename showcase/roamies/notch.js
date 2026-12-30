@@ -57,6 +57,11 @@
 @property --w { syntax: '<length>'; inherits: true; initial-value: 180px; }
 @property --h { syntax: '<length>'; inherits: true; initial-value: 32px; }
 @property --r { syntax: '<length>'; inherits: true; initial-value: 0px; }
+.nc-quick { display:flex;flex-wrap:wrap;gap:6px;padding:10px 0 2px;pointer-events:none }
+.nc.full .nc-quick {pointer-events:auto}
+.nc:not(.full) .nc-quick {visibility:hidden}
+.nc-quick button { border:1px solid #ffffff30;border-radius:20px;padding:5px 9px;font:11px -apple-system,sans-serif;background:#ffffff0f;color:#eee;cursor:pointer }
+.nc-quick button[hidden],.nc[data-mode=ask] .nc-quick {display:none}
 .nc.on { visibility: visible; }
 .nc.hot { pointer-events: auto; cursor: default; }
 /* Folding back: no spring, it should look like it's being drawn in. */
@@ -267,6 +272,12 @@
     + '<div class="nc-row"><span class="nc-mark">JARVIS</span><canvas class="nc-globe" aria-hidden="true"></canvas>'
     + '<div class="nc-status"><canvas class="nc-wave" aria-hidden="true"></canvas><span class="nc-label"></span></div></div>'
     + '<div class="nc-body"><div class="nc-content"><div class="nc-text"></div><button type="button" class="nc-copy" hidden>Copy</button><div class="nc-choices" hidden></div><div class="nc-rate" hidden></div></div></div>';
+  const quick=document.createElement('div');quick.className='nc-quick';
+  for(const [id,title] of [['previous','Previous track'],['play','Play'],['pause','Pause'],['next','Next track'],['rewrite','Rewrite selection'],['point','Ask about an area'],['prompt','Create prompt']]){
+    const b=document.createElement('button');b.type='button';b.textContent=title;b.dataset.quick=id;b.addEventListener('click',e=>{e.stopPropagation();R.notchAction?.(id);});quick.appendChild(b);
+  }
+  el.querySelector('.nc-content').appendChild(quick);
+  R.notchQuickConfig=off=>{for(const b of quick.querySelectorAll('button'))b.hidden=off.includes(['previous','play','pause','next'].includes(b.dataset.quick)?'music':b.dataset.quick);};
   const dismiss=document.createElement('button'); dismiss.type='button'; dismiss.textContent='×'; dismiss.setAttribute('aria-label','Hide Jarvis pill');
   dismiss.style.cssText='position:absolute;right:5px;top:4px;z-index:9;width:28px;height:28px;border:0;border-radius:50%;background:#222;color:#ddd;font:20px system-ui;pointer-events:auto';
   dismiss.addEventListener('click',e=>{e.stopPropagation();st.userHidden=true;R.notch.close(true);});el.appendChild(dismiss);

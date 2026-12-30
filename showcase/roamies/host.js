@@ -7,6 +7,8 @@
   if (!invoke) return;
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
   if (Roamie.voiceOut) Roamie.voiceOut.report = (event) => send({type:'playback',...event});
+  let meterTimer=null,micLevel=0;
+  const meterWatch=on=>{clearInterval(meterTimer);meterTimer=null;if(on)meterTimer=setInterval(()=>send({type:'voice_meter',v:Math.max(micLevel,Roamie.voiceOut?.level?.()??0)}),100);};
   const typing = (on) => invoke('set_typing', { on }).catch(() => {});
   // Drawings (ink.js) talk to the sidecar (started, waits done, buttons, closed cards) and arm the shell's click watch.
   if (Roamie.ink) { Roamie.ink.send = send; Roamie.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
@@ -15,6 +17,7 @@
   if (Roamie.working) Roamie.working.send = send;
   // The capsule's Copy chip: the full text goes to the sidecar, which puts it on the clipboard.
   Roamie.notchCopy = (text) => send({ type: 'notch_copy', text });
+  Roamie.notchAction=id=>send({type:'quick_action',id});
   window.__roamieClick = (x, y) => Roamie.ink?.click(x, y);
 
   window.__roamieSafe = (s) => Roamie.setSafe?.(s);
@@ -584,7 +587,7 @@
       listen = a.listen({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' });
     // In a live conversation (Roamie.live) what they say isn't written out: it's a conversation, not dictation.
     } else if (m.type === 'partial') { if (!Roamie.live) { listen?.set(m.text); if (notchOn()) N().heard(m.text); } }
-    else if (m.type === 'level') { listen?.level(m.v); if (notchOn()) N().level(m.v); }
+    else if (m.type === 'level') { micLevel=Number(m.v)||0;listen?.level(m.v); if (notchOn()) N().level(m.v); }
     else if (m.type === 'state' && m.state === 'processing') listen?.processing();
     else if (m.type === 'final') {
       heardText = true;
@@ -598,7 +601,7 @@
       // Keep what was heard on screen until the agent starts thinking.
       if (listen) { (Roamie.live ? listen : listen.set(m.text)).processing(); heard = listen; listen = null; }
       Roamie.sfx?.play('heard');
-    } else if (m.type === 'state' && m.state === 'idle') {
+    } else if (m.type === 'state' && m.state === 'idle') {micLevel=0;
       // Nothing was heard (or it was cancelled): no answer is coming for that talk.
       if (m.cancelled || !heardText) {
         waveTurn = false;
@@ -669,6 +672,8 @@
       if (!stoppingVoice || m.end) Roamie.voiceOut?.handle(m);
       return;
     }
+    if(m.kind==='quick_actions'){Roamie.notchQuickConfig?.(m.off??[]);return;}
+    if(m.kind==='panel_meter_watch'){meterWatch(m.on===true);return;}
     if (m.kind === 'volume') { Roamie.voiceOut?.setVolume(m.v); if (Roamie.sfx) Roamie.sfx.volume = m.v; return; }
     if (m.kind === 'camera') { Roamie.camera?.set(m.on); return; }
     if (m.kind === 'camera_preview') { Roamie.camera?.preview(m); return; }

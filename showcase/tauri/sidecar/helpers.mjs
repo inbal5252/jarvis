@@ -71,7 +71,7 @@ export function createHelpers(d) {
     return build ? builder.run(build) : null;
   }
   function stopLocal() {
-    desk.stop();builder.stop();models.stop();video.stop();
+    desk.stop();builder.stop();models.stop();video.stop();rewrite.cancel();if(guide.active)void guide.command('stop');
     if (goalMode.busy) void goalMode.run({op:'stop'});
   }
   const models = createModelMaker({...d,tell:report,modelFiles:store('models-made')});
@@ -80,7 +80,7 @@ export function createHelpers(d) {
   const notes = createLessonNotes({ ...base, dir: path.join(d.dir, 'Lessons'), ...store('lessons'), hear: d.hear, ask: d.ask, tell: d.tell, open: d.open, cards: (t, title) => cards.make(t, title), ...(d.start ? { start: d.start } : {}) });
   const goals = createKeepWorking({ ...base, ...store('keep-working'), ...d.agent, ready: d.ready, tell: d.tell, who: d.who, show: d.show, lastJob: d.lastJob });
   const time = createTimeUse({ ...base, ...store('time-use'), on: () => d.config.timeUse !== false }), finds = createMorningFinds({ ...base, ...store('morning-finds'), search: d.search, refresh: d.refresh, open: d.openUrl });
-  const snippets = createSnippets({ ...base, ...store('snippets'), type: d.paste, clipboard: d.clipboard, secret: d.secret }), rewrite = createRewriter({ copy: d.copy, put: d.paste, clip: d.clip, ask: d.ask, front: d.front, isPrivate: d.isPrivate, log, remember: d.undoTyping });
+  const snippets = createSnippets({ ...base, ...store('snippets'), type: d.paste, clipboard: d.clipboard, secret: d.secret }), rewrite = createRewriter({ changed, copy: d.copy, put: d.paste, clip: d.clip, ask: d.ask, front: d.front, isPrivate: d.isPrivate, log, remember: d.undoTyping });
   const clean = createCleaner({ ask: d.askFast ?? d.ask, names: () => [...snippets.names(), ...d.names()], front: d.front, on: () => d.config.cleanDictation !== false, log });
   const today = (t) => new Date(t).toDateString() === new Date().toDateString();
   const check = createQuietCheck({ ...base, ...store('quiet-check'), tell: d.tell, quiet: () => d.busy() || !!notes.on, checks: [
@@ -112,11 +112,11 @@ export function createHelpers(d) {
       return {line:await (k === 'guide' ? guide.command(rest) : k === 'goal' ? goalMode.run({op:rest}) : builder.run({op:rest}))};
     }
     if (k === 'routine') return { line: await routine.button(rest) }; if (k === 'time') { if (rest === 'wipe') await time.wipe(); else { d.config.timeUse = d.config.timeUse === false; d.saveConfig(); changed(); } return { line: null }; } if (k === 'keep') return { line: await goals.button(rest) }; if (k === 'video' && from === 'phone') return { line: 'The video editor is on your Mac only.' }; if (k === 'notes' && from === 'phone' && rest === 'start') return { line: 'Say that to me on your Mac: it listens with the Mac’s microphone.' }; if (!Object.hasOwn(ALL, k)) return null; return { line: await ALL[k].button(rest) ?? null }; },
-    lights() { const l = [], v = video.busy; if(guide.active)l.push({id:'liveGuide',label:'Live Guide — '+guide.status()}); if (desk.watching||desk.busy) l.push({id:'localDesk',label:desk.watching?'Watch and act':'Local work'}); if (goalMode.busy) l.push({id:'goalMode',label:goalMode.activity()});
+    lights() { const l = [], v = video.busy;if(rewrite.busy)l.push({id:'rewrite',label:'Rewriting your selection'}); if(guide.active)l.push({id:'liveGuide',label:'Live Guide — '+guide.status()}); if (desk.watching||desk.busy) l.push({id:'localDesk',label:desk.watching?'Watch and act':'Local work'}); if (goalMode.busy) l.push({id:'goalMode',label:goalMode.activity()});
       if (builder.busy) l.push({id:'builder',label:'Building a preview'});
       if (notes.on) l.push({ id: 'notes', at: notes.on.at, soon: true, label: 'Taking notes' }); if (models.busy) l.push({ id: 'model3d', label:'Making a 3D model' }); if (v) l.push({ id: 'video', label: `${v.say} · ${Math.round(v.part * 100)}%` }); return l; },
     stopLocal,
-    stop(id) { if(id==='liveGuide')void guide.command('stop'); else if(id==='localDesk')desk.stop(); else if (id === 'goalMode') void goalMode.run({op:'stop'}); else if (id === 'builder') builder.stop(); else if (id === 'notes') void notes.stop(); else if (id === 'video') video.stop(); else if (id === 'model3d') models.stop(); else return false; return true; },
+    stop(id) { if(id==='rewrite')rewrite.cancel();else if(id==='liveGuide')void guide.command('stop'); else if(id==='localDesk')desk.stop(); else if (id === 'goalMode') void goalMode.run({op:'stop'}); else if (id === 'builder') builder.stop(); else if (id === 'notes') void notes.stop(); else if (id === 'video') video.stop(); else if (id === 'model3d') models.stop(); else return false; return true; },
     async tick() { void goalMode.tick(); await goals.tick().catch((e) => log('keep_working', { error: String(e?.message ?? e).slice(0, 100) })); await check.tick(); await routine.tick(); },
     look: (f) => time.look(f, { priv: !!f && d.isPrivate(f) }), dropped(l) { const line = shelf.drop(l), f = shelf.files(); if (f.length) void video.add(f).catch(() => {}); return line; }, context: (t) => shelf.context(t), /** For a Live model, which hears him itself. */ liveNote: () => shelf.context('this'),
     async brief() { const f = await finds.brief().catch(() => ''); return [cards.line(), goals.brief() && `Goals I work on every day: ${goals.brief()}`, f].filter(Boolean).join('. '); },

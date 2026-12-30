@@ -19,3 +19,10 @@ test('snippets and names', async () => {
   let st = null, typed = []; const s = createSnippets({ load: () => st, save: async (v) => { st = v; }, type: async (t) => { typed.push(t); return true; }, clipboard: async () => 'Herzl 5, Tel Aviv' }); assert.match(await s.said('save what I copied as my address'), /type my address/); await s.said('type my address'); assert.deepEqual(typed, ['Herzl 5, Tel Aviv']); assert.equal(s.expand('My address.'), 'Herzl 5, Tel Aviv'); assert.equal(s.expand('my address is new'), null);
   assert.equal(s.said('type hello'), null); assert.equal(s.said('write a poem'), null); await s.said('save a snippet called intro: Hi, I am Inbal'); assert.match(await s.said('my snippets') ?? await s.said('show my snippets'), /address, intro/); assert.match(await s.said('save a snippet called card: 4111 1111 1111 1111'), /don’t keep/); await s.said('add the name Ra-anana'); assert.deepEqual(s.names(), ['Ra-anana']); await s.said('delete the snippet intro'); assert.equal(Object.keys(s.all()).length, 1); assert.equal(parseSnippet('add milk to my list'), null);
 });
+test('Stop during a rewrite prevents a late replacement', async()=>{
+  let finish,entered,put=0;
+  const started=new Promise(r=>entered=r);
+  const rewrite=createRewriter({front:async()=>({app:'TextEdit'}),isPrivate:()=>false,copy:async()=>({ok:true,text:'Old words'}),ask:()=>{entered();return new Promise(r=>finish=r);},put:async()=>{put++;return true;},clip:async()=>{throw Error('Do not alter the clipboard after Stop');},remember:()=>{}});
+  const pending=rewrite.run({how:'Shorter'});await started;rewrite.cancel();finish('New words');
+  assert.equal(await pending,'');assert.equal(put,0);
+});

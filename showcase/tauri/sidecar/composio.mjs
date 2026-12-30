@@ -1,6 +1,7 @@
 // Composio as the connection layer (https://connect.composio.dev/mcp): the address, the app → toolkit names, how its answers are read,
 // and the helper the briefing / proactive / deadline code uses to find "the Gmail" or "the Calendar" whether that is a Google connection
 // of its own or Composio. Nothing here talks to the network: calls go through mcp.mjs, which keeps the key in the secret store.
+import { APP_CATALOG } from './appcatalog.mjs';
 import { jsonIn } from './phrases.mjs';
 import { COMPOSIO_SERVER, checkMcpCall } from './safety.mjs';
 import { routeFor } from './routes.mjs';
@@ -9,10 +10,11 @@ export const COMPOSIO_NAME = COMPOSIO_SERVER;
 export const COMPOSIO_URL = 'https://connect.composio.dev/mcp';
 export const COMPOSIO_KEY_HEADER = 'x-consumer-api-key';
 /** App (as connect_app names it) → Composio toolkit. */
-export const TOOLKITS = { gmail: 'gmail', calendar: 'googlecalendar', drive: 'googledrive', youtube: 'youtube', notion: 'notion', slack: 'slack' };
-export const APP_TITLES = { gmail: 'Gmail', calendar: 'Google Calendar', drive: 'Google Drive', youtube: 'YouTube', notion: 'Notion', slack: 'Slack' };
+export const TOOLKITS = Object.fromEntries(APP_CATALOG.filter(a=>a.id!=='spotify').map(a=>[a.id,a.toolkit]));
+export const APP_TITLES = Object.fromEntries(APP_CATALOG.map(a=>[a.id,a.name]));
 // What people say → the app key. An exact name (after trimming) or one of these; there is NO fuzzy or fallback match, so "YouTube" can never become Drive.
 const ALIASES = {
+  ...Object.fromEntries(APP_CATALOG.flatMap(a=>[[a.id,a.id],[a.name.toLowerCase(),a.id]])),
   gmail: 'gmail', 'google mail': 'gmail', email: 'gmail', mail: 'gmail',
   calendar: 'calendar', 'google calendar': 'calendar', gcal: 'calendar',
   drive: 'drive', 'google drive': 'drive', gdrive: 'drive',
@@ -26,7 +28,7 @@ export function resolveApp(name) {
   return app ? { app, title: app === 'spotify' ? 'Spotify' : APP_TITLES[app] } : null;
 }
 /** The plain answer when a name has no toolkit. Nothing is connected. */
-export const noToolkit = (name) => `I don't have a connection for "${String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)}": there is no toolkit for it here, so I connected nothing. I can connect Gmail, Google Calendar, Google Drive, YouTube, Notion, Slack or Spotify. ${routeFor(name)}`;
+export const noToolkit = (name) => `I don't have a connection for "${String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)}": there is no toolkit for it here, so I connected nothing. Open Connections to see the supported apps. ${routeFor(name)}`;
 
 // Calendar write access. A Composio write that fails for want of access is reported plainly, once as "read-only" (offer a reconnect that asks for write access),
 // and, if it fails again after a reconnect, as 'not_possible_via_api' (the screen fallback may be offered later: Phase 6; nothing here builds it).

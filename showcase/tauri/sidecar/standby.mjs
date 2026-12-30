@@ -50,12 +50,12 @@ export function createClaps(onDouble, { rules = CLAP, onEvent = () => {} } = {})
  * createStandby({ helper, start, locked() -> Promise<bool>, wake(), changed(), note(text), log }) → { on(), off(why), view(), active }
  * wake() runs once per double clap, and standby is over then.
  */
-export function createStandby({ helper = earHelper, start = spawn, locked = async () => false, wake = () => {}, changed = () => {}, note = () => {}, log = () => {}, now = Date.now, later = (f, ms) => { const t = setTimeout(f, ms); t.unref?.(); return t; } } = {}) {
+export function createStandby({ helper = earHelper, start = spawn, clapEnabled = () => true, locked = async () => false, wake = () => {}, changed = () => {}, note = () => {}, log = () => {}, now = Date.now, later = (f, ms) => { const t = setTimeout(f, ms); t.unref?.(); return t; } } = {}) {
   let want = false, p = null, since = 0, tries = 0, timer = null, firing = false;
   const quit = () => { const was = p; p = null; clearTimeout(timer); if (was) { try { was.stdin.end(); } catch { /* gone */ } later(() => { try { was.kill(); } catch { /* gone */ } }, 500); } };
   function off(why = 'asked') { if (!want) return false; want = false; quit(); log('standby', { on: false, why }); changed(); return true; }
   async function trigger(source = 'clap', info = {}) {
-    if (!want || firing) return; firing = true;
+    if (!want || firing || (source==='clap'&&!clapEnabled())) return; firing = true;
     const at = now();
     try {
       if (await locked().catch(() => true)) { log('standby', { wake:source, blocked:'locked_or_unknown' }); return false; }
@@ -66,6 +66,7 @@ export function createStandby({ helper = earHelper, start = spawn, locked = asyn
   }
   /** → '' once it listens, or why it can't, in plain words. */
   function listen() {
+    if(!clapEnabled())return Promise.resolve('');
     const bin = helper(); if (!bin) return Promise.resolve('The part that hears a clap is missing from this build. Quit me and open me again, and look for “standby helper: built”.');
     return new Promise((ok) => {
       const mine = start(bin, [], { stdio: ['pipe', 'pipe', 'ignore'] }), claps = createClaps((x) => { if (p === mine) void trigger('clap',x); }); p = mine; let buf = '', said = false; const born = now(), tell = (t) => { if (!said) { said = true; clearTimeout(slow); ok(t); } }, slow = later(() => tell('The microphone did not start. Try once more.'), 20_000);

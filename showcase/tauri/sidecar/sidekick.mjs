@@ -1,9 +1,11 @@
+import { APP_CATALOG, appCallGuard, connectionRows } from './appcatalog.mjs';
 // Sidekick brain: a gg-agent Agent with tools whose calls drive the sidekick's animations.
 // Talks to the Tauri shell over stdio, one JSON object per line. stdout is the protocol, so all
 // logging goes to stderr. Auth is GG Coder's ~/.gg/auth.json, shared with the app and CLI.
 //
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
+import { createPanelWorkspace } from './panelworkspace.mjs';
 import { chromeOpenArgs, chromeProfiles, profileFor } from './chromeprofiles.mjs';
 import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
 import { createChromeDirect } from './chromedirect.mjs'; import { createStandby, parseStandby } from './standby.mjs'; import { recallHelper } from './recallwire.mjs'; import { createAvoid, createBrowsers, createObscura, parseObscura } from './obscura.mjs'; import { removedLine } from './removed.mjs'; import { handsClicker, SKIP_WORDS, skipAdNow } from './skipad.mjs'; import { parseWebFast } from './webfast.mjs'; import { createSeen } from './seenclick.mjs'; import { isScreenJob, restUntil, SCREEN_FIRST_MS } from './jobfast.mjs'; import { stockRefusal, answerAgain } from './refusal.mjs'; import { AUTOMATION_HELP } from './chromeui.mjs';
@@ -1429,7 +1431,7 @@ function clipRoute(text, opts = {}) {
   } catch { return false; }
 }
 // The everyday helpers (everyday.mjs): timers, window layouts, undo, the page watcher, the inbox helper, YouTube comments, other channels, study mode.
-const askSide = async (system, text) => { const t = await askQuick(system, text, { limit: 45_000, gap: 6000 }); if (t == null) throw new Error('no model answered'); return t; };
+const askSide = async (system, text, signal) => { const t = await askQuick(system, text, { ...(signal instanceof AbortSignal?{signal}:{}), limit: 45_000, gap: 6000 }); if (t == null) throw new Error('no model answered'); return t; };
 const jarvisDir = path.join(DATA_DIR, '..'); // ~/Roamies
 /** Something that happened by itself: a notification on the Mac and the phone, and out loud only when he is not in the middle of something. A focus block holds all but timers. */
 function tellBoth({ title, body, url = null, timer = false, say: line = null, quietly = false }) {
@@ -1797,7 +1799,7 @@ function openDashboard(area = null) {
 // Standby: a quiet orb; a checked clap, wake word or press brings the dashboards back without replacing the conversation.
 let riseAt = 0, wakeView = false;
 const macLocked = async () => { const bin = recallHelper(); if (!bin) return true; const out = await new Promise((ok) => execFile(bin, ['state'], { timeout: 3000 }, (e, o) => ok(e ? '' : String(o)))); try { const v=JSON.parse(out);return typeof v.locked!=='boolean'||v.locked; } catch { return true; } };
-const standby = createStandby({ locked: macLocked, wake: ({source,at}) => riseUp({source,at}), changed: () => { standbyQuiet=standby.active;config.standby = standby.active; saveConfig(); voiceConfig();liveChat.sync();openSession?.syncFrames();working.tick(); panel(); }, note: (t) => say(t, 'concerned'), log: (k, d) => logLine(k, d) });
+const standby = createStandby({ clapEnabled:()=>config.standbyClap!==false, locked: macLocked, wake: ({source,at}) => riseUp({source,at}), changed: () => { standbyQuiet=standby.active;config.standby = standby.active; saveConfig(); voiceConfig();liveChat.sync();openSession?.syncFrames();working.tick(); panel(); }, note: (t) => say(t, 'concerned'), log: (k, d) => logLine(k, d) });
 function riseUp({source='button',at=Date.now(),brief=false}={}) {
   riseAt = Date.now(); wakeView = true; ui({ kind: 'sfx', name: 'materialize' }); openPanel();
   logLine('path_timing',{path:'wake.dispatch',ms:Date.now()-at,ok:true,source});
@@ -1876,7 +1878,7 @@ function onDash(m) {
   else if (m.do === 'tick' && typeof m.id === 'string') done(goals.tick(m.id, m.on === true));
   else if (m.do === 'bump' && typeof m.id === 'string') done(goals.bump(m.id, m.by === -1 ? -1 : 1));
   else if (m.do === 'remove' && typeof m.id === 'string') done(goals.remove(m.id));
-  else if (m.do === 'add' && typeof m.text === 'string') { const g = parseGoals(`add a ${m.what === 'habit' ? 'habit' : 'goal'}: ${m.text.trim().slice(0, 80)}`); if (g) done(m.what === 'habit' ? goals.addHabit(g.title) : goals.addGoal(g.title, g.target, g.unit)); else panelNote('Say it in a few words, like “Read 12 books”.', true); } else if (m.do === 'folder') { void fs.mkdir(importDir, { recursive: true }).catch(() => {}).then(() => dashboard.want('life', { force: true })).then(() => execFile(MAC ? 'open' : 'xdg-open', [importDir], () => {})); } else if (m.do === 'files') { config.dashFiles = m.on !== false; saveConfig(); void dashboard.want('content', { force: true }); } else if (m.do === 'connect' && ['Gmail', 'Google Calendar', 'YouTube'].includes(m.app)) void connectFromPanel(m.app);
+  else if (m.do === 'add' && typeof m.text === 'string') { const g = parseGoals(`add a ${m.what === 'habit' ? 'habit' : 'goal'}: ${m.text.trim().slice(0, 80)}`); if (g) done(m.what === 'habit' ? goals.addHabit(g.title) : goals.addGoal(g.title, g.target, g.unit)); else panelNote('Say it in a few words, like “Read 12 books”.', true); } else if (m.do === 'folder') { void fs.mkdir(importDir, { recursive: true }).catch(() => {}).then(() => dashboard.want('life', { force: true })).then(() => execFile(MAC ? 'open' : 'xdg-open', [importDir], () => {})); } else if (m.do === 'files') { config.dashFiles = m.on !== false; saveConfig(); void dashboard.want('content', { force: true }); } else if (m.do === 'connect' && APP_CATALOG.some(a=>a.name===m.app)) void connectFromPanel(m.app);
   else if (m.do === 'receipts') { config.paypalMail = m.on !== false; saveConfig(); void dashboard.want('money', { force: true }); if (config.paypalMail && !gmailThere()) void enqueue('Connect my Gmail.'); } else if (m.do === 'health') void healthDo(m.what);
   else if (m.do === 'history') void readActivityLog(typeof m.id === 'string' ? m.id : null);
   else if (m.do === 'more' && MORE.includes(m.area)) void moreRun(m.area, String(m.what ?? ''), typeof m.text === 'string' ? m.text.trim().slice(0, 400) : '').then((said) => { if (said) panelNote(said); panel(); }).catch(() => panelNote('That did not work. Try again.', true));
@@ -2682,7 +2684,7 @@ async function healthReport() {
 tools.push(...createMissionTools({ missions, allowActions: () => !!config.allowActions, words: () => turnWords || turnHeard, crew: () => crewNow(), wsId: () => wsId(), userName, health: () => collectHealth() }));
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking Jarvis. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
-const mcp = createMcp({ calendarWritten: () => calendarChanged(), secrets, log: (kind, data) => logLine(kind, data), afterRemove: async (n, e, rest) => { await googleClientCleanup(secrets)(n, e, rest); try { await capabilities.recordRemoved(`connection:${n}`); } catch { /* the record is a courtesy */ } } });
+const mcp = createMcp({ beforeExecute:(server,name,args)=>appCallGuard(config.disabledApps,server,name,args), calendarWritten: () => calendarChanged(), secrets, log: (kind, data) => logLine(kind, data), afterRemove: async (n, e, rest) => { await googleClientCleanup(secrets)(n, e, rest); try { await capabilities.recordRemoved(`connection:${n}`); } catch { /* the record is a courtesy */ } } });
 // Capabilities: the on/off switch and per-agent grants over skills and connections (also the gate skills.mjs checks).
 const capabilities = createCapabilities({ mcp, tools: () => tools, userName, log: (kind, data) => logLine(kind, data), approve: async (q, o) => isYes(await ask({ placeholder: q, choices: ['Install', "Don't install"] }, o?.signal)) });
 tools.push(...createCapabilityTools({ caps: capabilities, z }));
@@ -2699,6 +2701,7 @@ tools.push(...createIntegrationTools({
   onStage: (label) => { if (label) istate('toolStart', 'connect-stage', label); else istate('toolEnd', 'connect-stage'); },
   onAdded: (n, e) => capabilities.recordInstalled([{ kind: 'connection', name: n, fingerprint: fingerprintOf(e) }]),
 }));
+{const t=tools.find(t=>t.name==='play_music'),run=t?.execute;if(t)t.execute=(a,c)=>{appCallGuard(config.disabledApps,'spotify','play_music',a);return run(a,c);};}
 // "Send a test notification to my phone", or anything asked from the phone app: it goes to the iPhone, and the answer says whether it really did.
 {
   const t = tools.find((x) => x.name === 'notify'), mac = t?.execute;
@@ -3318,6 +3321,7 @@ async function sayOnCall(line, ctx, signal) {
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, textOnly = false, phone = null, suspect = false } = {}) {
+  if(image&&snapPrompt){note+=' Turn the marked screen area and the user’s words into a ready-to-use prompt. Show the prompt only; do not carry out the task in it.';snapPrompt=false;}
   // A text from the paired phone: no phrase route (it can't pair, unpair, switch the channel on or speak aloud), straight to the model, text only.
   if (phone) { queued++; running = running.then(() => phoneRun(text, phone)).catch((e) => console.error('phone prompt', e)).finally(() => { if (--queued === 0) maybeCompact(); }); return running; }
   if (!news && !note && !intro) text = fromHebrew(text); // his own quick commands work in Hebrew too
@@ -4223,7 +4227,7 @@ const pending = new Map();
 const voiceAsks = createVoiceAsks({ changed: () => { try { syncLiveMic(); } catch { /* the microphone is not there yet */ } } });
 let askQueued = null;
 const openAsks = new Map(); // yes/no questions on the Mac's screen right now: his paired iPhone shows them too, with the same buttons
-const chooseAsk = (id, value) => { const f = pending.get(id); if (!f) return false; ui({ kind: 'cancel_ask', id }); pending.delete(id); openAsks.delete(id); voiceAsks.drop(id); f(value); return true; }; // answered on the iPhone or in hand mode
+const chooseAsk = (id, value) => { const f = pending.get(id); if (!f) return false; ui({ kind: 'cancel_ask', id }); pending.delete(id); openAsks.delete(id); voiceAsks.drop(id); f(value);panel(); return true; }; // answered on the iPhone or in hand mode
 const asksNow = () => { for (const id of openAsks.keys()) if (!pending.has(id)) openAsks.delete(id); return [...openAsks.values()]; };
 // Inside a phone turn nothing is ever asked on the Mac and no yes is read from the phone: a yes/no question becomes a code texted to the paired phone (phone.mjs approve),
 // answered only by that exact question being granted once; a question that wants typed text (a key, a name) gets nothing (phonegate.mjs).
@@ -4237,17 +4241,17 @@ function showAsk(opts, signal) {
   // The setup guide has no buttons: its answer box takes a typed y.
   if (onboarding && opts.choices) opts = { ...opts, placeholder: `${opts.placeholder} Type y to allow.` };
   // A connection's tool that sends, deletes or pays always asks: it can be answered by saying yes or no out loud.
-  const byVoice = !!opts.always && !!opts.choices && !onboarding;
+  const byVoice = !!opts.always && !!opts.choices && !opts.buttonsOnly && !onboarding;
   if (byVoice) opts = { ...opts, placeholder: `${opts.placeholder} ${missionInfo ? (missionInfo.spokenAt ? 'You can also say "yes" to allow or "no" to cancel.' : `You can also say "allow ${missionInfo.cls ?? 'it'}" to allow, or use the buttons.`) : 'You can also say "yes" to allow or "no" to cancel.'}` };
   to({ kind: 'ask', id, ...opts, ...(byVoice ? { voice: true } : {}) }); // voice: it stays up while he talks
   if (byVoice && config.replies === 'voice' && !(missionInfo && !missionInfo.spokenAt)) speakLine('I need your okay before I do that. Say yes to allow it, or no to cancel.', 'concerned');
   return new Promise((resolve) => {
     pending.set(id, resolve);
-    if (typeof openAsks !== 'undefined' && !onboarding && Array.isArray(opts.choices)) { openAsks.set(id, { id, at: Date.now(), text: String(opts.placeholder ?? opts.prompt ?? 'Is that OK?').replace(/ You can also say .*$/, '').slice(0, 600), choices: opts.choices.map(String).slice(0, 4) }); mobile.wake(); if (handsOn) panel(); }
+    if (typeof openAsks !== 'undefined' && !onboarding && Array.isArray(opts.choices)) { openAsks.set(id, { id, at: Date.now(), text: String(opts.placeholder ?? opts.prompt ?? 'Is that OK?').replace(/ You can also say .*$/, '').slice(0, 600), choices: opts.choices.map(String).slice(0, 4),...(opts.review?{review:opts.review}:{}),...(opts.buttonsOnly?{buttonsOnly:true}:{}) }); mobile.wake(); panel(); }
     sinceAsk = '';
     voiceAsks.add(id, (v) => { to({ kind: 'cancel_ask', id }); pending.delete(id); resolve(v); }, byVoice, missionInfo);
     // Another route finished first (e.g. the OAuth callback server): close the input bubble.
-    signal?.addEventListener('abort', () => { pending.delete(id); voiceAsks.drop(id); to({ kind: 'cancel_ask', id }); resolve(null); }, { once: true });
+    signal?.addEventListener('abort', () => { pending.delete(id);openAsks.delete(id); voiceAsks.drop(id); to({ kind: 'cancel_ask', id }); resolve(null);panel(); }, { once: true });
   });
 }
 
@@ -4888,9 +4892,10 @@ async function saveDiagnostics() {
 // The right-click menu: the basics. Everything else (memory, model, settings, updates) is in the panel.
 // Grouped by what you'd open it for: asking first, then the panel and the update, then housekeeping at the bottom.
 function menu() {
+  try{ui({kind:'quick_actions',off:config.quickActionsOff??[]});}catch{}
   send({ type: 'menu', items: menuItems({
     look: lookName(), busy, loggingIn: loggingIn ? PROVIDER_LABELS[loggingIn] : null, model: getModel(config.model)?.name ?? null,
-    snap: SNAP_OK, keys: HOTKEYS_OK ? keys() : null, update, diagnosing, mac: process.platform === 'darwin', selfBuilt: (() => { try { return !!jarvisUpdate.view(); } catch { return false; } })(), // menu() can run before jarvisUpdate exists
+    workspace:true, snap: SNAP_OK, keys: HOTKEYS_OK ? keys() : null, update, diagnosing, mac: process.platform === 'darwin', selfBuilt: (() => { try { return !!jarvisUpdate.view(); } catch { return false; } })(), // menu() can run before jarvisUpdate exists
   }) });
   panel();
 }
@@ -4912,6 +4917,21 @@ function startJarvisUpdate() {
 // The panel that opens from the menu bar or tray icon: what's going on, memory and settings. It asks for the
 // state when it opens and gets it again after each change, at most once per tick, only while it's open.
 // The Chat tab's streamed reply refreshes the panel at most every 150 ms (the state holds the whole conversation).
+let panelMeter=false;
+const appConnectionChecks={};
+const QUICK_ACTIONS=[['point','Ask about an area'],['rewrite','Rewrite selected text'],['music','Control music'],['prompt','Create a prompt'],['reminder','Set a reminder'],['open','Open an app']];
+let afterPanelAction=null,snapPrompt=false;
+async function runQuickAction(id){
+ const musicAction=['previous','play','pause','next'].includes(id);
+ if((!musicAction&&!QUICK_ACTIONS.some(([key])=>key===id))||config.quickActionsOff?.includes(musicAction?'music':id))return panelNote('That quick action is off.',true);
+ if(panelOpen&&['point','prompt','rewrite'].includes(id)){afterPanelAction=id;send({type:'panel',msg:{kind:'close'}});return;}
+ if(id==='point'||id==='prompt')return areaSnap(id);
+ if(id==='rewrite'){const result=await helpers.said('Rewrite the selected text');if(result)say(String(result),'happy');return;}
+ if(id==='music'||musicAction){if(!config.allowActions)return panelNote('Actions are off.',true);const r=await toolRun('play_music',{action:musicAction?id:'now_playing'});if(panelOpen)panelNote(String(r));else say(String(r),'happy');return;}
+ if(id==='reminder'||id==='open'){openPanel('chat');send({type:'panel',msg:{kind:'compose',text:id==='reminder'?'Remind me to ':'Open '}});}
+}
+
+const panelWorkspace=createPanelWorkspace({dir:ROAMIES_DIR,knowledge,checkRead:p=>checkRead(p,HOME),secret:secretText,changed:()=>panel(),open:p=>new Promise((ok,no)=>execFile(MAC?'open':'xdg-open',[p],e=>e?no(e):ok()))});
 let chatTimer = null;
 const localChat=createLocalChat({messages:()=>session?.messages??[],changed:()=>panel()});
 const chatPush = () => { if (chatTimer) return; chatTimer = setTimeout(() => { chatTimer = null; panel(); }, 150); };
@@ -4920,25 +4940,44 @@ let panelOpen = false, panelQueued = false, panelAt = 0, chatWatch = false; // c
 function panel() {
   if (!panelOpen || panelQueued) return;
   panelQueued = true;
-  setImmediate(() => { panelQueued = false; if (panelOpen) { send({ type: 'panel', msg: { kind: 'state', state: { ...(standby.active?{standby:true,standbyWake:WAKE_OK?wakeName(config):null}:panelState()), tab: panelTab, mtab: panelMtab } } }); panelTab = null; panelMtab = null; } });
+  setImmediate(() => { panelQueued = false; if (panelOpen) { send({ type: 'panel', msg: { kind: 'state', state: { ...(standby.active?{standby:true,workspaceAppearance:{orbSize:config.workspaceOrbSize??'default'},standbyClap:config.standbyClap!==false,standbyWake:WAKE_OK?wakeName(config):null}:panelState()), tab: panelTab, mtab: panelMtab } } }); panelTab = null; panelMtab = null; } });
 }
 // Opens the panel on a page, and on the Memory page one of its tabs (the one-time tab rides on its next state).
 let panelTab = null, panelMtab = null;
 function openPanel(tab, mtab = null) { panelTab = tab; panelMtab = mtab; send({ type: 'panel_show' }); if (panelOpen) panel(); }
 const panelNote = (text, bad = false, p = null) => panelOpen && send({ type: 'panel', msg: { kind: 'note', text, bad, ...(p ? linked(p) : {}) } });
+async function panelConnection(m){
+    const app=APP_CATALOG.find(a=>a.id===m.app);
+    if(m.action==='toggle'){
+      const on=m.on===true; config.disabledApps={...(config.disabledApps??{}),[app.id]:!on};saveConfig();
+      const own=mcp.status().find(r=>[app.id,app.toolkit,app.name.toLowerCase().replaceAll(' ','-')].includes(r.name));
+      if(own)await mcp.setEnabled(own.name,on).catch(()=>panelNote('That connection could not be switched.',true));
+      panel();
+    }else if(m.action==='connect')void connectFromPanel(app.name);
+    else if(m.action==='check'){
+      const t=tools.find(t=>t.name==='connect_app');
+      try{const answer=String(await t.execute({app:app.name,status_only:true},{}));appConnectionChecks[app.id]={at:Date.now(),connected:new RegExp('^'+app.name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+' is connected').test(answer)||answer.includes('is connected and signed in.')};panelNote(answer.replace(/ Call connect_app.*$/s,''));}catch{delete appConnectionChecks[app.id];panelNote('I could not check '+app.name+' just now.',true);}panel();
+    }
+  }
 function panelState() {
   // The Model page's model is the user's default, never the one a heavy job is borrowing (that's hybrid.active).
   const mine = userDefault(config, routed, defaultPick), current = getModel(mine.model);
   const doing = activity.doing();
-  const today = usage.today();
+  const today = usage.today(),localDoing=safe(()=>goingOn().map(x=>x.label).join(' · '),'');
   return {
-    rise: riseAt && Date.now() - riseAt < 20_000 ? riseAt : null, standby: standby.active, standbyWake: WAKE_OK?wakeName(config):null, camera: camera.on, openLine: liveMicReady() ? { ...openLine.view(), headphones: config.openHeadphones === true } : null, transcribe: transcribe.on(), clipHistory: MAC ? config.clipHistory === true : null, contextAware: config.contextAwareness !== false, instinctAsk: config.instinctAddress ? config.instinctSkipApproval === false : null, cameraOnSpeak: config.cameraOnSpeak !== false, screenOnSpeak: config.screenOnSpeak !== false, screenShare: screenShareOn(), screenShareOk: onLiveModel(), coach: coach.on ? { goal: coach.goal, paused: coach.paused } : null, version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
+    rise: riseAt && Date.now() - riseAt < 20_000 ? riseAt : null, standby: standby.active, standbyClap:config.standbyClap!==false,standbyWake: WAKE_OK?wakeName(config):null, camera: camera.on, openLine: liveMicReady() ? { ...openLine.view(), headphones: config.openHeadphones === true } : null, transcribe: transcribe.on(), clipHistory: MAC ? config.clipHistory === true : null, contextAware: config.contextAwareness !== false, instinctAsk: config.instinctAddress ? config.instinctSkipApproval === false : null, cameraOnSpeak: config.cameraOnSpeak !== false, screenOnSpeak: config.screenOnSpeak !== false, screenShare: screenShareOn(), screenShareOk: onLiveModel(), coach: coach.on ? { goal: coach.goal, paused: coach.paused } : null, version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
     interaction: (() => { try { return interaction.get(); } catch { return null; } })(),
-    workspace: wsInfo(),
-    status: busy||quickTasks.busy ? { state: 'busy', text: quickTasks.activity?.label ?? doing ?? 'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
-    localWork:(()=>{try{return goingOn().map(x=>x.label).join(' · ')}catch{return ''}})(),
+    workspaceAppearance:{orbSize:config.workspaceOrbSize??'default',accent:config.workspaceAccent??'blue'},
+    asks:asksNow(),
+    quickActions:QUICK_ACTIONS.map(([id,title])=>({id,title,on:!config.quickActionsOff?.includes(id)})),
+    workspace: wsInfo(), workspaceData: panelWorkspace.view(),
+    workspaceHome: {...safe(()=>dashboard.view('home'),{}),...safe(()=>dashboard.view('content'),{})},
+    appConnections: connectionRows({rows:mcp.status(),disabled:config.disabledApps,checked:appConnectionChecks}),
+    doneToday: safe(()=>{const l=listItems();return [...l.today,...l.later].filter(i=>i.done&&!i.unread).map(i=>({id:i.id,text:i.text,at:i.doneAt??Date.now()}));},[]),
+    status: busy||quickTasks.busy||localDoing ? { state: 'busy', text: localDoing||quickTasks.activity?.label||doing||'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
+    localWork:localDoing,
     busy:busy||quickTasks.busy, canNew: !busy && !quickTasks.busy && !!session?.messages.length,
     ...(chatWatch ? { chat: { messages: localChat.view(chatMessages, quickTasks.busy&&session ? {user:turnWords,reply:''} : busy ? { user: turnWords || turnHeard || chatTyped, reply: lastReply } : null) } } : {}),
     // The type-to-ask shortcut, for the Ask button's tooltip (none on Wayland).
@@ -5350,6 +5389,9 @@ async function onMenu(id, via) {
     say('Fresh start. What are we doing?', 'happy');
   } else if (id.startsWith('forget:')) { await forgetFact(id.slice(7)); menu(); }
   else if (id === 'panel') send({ type: 'panel_show' });
+  else if(/^workspace:(chat|voice|notes|tasks|overview|workflows|files|appconnections|workspaceSettings)$/.test(id))openPanel(id.slice(10));
+  else if(id==='workspace:standby')void standbyDo(true);
+  else if(id==='workspace:pause')void enqueue('Pause goal mode');
   else if (id === 'jarvis_update_page') openPanel('about');
   else if (id === 'quit') { await keeper.closed(); send({ type: 'quit' }); }
   // The panel asks first in its own words, so this one doesn't ask again.
@@ -5612,6 +5654,7 @@ async function onMenu(id, via) {
   else if (id === 'remnotify') { config.remindersNotify = config.remindersNotify === false; saveConfig(); menu(); }
   else if (id === 'remaloud') { config.remindersAloud = config.remindersAloud !== true; saveConfig(); menu(); }
   else if (id === 'remtest') { testNoticeId = notices.post({ kind: 'test', ref: 'test', title: 'Jarvis', body: 'This is a test notification from Jarvis.', force: true }); if (!testNoticeId) say('I could not send a notification just now.', 'concerned'); }
+  else if(id==='standbyclap'){config.standbyClap=config.standbyClap===false;saveConfig();panel();}
   else if (id === 'wakeword' && WAKE_OK) { config.wakeWord = !config.wakeWord; saveConfig(); agentStale = true; voiceConfig(); menu(); }
   else if (id === 'wakename' && WAKE_OK) {
     const typed = await ask({ prompt: `Wake word: what should come after "Hey"? (now ${wakeName(config)}; leave empty for Roamies)`, placeholder: 'Jarvis' });
@@ -5632,9 +5675,9 @@ async function onMenu(id, via) {
 // ---------- area snap (⌃⌥A) ----------
 // The next question (typed in the bubble, or spoken with the talk keys) is sent with the picture.
 let snap = null;
-async function areaSnap() {
+async function areaSnap(mode='point') {
   if (!SNAP_OK || snapping) return;
-  snapping = true;
+  snapping = true;snapPrompt=mode==='prompt';
   const file = path.join(os.tmpdir(), `sidekick-area-${Date.now()}.png`);
   try {
     const res = await hands('select', file);
@@ -5860,6 +5903,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
   else if (m.type === 'panel_ask') panelAsk(m);
+  else if(m.type==='panel_personalize'){if(['small','default','large'].includes(m.orbSize))config.workspaceOrbSize=m.orbSize;if(['blue','ice','teal','violet'].includes(m.accent))config.workspaceAccent=m.accent;saveConfig();panel();}
+  else if(m.type==='panel_approval'){const a=openAsks.get(m.id);if(a&&Number.isInteger(m.choice)&&m.choice>=0&&m.choice<a.choices.length)chooseAsk(m.id,a.review?(m.choice===0?'yes':'no'):a.choices[m.choice]);}
+  else if(m.type==='quick_action')void runQuickAction(m.id).catch(()=>panelNote('That action did not finish.',true));
+  else if(m.type==='quick_action_toggle'&&QUICK_ACTIONS.some(([id])=>id===m.id)){config.quickActionsOff=(config.quickActionsOff??[]).filter(id=>id!==m.id);if(m.on!==true)config.quickActionsOff.push(m.id);saveConfig();menu();}
+  else if(m.type==='panel_meter_watch'){panelMeter=m.on===true;ui({kind:'panel_meter_watch',on:panelMeter});}
+  else if(m.type==='voice_meter'&&panelMeter&&Number.isFinite(m.v))send({type:'panel',msg:{kind:'voice_meter',v:Math.max(0,Math.min(1,m.v))}});
+  else if(m.type==='panel_workspace'){
+    const op=m.action==='save_note'?panelWorkspace.saveNote({id:m.id,text:m.text}):m.action==='open_file'?panelWorkspace.openFile(m.id):m.action==='refresh'?panelWorkspace.refresh():Promise.reject(Error('Unknown workspace action.'));
+    void op.then(id=>{if(m.action==='save_note')send({type:'panel',msg:{kind:'note_saved',id}});}).catch(e=>panelNote(String(e.message).slice(0,180),true));
+  }
   else if (m.type === 'panel_preview_data' && /^[a-f0-9]{8}$/.test(m.ref) && Number.isSafeInteger(m.id) && ['load','save'].includes(m.action)) {
     void helpers?.builder.panelAction(m.ref,m.action,m.value).then(value=>send({type:'panel',msg:{kind:'builder_data',ref:m.ref,id:m.id,value}})).catch(e=>send({type:'panel',msg:{kind:'builder_data',ref:m.ref,id:m.id,error:String(e.message).slice(0,180)}}));
   }
@@ -5892,9 +5945,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   }
   else if (m.type === 'camera_frame') camera.frame(m.data);
   else if (m.type === 'coach_stop') coach.stop('button');
-  else if (m.type === 'panel_open') { if (recall?.available() && !recall.view().screen.asked && !recall.askedHim) { recall.askedHim = true; setTimeout(() => panelNote('New: I can remember what was on your screen, so you can ask about it later. Open Recall to turn it on.'), 1200).unref?.(); } panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
+  else if(m.type==='panel_connection'&&APP_CATALOG.some(a=>a.id===m.app))void panelConnection(m).catch(()=>panelNote('That connection action did not finish.',true));
+  else if (m.type === 'panel_open') { if (recall?.available() && !recall.view().screen.asked && !recall.askedHim) { recall.askedHim = true; setTimeout(() => panelNote('New: I can remember what was on your screen, so you can ask about it later. Open Recall to turn it on.'), 1200).unref?.(); } panelOpen = true; void panelWorkspace.refresh().catch(()=>{}); void dashboard.want('home').catch(()=>{}); void dashboard.want('content').catch(()=>{}); panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
-  else if (m.type === 'panel_closed') { panelOpen = false; chatWatch = false; wakeView = false;if(standby.active){standby.off('closed');send({type:'panel_standby',on:false});} if (handsOn) handMode(false); logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
+  else if (m.type === 'panel_closed') { panelOpen = false; chatWatch = false;panelMeter=false;ui({kind:'panel_meter_watch',on:false});wakeView = false;if(afterPanelAction){const action=afterPanelAction;afterPanelAction=null;void runQuickAction(action).catch(()=>say('That action did not finish.','concerned'));}if(standby.active){standby.off('closed');send({type:'panel_standby',on:false});} if (handsOn) handMode(false); logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
     const id = typeof m.kind === 'string' ? m.kind : m.provider;
     const label = PROVIDER_LABELS[m.provider] ?? m.provider;
@@ -6177,7 +6231,7 @@ var business=MAC?createBusiness({
   offline:()=>atelier?.offline,
   confirm:async(q,signal)=>{
     signal?.throwIfAborted();
-    const answer=await ask({placeholder:q,choices:['Yes','No'],always:true},signal);
+    const answer=await ask({placeholder:q,choices:['Yes','No'],always:true,...(/^Send this exact email/.test(q)?{buttonsOnly:true,review:{kind:'email',title:'Review email',fields:[{label:'Draft',text:q}]}}:{})},signal);
     signal?.throwIfAborted();
     return answer===true||(typeof answer==='string'&&isYes(answer));
   },

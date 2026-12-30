@@ -181,3 +181,11 @@ test('a declined guide can use a local text model; cancellation never falls thro
   const c=new AbortController();c.abort();await assert.rejects(local('guide','task',c.signal));assert.equal(calls,1);
   await assert.rejects(local('screen','image',new AbortController().signal));assert.equal(calls,1);
 });
+
+test('a stuck guide planner is aborted before trying its local fallback',async()=>{
+ const {guideFallback}=await import('../liveguide.mjs');let aborted=false;
+ const keep=setTimeout(()=>{},100);
+ try{const run=guideFallback((mode,value,signal)=>new Promise((ok,no)=>signal.addEventListener('abort',()=>{aborted=true;no(signal.reason);},{once:true})),async()=>JSON.stringify({steps:[{action:'Check the visible window'}]}),{planMs:10});
+ const result=await run('guide','goal',new AbortController().signal);assert.equal(aborted,true);assert.equal(result.steps.length,1);
+ }finally{clearTimeout(keep);}
+});

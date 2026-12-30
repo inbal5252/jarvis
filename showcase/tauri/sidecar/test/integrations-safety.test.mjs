@@ -78,9 +78,9 @@ const mcp = {
   tool: async (s, n) => { if (!SERVERS[s]?.includes(n)) throw new Error('no tool'); return fakeTool(n); },
   tools: async () => [], importable: () => ({}),
 };
-const asked = [];
+const asked = [],askedOptions=[];
 let answers = [];
-const ask = async (o) => { asked.push(o.placeholder); return answers.shift() ?? null; };
+const ask = async (o) => { asked.push(o.placeholder);askedOptions.push(o); return answers.shift() ?? null; };
 const T = Object.fromEntries(createMcpTools({ mcp, ask, isYes, skipAllow: () => true, trusted: () => true, userName: 'Inbal', checkCall: checkMcpCall }).map((t) => [t.name, t]));
 const use = (server, tool, args = {}) => T.use_connection.execute({ server, tool, args: JSON.stringify(args) });
 
@@ -90,9 +90,10 @@ await use('gmail', 'search_threads', { query: 'is:unread' });
 await use('google-calendar', 'list_events', {});
 await use('spotify', 'start_playback', {});
 await use('gmail', 'create_draft', { to: 'a@b.c' });
-await use('google-calendar', 'create_event', { summary: 'Solo' });
 await use('spotify', 'create_playlist', { name: 'Run' });
-assert.equal(asked.length, 0, 'no question for reads, drafts, solo events, playback and new playlists');
+assert.equal(asked.length, 0, 'no question for reads, drafts, playback and new playlists');
+// Calendar creation now always waits for a review button, including solo events on trusted connections.
+answers=['yes'];await use('google-calendar','create_event',{summary:'Solo'});assert.equal(asked.length,1);assert.equal(askedOptions.at(-1).buttonsOnly,true);assert.equal(askedOptions.at(-1).review.kind,'calendar');
 
 // Send, invite, delete ask even on an always-allowed connection, and "no" stops the call.
 for (const [server, tool, args] of [['gmail', 'send_message', { to: 'a@b.c' }], ['gmail', 'reply', {}], ['gmail', 'forward', {}], ['google-calendar', 'create_event', { attendees: ['a@b.c'] }], ['google-calendar', 'delete_event', {}], ['gmail', 'trash_thread', {}], ['spotify', 'delete_playlist', {}]]) {

@@ -18,11 +18,11 @@ export async function observe(local, source, image, signal) {
   const lines=data.lines.filter(l=>!secret.test(l.text)&&l.text.length<80).slice(0,65);
   return {lines,tags:data.tags??[]};
 }
-export function guideFallback(local, fallback) {
+export function guideFallback(local, fallback, {planMs=5000,fallbackMs=8000}={}) {
   return async (mode,value,signal) => {
-    try {return await local(mode,value,signal);} catch(error) {
+    try {return await local(mode,value,mode==='guide'?AbortSignal.any([signal??new AbortController().signal,AbortSignal.timeout(planMs)]):signal);} catch(error) {
       if(mode!=='guide'||signal?.aborted)throw error;
-      const text=await fallback('Return JSON only: {"steps":[{"action":"short instruction","target":"exact visible control label","evidence":"visible result"}]}. Use at most 5 steps. '+value,AbortSignal.any([signal??new AbortController().signal,AbortSignal.timeout(8000)]));
+      const text=await fallback('Return JSON only: {"steps":[{"action":"short instruction","target":"exact visible control label","evidence":"visible result"}]}. Use at most 5 steps. '+value,AbortSignal.any([signal??new AbortController().signal,AbortSignal.timeout(fallbackMs)]));
       const result=jsonIn(text);
       if(!Array.isArray(result?.steps)||!result.steps.length)throw error;
       return result;
@@ -97,7 +97,7 @@ export function createLiveGuide(d) {
       if (s!==active) return '';
       s.steps=plan.steps;
       const hit=evidence(view,s.steps[0]);
-      s.hint=hit.seen?hit.say:'';
+      s.hint=hit.say;
       d.changed();
       return line()+(s.hint?' '+s.hint:'')+' Say “next”, “check it” or “stop guide”.';
     } catch(e) {

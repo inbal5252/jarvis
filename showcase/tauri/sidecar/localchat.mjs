@@ -11,8 +11,7 @@ export function createLocalChat({changed, messages}) {
     const result=run(t);
     if(!result)return false;
     push('user',t);
-    const pending=setTimeout(()=>push('assistant','Working on this Mac…'),1000);
-    void Promise.resolve(result).then(line=>push('assistant',line),()=>push('assistant','I couldn’t complete this locally.')).finally(()=>clearTimeout(pending));
+    void Promise.resolve(result).then(line=>push('assistant',line),()=>push('assistant','I couldn’t complete this locally.'));
     return true;
   }
   return {

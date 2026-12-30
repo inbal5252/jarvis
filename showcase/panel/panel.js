@@ -478,7 +478,7 @@
   function updateChat() {
     const sig = JSON.stringify([state.name, state.chat?.messages ?? null]), list = $('chat-list');
     if (sig !== chatSig) { chatSig = sig; list.replaceChildren(...chatRows()); list.scrollTop = list.scrollHeight; $('chat-ideas').hidden = (state.chat?.messages?.length ?? 0) > 3; }
-    chatControls();
+    chatControls(); workspaceUi?.chrome(tab);const listen=$('workspace-listening');if(listen)listen.textContent=state.openLine?.on?'Listening':state.localWork||state.status?.text||'Ready when you are';
   }
   // One line to start with, taller as he writes (max-height stops it, then it scrolls).
   function growChat() { if (!chatInput) return; chatInput.style.height = 'auto'; if (chatInput.value && chatInput.scrollHeight) chatInput.style.height = `${chatInput.scrollHeight}px`; }
@@ -495,9 +495,10 @@
     chatInput.setAttribute('aria-label', `Message ${state.name}`);
     chatSig = JSON.stringify([state.name, state.chat?.messages ?? null]);
     const list = el('ol', { id: 'chat-list', className: 'chat-list', role: 'log', tabIndex: 0, 'aria-label': `Conversation with ${state.name}` }, ...chatRows());
-    const page = el('div', { className: 'chat' }, list, chatIdeas(),
+    const page = el('div', { className: 'chat' }, ...(window.PanelWorkspace?[el('div',{className:'workspace-chat-lead'},el('div',{className:'workspace-orb','aria-hidden':'true'}),el('div',{},el('h2',{textContent:(new Date().getHours()<12?'Good morning':new Date().getHours()<18?'Good afternoon':'Good evening')+', sir'}),el('p',{id:'workspace-listening',textContent:state.openLine?.on?'Listening':'Ready when you are'})))]:[]),list, chatIdeas(),
       el('p', { id: 'chat-busy', className: 'chat-busy', role: 'status', hidden: !(state.busy||state.localWork), textContent: state.localWork||`${state.name} is working…` }),
       el('form', { className: 'chat-box', on: { submit: submitChat } }, chatInput,
+        ...(window.PanelWorkspace?[el('button',{type:'button',className:'px btn ghost','aria-label':'Talk to Jarvis',on:{click:()=>act('openline')}},icon('mic'))]:[]),
         el('button', { id: 'chat-stop', className: 'px btn ghost', type: 'button', hidden: !(state.busy||state.localWork), 'data-k': 'chat-stop', 'aria-label': `Stop ${state.name}`, title: `Stop ${state.name}`, on: { click: () => act('stop') } }, icon('stop')),
         el('button', { id: 'chat-send', className: 'px btn primary', type: 'submit', disabled: !!pending, 'data-k': 'chat-send', 'aria-label': 'Send message' }, icon('send'))));
     chatInput.placeholder = state.busy ? `Ask ${state.name} to switch tasks…` : `Message ${state.name}…`;
@@ -1534,12 +1535,22 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, chat: chatPage, memory, abilities: abilitiesPage, activity: activityPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
+  const workspaceUi=window.PanelWorkspace?.({el,icon,send,act,show,get:()=>state,
+    voiceSettings:()=>[speakingPage(),listeningPage()].flat(),settings:generalPage,
+    fill:t=>{if(!chatInput)chatPage();chatInput.value=t;growChat();chatInput.focus();},
+    legacy:{render,card:taskCard,areas:()=>dashUi?.areas()??[]}})??null;
+  if(workspaceUi)for(const name of Object.keys(workspaceUi.pages)){
+    const b=el('button',{id:'nav-'+name,type:'button','data-page':name,textContent:name});
+    document.querySelector('.nav').append(el('li',{},b));
+    document.querySelector('.body').append(el('section',{className:'pane',id:'pane-'+name,hidden:true,'aria-label':name}));
+  }
+  const PANES = { home, chat: chatPage, memory, abilities: abilitiesPage, activity: activityPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage, ...(workspaceUi?.pages??{}) };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
     const active = document.activeElement;
     head();
+    if(!focusKey&&tab==='notes'&&active?.id==='workspace-note')return;
     try { dashUi?.chrome($('frame'), tab); } catch (e) { console.error('dashboard header', e); }
     // The Chat tab updates in place: its input keeps focus, its draft and its caret.
     if (tab === 'chat' && !focusKey && !animate && $('chat-list') && !$('pane-chat').hidden) return updateChat();
@@ -1577,6 +1588,7 @@
       updateAfter(active.closest('.composer'), ...rest);
     } else pane.replaceChildren(...(paged ? [scroller, footer].filter(Boolean) : content));
     keepGone();
+    workspaceUi?.chrome(tab);
     fit();
     if (draft && ui.key) {
       const input = pane.querySelector(`#key-${CSS.escape(ui.key)}`);
@@ -1633,7 +1645,9 @@
     if (!Object.hasOwn(PANES, name)) name = name === 'settings' ? 'model' : 'home';
     const changed = name !== tab;
     if (!changed && !focus) return;
-    if (changed && (tab === 'chat' || name === 'chat')) send({ type: 'chat_watch', on: name === 'chat' }); // the sidecar sends the messages only while the tab is open
+    if (changed && (['chat','voice'].includes(tab) || ['chat','voice'].includes(name))) send({type:'chat_watch',on:['chat','voice'].includes(name)});
+    if(changed&&['notes','files','overview','appconnections'].includes(name))workspaceUi?.refresh(); // the sidecar sends the messages only while the tab is open
+    if(changed&&(tab==='voice'||name==='voice'))send({type:'panel_meter_watch',on:name==='voice'});
     tab = name; if (name === 'activity') { ui.task = null; send({ type: 'dash', do: 'history' }); }
     disarm(); ui.key = null; ui.rec = null;
     for (const t of TABS) {
@@ -1719,7 +1733,7 @@
     render(null, true);
   };
   window.__panelShut = () => {
-    window.Rise?.end(); if (window.HandMode?.on) window.HandMode.leave(false); // the camera never runs behind a closed window
+    send({type:'panel_meter_watch',on:false});window.Rise?.end(); if (window.HandMode?.on) window.HandMode.leave(false); // the camera never runs behind a closed window
     disarm(); ui.key = null; unarmQuit();
     body.classList.remove('opening');
     if (REDUCED.matches) { body.classList.add('shut'); return; }
@@ -1757,8 +1771,12 @@
       if (m.state.mtab === 'facts' || m.state.mtab === 'commits') ui.mtab = m.state.mtab;
       if (ui.arm && !document.querySelector(`[data-k="${CSS.escape(ui.arm)}"]`)) ui.arm = null;
       if(!state.standby){render(null, first);resumeAvatar();} if (!CARD) window.Rise?.state(state);
+      if(first&&workspaceUi&&!m.state.tab&&!CARD)show('chat',true);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }
+    else if(m.kind==='compose'){show('chat');chatInput.value=String(m.text??'');growChat();chatInput.focus();}
+    else if(m.kind==='voice_meter')workspaceUi?.meter(m.v);
+    else if (m.kind === 'note_saved') {workspaceUi?.saved(m.id);note('Note saved.');render('workspace-note');}
     else if (m.kind === 'builder_preview') showBuildPreview(m.preview);
     else if (m.kind === 'builder_data' && m.ref===buildRef) buildFrame?.contentWindow.postMessage({jarvis:1,i:m.id,v:m.value,no:m.error},'*');
     else if (m.kind === 'asked') asked(m.id, m.error);

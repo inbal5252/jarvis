@@ -179,3 +179,14 @@ const mk = (n, over = {}) => createKnowledge({ dir: dirOf(n), embed, now: () => 
   assert.equal((await k.list({ source: 'note' })).length, 1); await k.forget(id); go(); await new Promise((r) => setTimeout(r, 30)); assert.ok(!fs.existsSync(path.join(dirOf('slow'), 'embeddings.jsonl')) || !fs.readFileSync(path.join(dirOf('slow'), 'embeddings.jsonl'), 'utf8').includes(id));
 }
 console.log('knowledge ok');
+
+// A note typed in the local editor never sends its text for embeddings.
+{let called=0;const k=mk('local-note',{embed:async()=>{called++;return [[1]];}});
+const id=await k.remember({text:'Offline note',source:'note'},{localOnly:true});
+assert.equal(called,0);assert.equal((await k.list({source:'note'}))[0].id,id);}
+
+{const calls=[],k=mk('private-long-note',{embed:async texts=>{calls.push(...texts);return texts.map(()=>[1]);}});
+const text='A long private note. '.repeat(600);const id=await k.remember({text,source:'note'},{localOnly:true});
+assert.equal((await k.list({source:'note'}))[0].text,text.trim());await k.search('private',{mode:'semantic'});assert.ok(!calls.some(t=>t.includes('A long private note')));
+const limited=createKnowledge({dir:dirOf('full-edit'),maxBytes:200,embed:null});await limited.remember({id:'one',text:'Original',source:'note'},{localOnly:true});
+assert.equal((await limited.remember({id:'one',text:'x'.repeat(1000),source:'note'},{localOnly:true})).ok,false);assert.equal((await limited.list())[0].text,'Original');}

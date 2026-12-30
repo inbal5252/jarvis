@@ -97,7 +97,8 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
   const full = (more = 0, extra = 0) => (items().length + more > maxItems ? `My memory is full (${maxItems} items). Forget some things or index a smaller folder.` : sizeOf(itemsFile) + extra > maxBytes ? 'My memory file is too big to add more. Forget some things first.' : null);
   const scope = (ws) => (ws && ws !== 'everyday' ? String(ws) : null);
 
-  async function embedInto(list) { // best effort: stores embeddings for items that have none; one failure stops the attempt
+  async function embedInto(list) {
+    list=list.filter(r=>!r.localOnly); // best effort: stores embeddings for items that have none; one failure stops the attempt
     if (!embed || !list.length || sizeOf(vecsFile) >= maxBytes) return; // over the size cap: keyword search only
     try {
       for (let i = 0; i < list.length; i += EMBED_BATCH) {
@@ -113,7 +114,7 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
     append(itemsFile, rows);
     return rows;
   }
-  const row = ({ text, source, tags, id }, ws) => ({ id: id ?? `k${randomBytes(4).toString('hex')}`, text: String(text).trim().slice(0, TEXT_CAP), source: String(source ?? 'user'), ...(tags?.length ? { tags } : {}), ...(scope(ws) ? { ws: scope(ws) } : {}), at: now() });
+  const row = ({ text, source, tags, id }, ws, maxText=TEXT_CAP) => ({ id: id ?? `k${randomBytes(4).toString('hex')}`, text: String(text).trim().slice(0, maxText), source: String(source ?? 'user'), ...(tags?.length ? { tags } : {}), ...(scope(ws) ? { ws: scope(ws) } : {}), at: now() });
 
   function drop(ids) {
     const gone = new Set(ids);
@@ -128,13 +129,16 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
 
   return {
     /** Stores one thing the user asked to keep. Returns its id. `item.id` lets a caller reuse its own id (a saved fact's). */
-    async remember(item, { workspaceId } = {}) {
+    async remember(item, { workspaceId, localOnly = false } = {}) {
       if (!String(item?.text ?? '').trim()) throw new Error('There is nothing to remember in that.');
-      if (item.id) drop([item.id]);
-      const r0 = row(item, workspaceId), no = full(1, JSON.stringify(r0).length + 1);
+      const previous=item.id?items().find(r=>r.id===item.id):null;
+      const r0={...row(item,workspaceId,localOnly&&item.source==='note'?32000:TEXT_CAP),...(localOnly?{localOnly:true}:{})};
+      const no=full(previous?0:1,JSON.stringify(r0).length+1-(previous?JSON.stringify(previous).length+1:0));
       if (no) return { ok: false, reason: no };
+      if (item.id) drop([item.id]);
       const [r] = add([r0]);
       // He gets his "Noted" at once: what the search by meaning needs comes from the internet, and a slow line (six seconds, once twenty) is no reason to keep him waiting.
+      if (localOnly) return r.id;
       let t; await Promise.race([embedInto([r]), new Promise((res) => { t = setTimeout(res, 200); })]); clearTimeout(t);
       return r.id;
     },
@@ -154,12 +158,12 @@ export function createKnowledge({ dir, embed = null, now = Date.now, home = os.h
         const hits = pool.map((r) => [r, keywordScore(q, `${r.text} ${r.source} ${(r.tags ?? []).join(' ')}`)]).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1] || b[0].at - a[0].at).slice(0, limit).map(([r, s]) => hit(r, s));
         return tagged(hits, 'keyword', note);
       };
-      if (mode === 'keyword') return byKeyword();
+      if (mode === 'keyword'||(pool.length&&pool.every(r=>r.localOnly))) return byKeyword();
       if (!embed) return byKeyword(mode === 'semantic' ? FALLBACK_NOTE : undefined);
       if (mode === 'auto') { const quick = byKeyword(); if (quick.length) return quick; } // a word match answers at once; search by meaning only when nothing matches
       try {
         let v = vecs();
-        const missing = pool.filter((r) => !v.has(r.id)).slice(0, LAZY_EMBED_CAP);
+        const missing = pool.filter((r) => !r.localOnly&&!v.has(r.id)).slice(0, LAZY_EMBED_CAP);
         if (missing.length) {
           const got = await embed(missing.map((r) => r.text));
           ensure(); append(vecsFile, missing.map((r, i) => ({ id: r.id, v: got[i] })));

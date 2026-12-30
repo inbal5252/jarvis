@@ -104,7 +104,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   assert.match(side, /function liveHeardHook\(heard, early = false\) \{[\s\S]*?if \(!early && missions\.awaitingApproval\(\)\) voiceAsks\.answer\(h\);/, 'a mission is answered only after the turn');
   assert.match(side, /if \(liveOut && !liveLocalDone\) liveHeardHook\(heardLive\);/, 'and only from the Live model\'s own heard text');
   assert.match(side, /m\.type === 'voice' && m\.text\?\.trim\(\)\) \{[\s\S]*?if \(!m\.area && voiceAsks\.answer\(m\.text\)\) \{ logLine\('asked_answer', \{ by: 'voice' \}\); return; \}[^\n]*\n[^\n]*voiceAsks\.dismiss\(\);[^\n]*\n\s*onSpoken/, 'inside the voice handler, before the text becomes a request');
-  assert.match(side, /const byVoice = !!opts\.always && !!opts\.choices && !onboarding;/, 'only always-ask prompts are voiceable');
+  assert.match(side, /const byVoice = !!opts\.always && !!opts\.choices && !opts\.buttonsOnly && !onboarding;/, 'only always-ask prompts are voiceable');
   assert.match(side, /Say yes to allow it, or no to cancel/, 'the spoken line says how to approve');
   assert.match(side, /migrateSafetyDefaults\(saved\)/, 'loadConfig migrates the saved settings');
 }
