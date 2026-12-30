@@ -37,7 +37,7 @@ export function createTaskNarration({ speak, emit, signal, allowed = () => true,
   return {
     tick, stop,
     reset() { cancel(); active.clear(); completed.length=0; previous=''; activitySaid=''; last=now(); },
-    start(id, label) { if (closed) return; if (!active.size) { last = now(); previous=''; completed.length=0; } active.set(id, { label, at: now() }); },
+    start(id, label) { if (closed) return; if (active.get(id)?.label !== label) cancel(); if (!active.size) { last = now(); previous=''; completed.length=0; } active.set(id, { label, at: now() }); },
     end(id, failed) { const task = active.get(id); if (!task) return; active.delete(id); completed.push({ activity: task.label, returned: failed ? 'failed' : 'success' }); cancel(); },
     output() { last = now(); cancel(); },
   };

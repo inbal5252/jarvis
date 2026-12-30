@@ -55,3 +55,10 @@ console.log('conversation tests passed');
   rows=[{id:'builder',label:'Checking the preview'}];assert.equal(context.current(),false);
   assert.match(source,/allowed: \(\) => currentActivities\(\)/);
 }
+
+{
+  let resolve,signal;const f=fixture((_,s)=>(signal=s,new Promise(r=>resolve=r)));
+  f.n.start('builder','Drafting');f.time(7000);const pending=f.n.tick();
+  f.n.start('builder','Checking the preview');resolve(reply);await pending;
+  assert.equal(signal.aborted,true);assert.equal(f.events.length,0,'a stage change cancels commentary about the old stage');f.n.stop();
+}
