@@ -489,7 +489,7 @@ const liveOpts = {
     } finally { s.close(); }
   },
   canReuseShot: () => canReuseShotNow(),
-  getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data),
+  getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], backupKey: async () => (config.geminiBackupSaved ? await geminiBackupKey().catch(() => null) : null), log: (kind, data) => logLine(kind, data),
   // One picture a second is the most Live takes: with the camera and the screen both on they take turns. Never a private window.
   frames: { eyes: () => phoneEyes.on(), on: () => !standbyQuiet && (phoneEyes.on() || camera.on || screenShareOn()), frame: ((macFrame) => async () => (phoneEyes.on() ? phoneEyes.latest() : macFrame()))(takeTurns([
     { on: () => camera.on, frame: async () => { const i = await camera.sample(); return i ? { mimeType: i.mediaType, data: i.data } : null; } },
@@ -3215,7 +3215,9 @@ async function* finishRun({ prompt: ask, again, system: extra, words, signal, sl
   }
   const mine = keep.agent, failed = (e) => { if (!signal?.aborted) {
     // Full for this minute: only this key of it rests, so a second Gemini key takes over at once. A server that stumbled rests a minute, not ten.
-    const full = /rate_limit/.test(String(e?.message)) || limitFrom(e)?.kind === 'limit' && !e?.hop; if (full) limits.mark(mine.spec, (!e?.hop && limitFrom(e)?.until) || Date.now() + 65_000, 'limit');
+    // A Gemini model that refused with a provider error is marked on this key's lane only (30 Dec: Flash Lite was skipped on both
+    // keys for ten minutes): with a second key saved the model goes on there, instead of the job waiting on the next model.
+    const full = /rate_limit/.test(String(e?.message)) || limitFrom(e)?.kind === 'limit' && !e?.hop || (!!e?.hop && /provider_error/.test(String(e?.message)) && /^gemini:/.test(mine.spec)); if (full) limits.mark(mine.spec, (!e?.hop && limitFrom(e)?.until) || Date.now() + 65_000, 'limit');
     else finishSkip.set(mine.spec, Date.now() - (e?.hop && !/no answer/.test(e.message) ? SKIP_MS - 60_000 : 0)); if (e?.hop && /no answer/.test(e.message) && laneOf(mine.spec)) { slowLane.set(laneOf(mine.spec), Date.now()); logLine('slow_lane', { lane: laneOf(mine.spec) }); } const until = restUntil(mine.spec, e); if (until) finishSkip.set(mine.spec, until - SKIP_MS); } keep.agent = null; };
   // He is waiting: a model that is full, down or silent is left for the next one at once, instead of the library's ten quiet tries.
   try { for await (const e of noWaiting(agentEvents(mine.chat.prompt(ask)), { model: mine.model, may: () => moreWorkers(mine.spec), stop: () => mine.hop.abort(), firstMs: mine.firstMs, patient: !!slot })) { if (e.type === 'error') failed(e.error); yield e; } }

@@ -20,6 +20,7 @@
 //   detection decides when the owner has finished. turn(null, { audio: true }) then waits for the answer.
 
 import { TurnGuard } from './turnguard.mjs';
+import { liveDraw } from './draw.mjs';
 import { setTurnWords } from './turnctx.mjs';
 import { createTaskNarration } from './conversation.mjs';
 import { stockRefusal, pendingStockOpening } from './refusal.mjs';
@@ -84,6 +85,7 @@ const FRAME_SETTLE_MS = 400; // Live takes in video at about one frame a second:
 const STALE_END_MS = 600; // an empty turnComplete this soon after the send is a leftover of the previous turn (first audio takes ~0.4 s)
 
 /** An error the user can be shown as it is (`live: true`); the key never appears in it. */
+const KEY_REST_MS = 60 * 60_000; // how long Live stays on the second key after the main one hit its limit
 function liveError(message, extra = {}) { return Object.assign(new Error(message), { live: true, ...extra }); }
 
 /** Close codes and reasons → one short, clear line (the reason is only matched, never shown, so a key can't leak). */
@@ -281,9 +283,10 @@ export class GeminiLive {
    * textMode: how a turn's text goes in: 'clientContent' (turns + turnComplete, default) or 'realtimeInput' (not meant for
    * manualActivity: with automatic detection off a realtimeInput text is not inside an activity, so it may never be answered).
    */
-  constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
+  constructor({ getKey, backupKey = async () => null, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
     endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', langs = null, tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
     modelPrefix = 'models/', connectMs = CONNECT_MS, connectBudgetMs = connectMs + 3000, probe = null, canReuseShot = null, silenceMs = SILENCE_MS, toolSilenceMs = TOOL_SILENCE_MS, firstResponseMs = FIRST_RESPONSE_MS, idleMs = IDLE_MS, staleEndMs = STALE_END_MS, manualActivity = true, takeNote = null, lookMs = LOOK_MS, frameSettleMs = FRAME_SETTLE_MS, clock = Date.now, counters = { takeNo: 0, turnNo: 0 }, narrate = null, canNarrate = () => true }) {
+    this.backupKey = backupKey; this.lane = 'main'; this.mainRestUntil = 0;
     Object.assign(this, { langs, tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, connectBudgetMs, probe, canReuseShot, silenceMs, toolSilenceMs, firstResponseMs, idleMs, staleEndMs, manualActivity, takeNote, lookMs, frameSettleMs, clock, counters });
     Object.assign(this, { narrate, canNarrate });
     this.takeOpen = false; this.takeStampN = 0; this.failedTyped = []; this.carry = ''; // failedTyped: [{ k, at }]
@@ -436,7 +439,11 @@ export class GeminiLive {
     this.closeSocket(); this.goAway = false; this.act = false; this.setUp = false;
     // A handle works for some minutes after the last use (it worked up to 7 in the log, and never after 9 to 226): older, it is not tried, which saves a second on his first words.
     if (this.handle && Date.now() - Math.max(this.handleAt ?? 0, this.sentAt ?? 0) > HANDLE_MS) this.handle = null;
-    this.key = await this.getKey();
+    // The main key at its limit (a 429 on Live): the second key for an hour, then the main one is tried again.
+    const second = Date.now() < this.mainRestUntil ? await Promise.resolve(this.backupKey()).catch(() => null) : null;
+    const lane = second ? 'backup' : 'main';
+    if (lane !== this.lane) { this.handle = null; this.lane = lane; this.log('live_key', { lane }); } // a resume handle belongs to the other key
+    this.key = second ?? await this.getKey();
     if (!this.key) throw liveError('Add a Gemini API key on the Model page to use Gemini Live.', { kind: 'key' });
     if (!retried && this.probe && (await Promise.resolve(this.probe()).catch(() => true)) === false) throw liveError("There is no internet connection, so I can't reach Gemini Live.", { kind: 'offline' });
     try {
@@ -680,6 +687,7 @@ export class GeminiLive {
         if (tguard) tguard.update(words); else tguard = new TurnGuard(words); setTurnWords(words);
         const scope = bad || stale ? null : tguard.check(c);
         if (scope) { entry.blocked = true; self.log('live_guard', { kind: 'scope', name: c.name }); }
+        if (c.name === 'draw' && c.args) c.args = liveDraw(c.args); // stray x, y and named buttons, before the screenshot check
         const openKey = c.name === 'open' ? String(c.args?.target ?? '').trim() : null;
         const repeatedOpen = openKey && openedOnce.has(openKey);
         if (openKey) openedOnce.add(openKey);
@@ -990,6 +998,13 @@ That attempt is over: do not reuse its text unless he says it again.` }; }
         if (diag.ended === 'abort') diag.ended = 'error';
         // A stale socket (the server closed it while idle, or asked us to go) fails before anything of this turn arrived:
         // reopen once and resend. Anything later is reported, so a half-spoken answer isn't repeated. Streamed speech can't be resent.
+        // The main key ran out: move to the second key (if one is saved). A typed request is sent again on it at once;
+        // speech already streamed can't be, so he is told to say it again.
+        if (e.kind === 'limit' && this.lane === 'main' && !signal?.aborted && await Promise.resolve(this.backupKey()).catch(() => null)) {
+          this.mainRestUntil = Date.now() + KEY_REST_MS; this.closeSocket();
+          if (attempt === 0 && !audio && !got) { retry = true; continue; }
+          throw liveError("My first Gemini key ran out, so I've switched to your second key. Please say that again.", { kind: 'limit', got });
+        }
         if (attempt === 0 && !audio && !got && !signal?.aborted && (e.dropped || e.again || e.kind === 'empty' || (!e.live && !got))) { this.log('live_retry', { kind: e.kind ?? null }); this.closeSocket(); retry = true; continue; }
         if (e.kind !== 'unclear') this.closeSocket(); // not understood: the session is fine, he just says it again
         const msg = e.live ? e.message : "Couldn't reach Gemini Live. Check your internet and try again.";

@@ -479,6 +479,29 @@ export function namedControl(mark, say) {
   return names.length === 1 ? names[0] : null;
 }
 const NAMEABLE = new Set(['target', 'ring', 'point']);
+/** A Live model's draw call, tidied before it runs (30 Dec: "The AC button is right here" said three times before one
+ *  ring was drawn). x, y (w, h) put on the mark itself are its place, as if under at. A pixel guess for a control the
+ *  mark names becomes that control's name: no screenshot needed, and the real button instead of the guessed spot. */
+export function liveDraw(args) {
+  if (!args || !Array.isArray(args.beats)) return args;
+  const beats = args.beats.map((b) => {
+    if (!b || !Array.isArray(b.marks)) return b;
+    return { ...b, marks: b.marks.map((m) => {
+      if (!m || typeof m !== 'object') return m;
+      let o = m;
+      if (!o.at && Number.isFinite(o.x) && Number.isFinite(o.y)) {
+        const { x, y, w, h, ...rest } = o;
+        o = { ...rest, at: { x, y, ...(Number.isFinite(w) ? { w } : {}), ...(Number.isFinite(h) ? { h } : {}) } };
+      }
+      if (o.at && o.at.text == null && o.at.id == null && Number.isFinite(o.at.x) && NAMEABLE.has(o.kind)) {
+        const name = namedControl(o, b.say);
+        if (name) o = { ...o, at: { text: name } };
+      }
+      return o;
+    }) };
+  });
+  return { ...args, beats };
+}
 
 export async function resolveTargets(beats, look) {
   const out = [], missed = [];
