@@ -42,13 +42,13 @@
     Roamie.ink?.ptr(x, y);
     Roamie.askBar?.ptr(x, y);
     const h = Roamie.ptr(x, y, t);
-    setHot(((h&&!handsBusy)||Roamie.notchDismissHit?.(x,y))&&!Roamie.game);
+    setHot(((h&&!handsBusy)||!!Roamie.notchDismissHit?.(x,y))&&!Roamie.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas instead (below).
   let checkPointer = () => {
-    if (cursor && window.Roamie?.ptr) setHot(((Roamie.ptr(cursor[0],cursor[1])&&!handsBusy)||Roamie.notchDismissHit?.(cursor[0],cursor[1]))&&!Roamie.game);
+    if (cursor && window.Roamie?.ptr) setHot(((Roamie.ptr(cursor[0],cursor[1])&&!handsBusy)||!!Roamie.notchDismissHit?.(cursor[0],cursor[1]))&&!Roamie.game);
   };
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
