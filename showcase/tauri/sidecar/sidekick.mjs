@@ -6438,8 +6438,9 @@ if (!config.onboarded) send({ type: 'onboarding' });
 {
   const labels = { liveGuide:'Guiding you through the screen',localDesk:'Working on your local request',rewrite:'Rewriting your selection',builder:'Building your local preview', goalMode:'Working on your goal', model3d:'Creating a 3D model', video:'Rendering your video', atelier:'Working on the local workshop request', business:'Preparing the business request' };
   const tracked = new Map(), suppressed = new Set();
+  const currentActivities = () => { const current = new Map(goingOn().map(x => [x.id,x.label])); return tracked.size > 0 && [...tracked].every(([id,label]) => current.get(id) === label); };
   const n = createTaskNarration({
-    allowed: () => !standby.active && liveLines() && !atelier?.offline && !busy && !voiceBusy && !openLine.on && !pending.size && !missions.awaitingApproval() && (!mobile.calling() || phoneLine.busy),
+    allowed: () => currentActivities() && !standby.active && liveLines() && !atelier?.offline && !busy && !voiceBusy && !openLine.on && !pending.size && !missions.awaitingApproval() && (!mobile.calling() || phoneLine.busy),
     speak: (facts, signal) => liveOpts.narrate(facts, signal, { model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE }),
     log: logLine,
     emit: r => {
