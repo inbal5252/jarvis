@@ -220,3 +220,17 @@ test('direct local replies speak once and a separately reported result is not re
   const b=createBuilder(d);await b.run({op:'make',kind:'website',brief:'private test words'});await settle(()=>!b.busy);
   assert.equal(events.at(-1)[1].reason,'local_unavailable');assert.doesNotMatch(JSON.stringify(events),/private test words/);assert.match(d.messages.at(-1).body,/Apple Intelligence is unavailable/);
  });
+
+test('Guide uses compact local text plans and grounds unique short control labels',async()=>{
+ const {guideFallback,evidence}=await import('../liveguide.mjs');let called;
+ const run=guideFallback(async(mode,prompt)=>{called={mode,prompt};return {text:'```json\n{"steps":[{"action":"Press C","target":"C","evidence":"0"}]}\n```'};},()=>assert.fail('a valid local draft needs no fallback'));
+ const p=await run('guide','Clear Calculator',new AbortController().signal);
+ assert.equal(called.mode,'write');assert.equal(p.steps[0].target,'C');assert.match(called.prompt,/At most 3/);
+ const c={text:'C',x:.2,y:.4,w:.1,h:.1};assert.equal(evidence({lines:[c]},{part:'C'}).seen,true);
+ assert.equal(evidence({lines:[c,{...c,x:.5}]},{part:'C'}).seen,false,'ambiguous short labels are never guessed');
+});
+test('Guide timeouts name the actual failed stage in plain words and log no screen text',async()=>{
+ const logs=[],d={coach:createCoach({}),front:async()=>({app:'Calculator'}),isPrivate:()=>false,may:()=>true,capture:async()=>'frame',changed(){},log:(k,v)=>logs.push([k,v]),local:async m=>{if(m==='screen')return {lines:[],tags:[]};throw new DOMException('The operation was aborted due to timeout','TimeoutError');}};
+ const g=createLiveGuide(d);assert.match(await g.said('Live guide, clear Calculator'),/local guide planner took too long/);
+ assert.equal(g.active,false);assert.equal(logs.at(-1)[1].stage,'planning');assert.doesNotMatch(JSON.stringify(logs),/clear Calculator/);
+});

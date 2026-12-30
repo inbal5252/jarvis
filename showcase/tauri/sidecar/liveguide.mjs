@@ -8,8 +8,10 @@ const secret = /(?:\b\d[ -]?){6,}|@|https?:|(?:sk|ghp|AIza|xox)[-_\w]{10,}/i;
 const key = s=>String(s??'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 function match(lines, query) {
   const q=key(query);
-  if (q.length<3 || /^(none|unknown|empty|not applicable|n a|button|screen|menu)$/.test(q)) return null;
-  return lines.find(l=>key(l.text)===q) || lines.find(l=>(' '+key(l.text)+' ').includes(' '+q+' '));
+  if (!q || /^(none|unknown|empty|not applicable|n a|button|screen|menu)$/.test(q)) return null;
+  const exact=lines.filter(l=>key(l.text)===q);
+  if(q.length<3)return exact.length===1?exact[0]:null; // C, AC and OK are real controls; ambiguous short labels are not guessed.
+  return exact[0] || lines.find(l=>(' '+key(l.text)+' ').includes(' '+q+' '));
 }
 export async function observe(local, source, image, signal) {
   const data=await local(source,image,signal);
@@ -18,11 +20,21 @@ export async function observe(local, source, image, signal) {
   const lines=data.lines.filter(l=>!secret.test(l.text)&&l.text.length<80).slice(0,65);
   return {lines,tags:data.tags??[]};
 }
-export function guideFallback(local, fallback, {planMs=5000,fallbackMs=8000}={}) {
+export function guideFallback(local, fallback, {planMs=5000,fallbackMs=8000,log=()=>{}}={}) {
   return async (mode,value,signal) => {
-    try {return await local(mode,value,mode==='guide'?AbortSignal.any([signal??new AbortController().signal,AbortSignal.timeout(planMs)]):signal);} catch(error) {
+    const at=Date.now();
+    try {
+      if(mode!=='guide')return await local(mode,value,signal);
+      // The typed Apple GuidePlan schema forces 2–8 lengthy records and repeatedly exceeded its deadline.
+      // The same local Apple model can produce a compact checked JSON plan in its text mode, with no new helper/SDK.
+      const r=await local('write','Return JSON only: {"steps":[{"action":"short instruction","target":"exact visible label or empty","evidence":"new visible result or empty"}]}. At most 3 concise steps; each value under 10 words. No introduction. '+value,AbortSignal.any([signal??new AbortController().signal,AbortSignal.timeout(planMs)]));
+      const result=r?.steps?r:jsonIn(r?.text??'');
+      if(!Array.isArray(result?.steps)||!result.steps.length)throw Error('The local guide draft was incomplete.');
+      log('guide_planner',{engine:'apple_text',ms:Date.now()-at,ok:true});return result;
+    } catch(error) {
       if(mode!=='guide'||signal?.aborted)throw error;
-      const text=await fallback('Return JSON only: {"steps":[{"action":"short instruction","target":"exact visible control label","evidence":"visible result"}]}. Use at most 5 steps. '+value,AbortSignal.any([signal??new AbortController().signal,AbortSignal.timeout(fallbackMs)]));
+      log('guide_planner',{engine:'apple_text',ms:Date.now()-at,ok:false});
+      const text=await fallback('Return JSON only: {"steps":[{"action":"short instruction","target":"exact visible control label","evidence":"visible result"}]}. Use at most 3 concise steps. '+value,AbortSignal.any([signal??new AbortController().signal,AbortSignal.timeout(fallbackMs)]));
       const result=jsonIn(text);
       if(!Array.isArray(result?.steps)||!result.steps.length)throw error;
       return result;
@@ -91,18 +103,24 @@ export function createLiveGuide(d) {
       capture:()=>frame(s.ctl.signal,480),check:()=>check(s,true),
       closed:()=>{s.ctl.abort();if(active===s)active=null;d.changed();}
     });
+    let stage='capture';const began=Date.now();
     try {
-      const view=await observe(d.local,'screen',await frame(s.ctl.signal),s.ctl.signal);
+      const image=await frame(s.ctl.signal);stage='observation';
+      const view=await observe(d.local,'screen',image,s.ctl.signal);stage='planning';
       const plan=await planGuide(d.local,goal,view,s.ctl.signal);
       if (s!==active) return '';
       s.steps=plan.steps;
       const hit=evidence(view,s.steps[0]);
       s.hint=hit.say;
+      d.log?.('live_guide',{event:'ready',ms:Date.now()-began,steps:s.steps.length});
       d.changed();
       return line()+(s.hint?' '+s.hint:'')+' Say “next”, “check it” or “stop guide”.';
     } catch(e) {
       if (s!==active) return '';
+      const timedOut=e.name==='TimeoutError'||/time.?out|timed out/i.test(String(e.message));
+      d.log?.('live_guide',{event:'failed',stage,ms:Date.now()-began,reason:timedOut?'timeout':'unavailable'});
       d.coach.stop();
+      if(timedOut)return stage==='planning'?'The local guide planner took too long. Keep the task window visible and try Live Guide again.':'I couldn’t read that view in time. Keep the task window visible and try Live Guide again.';
       return e.message;
     }
   }
