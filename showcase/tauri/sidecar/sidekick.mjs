@@ -4778,16 +4778,44 @@ var selfTest = createSelfTest({
   front: () => frontFn(),
   files: async (dir) => { const full = path.join(HOME, dir); const names = await fs.readdir(full).catch(() => []); return (await Promise.all(names.map((n) => fs.stat(path.join(full, n)).then((st) => ({ name: n, mtimeMs: st.mtimeMs, size: st.size }), () => null)))).filter(Boolean); },
   config: () => config,
-  writeReport: async (text) => { const dir = path.join(HOME, 'Documents', 'Jarvis'); await fs.mkdir(dir, { recursive: true }); const f = path.join(dir, `Self-test ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.txt`); await fs.writeFile(f, text + '\n'); return f; },
+  writeReport: async (text) => { const dir = path.join(HOME, 'Documents', 'Jarvis'); await fs.mkdir(dir, { recursive: true }); const f = path.join(dir, `Self-test ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.txt`); await fs.writeFile(f, text + '\n'); await fs.writeFile(path.join(LOG_DIR, 'selftest-latest.txt'), text + '\n', { mode: 0o600 }).catch(() => {}); await fs.appendFile(path.join(LOG_DIR, 'selftest-history.txt'), text + '\n\n', { mode: 0o600 }).catch(() => {}); return f; },
   tell: (line) => tellBoth({ title: 'Self-test', body: line, quietly: true }),
   awake: (on) => { if (on && !awakeProc && MAC) { try { awakeProc = spawn('/usr/bin/caffeinate', ['-i', '-s'], { stdio: 'ignore' }); awakeProc.on('exit', () => { awakeProc = null; }); } catch { awakeProc = null; } } else if (!on && awakeProc) { try { awakeProc.kill(); } catch {} awakeProc = null; } },
   log: (k, v) => logLine(k, v), now: () => Date.now(),
 });
+// The night loop (30 Dec, Inbal: "find a better way"): at each slot Jarvis rebuilds himself from the code on this Mac, restarts,
+// and runs the self-test a minute after starting. Claude's scheduled check-ins read the report in between and fix what failed, so
+// the next slot tests the fixes. On for the night of 30 to 31 December; "test yourself every night" keeps it on, "stop testing at
+// night" ends it. The report is also kept beside the log as selftest-latest.txt.
+const NIGHT_SLOTS = ['01:00', '04:00'];
+const nightOn = (day) => (config.nightTestEvery === true) || (config.nightTestEvery !== false && day === '2026-12-31');
+function nightTick() {
+  try {
+    if (!MAC || !config.allowActions || busy || selfTest.running()) return;
+    const now = new Date(), day = now.toLocaleDateString('en-CA'), hm = now.toTimeString().slice(0, 5);
+    if (!nightOn(day)) return;
+    const slot = NIGHT_SLOTS.find((x) => hm >= x && hm < `${x.slice(0, 3)}${String(Number(x.slice(3)) + 20).padStart(2, '0')}`); if (!slot) return;
+    const key = `${day} ${slot}`; if ((config.nightTestDone ?? []).includes(key)) return;
+    config.nightTestDone = [...(config.nightTestDone ?? []), key].slice(-20); config.selfTestPending = key; saveConfig();
+    logLine('night_test', { slot: key, step: 'rebuild' });
+    if (!jarvisUpdate.start()) { logLine('night_test', { slot: key, step: 'rebuild_unavailable' }); config.selfTestPending = null; saveConfig(); void selfTest.runNow(`rebuild could not start (${jarvisUpdate.view()?.message || 'unknown'}), tested the build that was running`); }
+  } catch (e) { logLine('night_test', { error: String(e?.message ?? e).slice(0, 160) }); }
+}
+setInterval(nightTick, 60_000).unref?.();
+// Awake until 05:30 on a test night (plugged in only: caffeinate -s), so the 1 and 4 o'clock slots really happen.
+try {
+  if (MAC) { const now = new Date(), end = new Date(now); if (now.getHours() >= 6) end.setDate(end.getDate() + 1); end.setHours(5, 30, 0, 0);
+    if (nightOn(end.toLocaleDateString('en-CA')) && end - now < 12 * 3_600_000) { const c = spawn('/usr/bin/caffeinate', ['-i', '-s', '-t', String(Math.round((end - now) / 1000))], { stdio: 'ignore', detached: false }); c.on('error', () => {}); c.unref?.(); logLine('night_test', { awakeUntil: end.toISOString() }); } }
+} catch { /* never at start-up */ }
+// After the night rebuild restarted Jarvis: the self-test a minute later.
+setTimeout(() => { try { if (config.selfTestPending) { const k = config.selfTestPending; config.selfTestPending = null; saveConfig(); logLine('night_test', { slot: k, step: 'test' }); void selfTest.runNow(`night slot ${k}, after a rebuild`); } } catch { /* never at start-up */ } }, 75_000).unref?.();
 function selftestRoute(text, opts = {}) {
   try {
     if (!MAC) return false;
     const t = String(text ?? '').trim();
     if (SELFTEST_STOP.test(t)) { deliverLocal(t, selfTest.stop(), opts); return true; }
+    if (/^(?:please )?(?:test yourself|run the self[- ]?test) (?:every night|each night|nightly)[.!]?$/i.test(t)) { config.nightTestEvery = true; saveConfig(); deliverLocal(t, 'Every night at 1 and 4 I’ll rebuild myself, run the self-test and keep the report. Leave the Mac plugged in.', opts); return true; }
+    if (/^(?:please )?(?:stop|don'?t|no more) (?:testing (?:yourself )?(?:at night|every night|tonight)|night(?:ly)? tests?)[.!]?$/i.test(t)) { config.nightTestEvery = false; saveConfig(); deliverLocal(t, 'Understood, no more tests at night.', opts); return true; }
     const m = SELFTEST_START.exec(t); if (!m) return false;
     if (!config.allowActions) { deliverLocal(t, 'Actions are switched off on this Mac, so I can’t run the self-test.', opts); return true; }
     deliverLocal(t, selfTest.start(m[1] != null ? Number(m[1]) : null, m[2], m[3]), opts); return true;

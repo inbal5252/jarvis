@@ -42,8 +42,8 @@ export function createSelfTest(d) {
   SCALE = d.scale ?? 1;
   let ctl = null, events = [], timer = null, marked = 0;
   const observe = (kind, data) => { if (ctl) { events.push({ at: d.now(), kind, data }); if (events.length > 5000) events.shift(); } };
-  async function runAll() {
-    if (ctl) return; ctl = new AbortController(); const signal = ctl.signal, rows = [], t0 = d.now(); d.awake(true); d.log('selftest', { start: true });
+  async function runAll(why = '') {
+    if (ctl) return; ctl = new AbortController(); const signal = ctl.signal, rows = [], t0 = d.now(); d.awake(true); d.log('selftest', { start: true, why });
     const checks = selfChecks();
     try {
       for (const x of checks) {
@@ -70,7 +70,7 @@ export function createSelfTest(d) {
       }
     } finally {
       const pass = rows.filter((r) => r.ok).length;
-      const text = [`Jarvis self-test, ${new Date(t0).toLocaleString('en-GB')}`, `${pass} of ${rows.length} passed${signal.aborted ? ' (stopped early)' : ''}. ${Math.round((d.now() - t0) / 60000)} minutes.`, '',
+      const text = [`Jarvis self-test, ${new Date(t0).toLocaleString('en-GB')}${why ? ` (${why})` : ''}`, `${pass} of ${rows.length} passed${signal.aborted ? ' (stopped early)' : ''}. ${Math.round((d.now() - t0) / 60000)} minutes.`, '',
         ...rows.map((r) => `${r.ok ? 'PASS' : 'FAIL'}  ${r.title}  (${r.secs} s${r.firstMs != null ? `, first words ${r.firstMs} ms` : ''}${r.repeats ? `, ${r.repeats} repeated line${r.repeats === 1 ? '' : 's'} held back` : ''}${r.gaps ? `, ${r.gaps} sound gap${r.gaps === 1 ? '' : 's'}` : ''})${r.ok ? '' : `\n      ${r.why}`}`),
         '', 'Not checked here (needs you): sound by ear, calls and the iPhone, the camera preview by hand, hand mode, claps, teach-by-showing with your own mouse.'].join('\n');
       let file = null; try { file = await d.writeReport(text); } catch { /* the log still has each line */ }
@@ -90,6 +90,8 @@ export function createSelfTest(d) {
       d.awake(true); timer = setTimeout(() => { timer = null; void runAll(); }, at.getTime() - d.now());
       return `The self-test will start at ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. I’ll keep the Mac awake until then. Leave it plugged in, with Chrome signed in, and the report will be in Documents, Jarvis in the morning.`;
     },
+    /** Now, from the night loop (why goes in the report's first line). */
+    runNow(why) { return runAll(why); },
     stop() { if (timer) { clearTimeout(timer); timer = null; d.awake(false); return 'The self-test is cancelled.'; } if (ctl) { ctl.abort(); return 'Stopping the self-test after this check.'; } return 'No self-test is running.'; },
   };
 }
