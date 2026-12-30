@@ -146,7 +146,7 @@ test('Watch and act fires just once on an app transition or two confirmed observ
     capture:async()=>'frame',local:async()=>({lines:[{text}]}),tell:m=>heard.push(m.body)});
   await desk.said('Watch and act, when I open Calculator, tell me to check totals');
   await desk.tick();assert.deepEqual(heard,[]);
-  app='Calculator';await desk.tick();await desk.tick();assert.deepEqual(heard,['check totals']);
+  app='Calculator';await desk.tick();await desk.tick();assert.deepEqual(heard,['Time to check your totals.']); // said as a person would (30 Dec)
   await desk.said('Watch and act, when Ready appears, tell me to start');
   await desk.tick();text='Ready';await desk.tick();assert.equal(heard.length,1);
   await desk.tick();assert.equal(heard.length,2);assert.ok(!desk.watching);

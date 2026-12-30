@@ -10,20 +10,20 @@ for (const c of selfChecks()) assert.ok(!/\b(?:send|email|buy|order|delete|post)
 // A pretend Mac where everything works except the YouTube tab, which never closes.
 let st; const sent = [], files = new Map(); let report = null, told = null;
 const d = {
-  pollMs: 1, pauseMs: 1, scale: 0.001, now: () => Date.now(),
+  pollMs: 1, pauseMs: 1, scale: 0.001, now: (() => { let t = Date.now(); return () => (t += 1000); })(),
   send: async (t) => {
     sent.push(t); const ev = (k, v) => st.observe(k, v);
     if (/Circle the AC/.test(t)) ev('tool_done', { result: 'Drew p1 ring “All Clear”' });
     if (/Watch and act|Selfcheck$/.test(t)) setTimeout(() => ev('say_text', { text: 'Time to check your totals.' }), 5);
     if (/Go mode/.test(t)) ev('say_text', { text: 'Goal mode is on for 30 minutes.' });
-    if (/Second opinion/.test(t)) files.set('Documents/Jarvis', Date.now() + 1);
-    if (/3D model|rocket/.test(t)) files.set('Roamies/Models', Date.now() + 1);
-    if (/motion/.test(t)) files.set('Roamies/Videos', Date.now() + 1);
+    if (/Second opinion/.test(t)) files.set('Documents/Jarvis', { name: 'Second opinion.txt', mtimeMs: d.now(), size: 5000 });
+    if (/3D model|rocket/.test(t)) files.set('Roamies/Models', { name: 'Saturn.usdz', mtimeMs: d.now(), size: 50000 });
+    if (/motion/.test(t)) files.set('Roamies/Videos', { name: 'Look.mp4', mtimeMs: d.now(), size: 90000 });
     if (/stargazing/.test(t)) ev('big_job', { step: 'start' });
   },
   running: async () => true, quit: async () => {}, openApp: async () => {}, openUrl: async () => {},
   front: async () => ({ app: 'Google Chrome', title: 'Jarvis self-test delete me - Google Docs' }),
-  files: async (dir) => (files.has(dir) ? [{ name: 'x', mtimeMs: files.get(dir) }] : []),
+  files: async (dir) => (files.has(dir) ? [files.get(dir)] : []),
   config: () => ({ geminiBackupSaved: false }), writeReport: async (t) => { report = t; return '/tmp/r.txt'; }, tell: (l) => { told = l; }, log: () => {}, awake: () => {},
 };
 st = createSelfTest(d);

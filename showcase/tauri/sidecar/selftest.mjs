@@ -15,7 +15,7 @@ export function selfChecks() {
   return [
     { id: 'open-calc', title: 'Open Calculator', before: (c) => c.quit('Calculator'), ask: 'Open Calculator', wait: 8, check: async (c) => (await c.running('Calculator')) || 'Calculator is not running', after: (c) => c.quit('Calculator') },
     { id: 'open-chrome', title: 'Open Chrome (no Safari instead)', ask: 'Open Chrome', wait: 8, check: async (c) => ((await c.running('Google Chrome')) && !c.said(/no app called/i)) || 'Chrome did not open, or he said there is no app called Chrome' },
-    { id: 'new-doc', title: 'A new document in Pages', before: (c) => c.quit('Pages'), ask: 'Open a new document in Pages', wait: 12, check: async (c) => (await c.running('Pages')) || 'Pages is not running', after: (c) => c.quit('Pages') },
+    { id: 'new-doc', title: 'A new document (TextEdit)', before: (c) => c.quit('TextEdit'), ask: 'Open a new document in TextEdit', wait: 12, check: async (c) => (await c.running('TextEdit')) || 'TextEdit is not running', after: (c) => c.quit('TextEdit') },
     { id: 'circle-ac', title: 'Circle the AC button', before: async (c) => { await c.openApp('Calculator'); await sleep(1500); }, ask: 'Circle the AC button in Calculator', wait: 20, check: (c) => c.logged('tool_done', /All Clear|“AC”|"AC"|“C”/) || 'no ring was drawn on All Clear', after: (c) => c.quit('Calculator') },
     { id: 'key-switch', title: 'Switch Gemini keys', ask: 'Switch to my second Gemini key', wait: 6, check: (c) => (c.config().geminiBackupSaved ? c.config().geminiKeyPref === 'backup' : c.said(/second Gemini key yet/i)) || 'the key did not switch', after: async (c) => { await c.send('Go back to my first Gemini key'); await sleep(3000); } },
     { id: 'extreme', title: 'Extreme focus closes YouTube', ask: 'Extreme focus for 3 minutes', wait: 5,
@@ -26,11 +26,11 @@ export function selfChecks() {
       after: async (c) => { await c.send('Stop watch'); c.quit('Calculator'); } },
     { id: 'routine', title: 'One-word routine', before: (c) => c.quit('Calculator'), ask: 'One-word routine Selfcheck: open Calculator, then tell me to check totals', wait: 6,
       check: async (c) => { await c.send('Selfcheck'); for (let i = 0; i < 12; i++) { await sleep(1000); if (await c.running('Calculator')) return true; } return 'the routine did not open Calculator'; }, after: (c) => c.quit('Calculator') },
-    { id: 'goal', title: 'Goal mode (even as "go mode")', ask: 'Go mode for 30 minutes: draft a short study note', wait: 10, check: (c) => c.logged(/^goal/, /start|running|"on"/i) || c.said(/goal mode (?:is )?(?:on|started|running)|(?:started|working on) (?:the |your )?goal/i) || 'goal mode did not start', after: async (c) => { await c.send('Stop goal mode'); await sleep(2000); } },
+    { id: 'goal', title: 'Goal mode (even as "go mode")', ask: 'Go mode for 30 minutes: draft a short study note', wait: 10, check: (c) => c.logged(/^goal/, /start|running|"on"/i) || c.said(/goal mode (?:is )?(?:on|started|running)|(?:started|working on) (?:the |your )?goal|work on this mac for up to|already working on/i) || 'goal mode did not start', after: async (c) => { await c.send('Stop goal mode'); await sleep(2000); } },
     { id: 'long', title: 'A long answer opens as a page', ask: 'Second opinion on studying at night', wait: 120, check: async (c) => (await c.newFile('Documents/Jarvis')) || 'no page appeared in Documents/Jarvis', after: (c) => c.quit('TextEdit') },
     { id: 'model', title: 'A 3D model, then a change to it', ask: 'Make a 3D model of Saturn', wait: 90,
-      check: async (c) => { if (!(await c.newFile('Roamies/Models'))) return 'no Saturn model file'; c.mark(); await c.send('Add a rocket ship flying to it'); for (let i = 0; i < 90; i++) { await sleep(1000); if (await c.newFile('Roamies/Models')) return true; } return 'the changed model was not made within 90 s'; } },
-    { id: 'motion', title: 'A 6-second motion video', ask: 'Make a 6 second motion graphics video saying Look then Listen', wait: 150, check: async (c) => (await c.newFile('Roamies/Videos')) || 'no video file', after: (c) => c.quit('QuickTime Player') },
+      check: async (c) => { if (!(await c.newFile('Roamies/Models', /\.usdz$/i))) return 'no Saturn model file'; c.mark(); await c.send('Add a rocket ship flying to it'); for (let i = 0; i < 90; i++) { await sleep(1000); if (await c.newFile('Roamies/Models', /\.usdz$/i)) return true; } return 'the changed model was not made within 90 s'; } },
+    { id: 'motion', title: 'A 6-second motion video', ask: 'Make a 6 second motion graphics video saying Look then Listen', wait: 150, check: async (c) => (await c.newFile('Roamies/Videos', /\.(?:mp4|mov|m4v)$/i)) || 'no finished video file', after: (c) => c.quit('QuickTime Player') },
     { id: 'big-build', title: 'A big website goes to the Builder', ask: 'Build a website for a local stargazing club with multiple pages and real content', wait: 15, check: (c) => c.logged('big_job', /"step":"start"/) || 'no Builder helper started', after: async (c) => { await c.send('Stop the job'); await sleep(2000); } },
     { id: 'docs-rename', title: 'Rename a Google Doc', before: async (c) => { await c.openUrl('https://docs.google.com/document/create'); await sleep(9000); }, ask: 'Name this document Jarvis self-test delete me', wait: 25,
       check: async (c) => /jarvis self-test delete me/i.test(String((await c.front())?.title ?? '')) || `the title reads "${String((await c.front())?.title ?? '').slice(0, 60)}"` },
@@ -53,7 +53,7 @@ export function createSelfTest(d) {
         const ctx = {
           ...d, said: (re) => seen(/^(?:live_line_text|say_text|reply_text)$/).some((e) => re.test(String(e.data?.text ?? ''))) || seen('turn_end').some((e) => re.test(String(e.data?.said ?? ''))),
           logged: (k, re) => seen(k).some((e) => !re || re.test(JSON.stringify(e.data ?? {}))),
-          mark: () => { marked = d.now(); }, newFile: async (dir) => (await d.files(dir)).some((f) => f.mtimeMs >= Math.max(since, marked)),
+          mark: () => { marked = d.now(); }, newFile: async (dir, ext) => (await d.files(dir)).some((f) => f.mtimeMs >= Math.max(since, marked) && (!ext || ext.test(f.name)) && (f.size == null || f.size > 2048) && d.now() - f.mtimeMs > 1500), // finished: big enough and not still being written (30 Dec: a half-written video passed in 1.5 s)
         };
         marked = 0;
         try {

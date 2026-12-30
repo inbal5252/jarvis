@@ -1361,7 +1361,10 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
             const f = CAN_RUN && newName && /\b(?:rename|name (?:this|the|it|a new)|call (?:it|this)|title (?:it|this)|document.*(?:called|name))\b/i.test(getTurnWords()) ? await frontNow().catch(() => null) : null;
             if (f && /chrome|safari|arc|brave|edge/i.test(String(f.app)) && /- Google (?:Docs|Sheets|Slides)\b/i.test(String(f.title ?? ''))) {
               const name = String(newName).replace(/\s+/g, ' ').trim().slice(0, 200);
-              await hands('act', JSON.stringify({ app: f.app, steps: [{ do: 'key', key: 'alt+/' }, { do: 'wait', seconds: 0.6 }, { do: 'type', text: 'rename' }, { do: 'wait', seconds: 0.8 }, { do: 'key', key: 'return' }, { do: 'wait', seconds: 0.6 }, { do: 'key', key: 'cmd+a' }, { do: 'type', text: name }, { do: 'key', key: 'return' }] }));
+              // Pressed as keys, one by one: the helper's "type" refuses when it can't see a text box, and Docs' menu search isn't
+              // one it recognises (30 Dec self-test: "the cursor isn't in a text field").
+              const keys = (w) => [...w].map((ch) => ch === ' ' ? 'space' : /[a-z0-9]/.test(ch) ? ch : /[A-Z]/.test(ch) ? `shift+${ch.toLowerCase()}` : ch).map((k) => ({ do: 'key', key: k }));
+              await hands('act', JSON.stringify({ app: f.app, steps: [{ do: 'key', key: 'alt+/' }, { do: 'wait', seconds: 0.8 }, ...keys('rename'), { do: 'wait', seconds: 1 }, { do: 'key', key: 'return' }, { do: 'wait', seconds: 0.8 }, { do: 'key', key: 'cmd+a' }, ...keys(name), { do: 'key', key: 'return' }] }));
               for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 400)); const now = await frontNow().catch(() => null); if (String(now?.title ?? '').toLowerCase().startsWith(name.toLowerCase())) { agentChangesScreen(); return `Renamed the document to "${name}" (checked: the window title now reads "${String(now.title).slice(0, 120)}"). Nothing else was typed.`; } }
               throw new Error(`I tried to rename the document through its menu, but the title didn't change to "${name}". Nothing else was typed. Say so plainly.`);
             }
@@ -1917,6 +1920,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (r.err && !inApp.length && !isPath && !isUrl && /Unable to find application/i.test(r.stderr) && siteOf(t)) return tools.find((x) => x.name === 'open').execute({ target: siteOf(t) });
         // A file for an app that isn't here ("open it in Word" without Word): it opens in the app that usually opens it, and he hears which.
         if (r.err && inApp.length && isPath && /Unable to find application/i.test(r.stderr)) { const again = await tools.find((x) => x.name === 'open').execute({ target: t }); return `${app} is not on ${THIS_COMPUTER}, so it opened in the app that usually opens it. ${again}`; }
+        // A new document in an app that isn't installed (30 Dec: Pages isn't on his Mac): a new TextEdit document instead, and he hears why.
+        if (r.err && newDoc && process.platform === 'darwin' && /Unable to find application/i.test(r.stderr) && !/^textedit$/i.test(t)) { const again = await tools.find((x) => x.name === 'open').execute({ target: 'new document', app: 'TextEdit' }); return `${t} isn't installed on ${THIS_COMPUTER}, so I opened a new TextEdit document instead. ${again}`; }
         // Not installed: say so plainly, so the model doesn't go hunting for it with scripts (which need a yes each).
         if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);

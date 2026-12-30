@@ -4776,7 +4776,7 @@ var selfTest = createSelfTest({
   openApp: (app) => new Promise((ok) => { const at = appBundle(app); execFile('/usr/bin/open', at ? [at] : ['-a', app], () => ok()); }),
   openUrl: (url) => new Promise((ok) => { const at = appBundle('Google Chrome'); execFile('/usr/bin/open', at ? ['-a', at, url] : [url], () => ok()); }),
   front: () => frontFn(),
-  files: async (dir) => { const full = path.join(HOME, dir); const names = await fs.readdir(full).catch(() => []); return (await Promise.all(names.map((n) => fs.stat(path.join(full, n)).then((st) => ({ name: n, mtimeMs: st.mtimeMs }), () => null)))).filter(Boolean); },
+  files: async (dir) => { const full = path.join(HOME, dir); const names = await fs.readdir(full).catch(() => []); return (await Promise.all(names.map((n) => fs.stat(path.join(full, n)).then((st) => ({ name: n, mtimeMs: st.mtimeMs, size: st.size }), () => null)))).filter(Boolean); },
   config: () => config,
   writeReport: async (text) => { const dir = path.join(HOME, 'Documents', 'Jarvis'); await fs.mkdir(dir, { recursive: true }); const f = path.join(dir, `Self-test ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.txt`); await fs.writeFile(f, text + '\n'); return f; },
   tell: (line) => tellBoth({ title: 'Self-test', body: line, quietly: true }),

@@ -95,7 +95,7 @@ export function createDesk(d) {
     const w=watch={ctl:new AbortController(),until:Date.now()+900000,app,word:screen?.[1],do:step,hits:0,fails:0};
     if(app){
       w.trigger=createTriggers({files:{load:()=>({list:rules}),save:(_,v)=>{rules=v.list;}},see:async()=>({app:(await d.front())?.app}),
-        tell:async s=>{if(w===watch)message(s);},act:async s=>{if(w===watch)message(await action(s));}});
+        tell:async s=>{if(w===watch)message(remindLine(s));}, /* "Time to check your totals.", not "check totals" (30 Dec self-test) */act:async s=>{if(w===watch)message(await action(s));}});
       await w.trigger.add({...rule,every:false});await tick();
     }
     d.changed();
