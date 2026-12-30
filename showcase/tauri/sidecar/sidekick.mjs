@@ -6,7 +6,7 @@ import { APP_CATALOG, appCallGuard, connectionRows, installedAppName } from './a
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
 import { chromeOpenArgs, chromeProfiles, profileFor } from './chromeprofiles.mjs';
-import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
+import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs'; import { restMemory } from './restmemory.mjs';
 import { createChromeDirect } from './chromedirect.mjs'; import { createStandby, parseStandby } from './standby.mjs'; import { recallHelper } from './recallwire.mjs'; import { createAvoid, createBrowsers, createObscura, parseObscura } from './obscura.mjs'; import { removedLine } from './removed.mjs'; import { handsClicker, SKIP_WORDS, skipAdNow } from './skipad.mjs'; import { parseWebFast } from './webfast.mjs'; import { createSeen } from './seenclick.mjs'; import { isScreenJob, restUntil, SCREEN_FIRST_MS } from './jobfast.mjs'; import { stockRefusal, answerAgain } from './refusal.mjs'; import { AUTOMATION_HELP } from './chromeui.mjs';
 import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
@@ -3183,8 +3183,8 @@ async function finishModel(skip, { waiting = false } = {}) {
 }
 // The free NVIDIA models share one queue: when one says nothing for eight seconds, the next one there says nothing either. On 23 December each job waited 12 seconds
 // for each of them before it reached Gemini, so "On it" was followed by a minute of nothing. The whole platform is left alone for half an hour then.
-const slowLane = new Map(), LANE_MS = 30 * 60_000, laneOf = (spec) => /^local:local\/[^/]+/.exec(String(spec))?.[0] ?? null, laneSlow = (spec) => { const l = laneOf(spec), t = l ? slowLane.get(l) : null; return !!t && Date.now() - t < LANE_MS; };
-let finishAgent = null; const finishSkip = new Map(), SKIP_MS = 10 * 60_000, WORK_WORD_MS = 8_000; // finishSkip: models that just failed, left alone for ten minutes
+const LANE_MS = 30 * 60_000, slowLane = restMemory(path.join(DATA_DIR, 'cache', 'slow-lanes.json'), LANE_MS), laneOf = (spec) => /^local:local\/[^/]+/.exec(String(spec))?.[0] ?? null, laneSlow = (spec) => { const l = laneOf(spec), t = l ? slowLane.get(l) : null; return !!t && Date.now() - t < LANE_MS; };
+let finishAgent = null; const SKIP_MS = 10 * 60_000, finishSkip = restMemory(path.join(DATA_DIR, 'cache', 'resting-models.json'), SKIP_MS), WORK_WORD_MS = 8_000; // finishSkip: models that just failed, left alone for ten minutes
 /** How long until one of the models that do his work is free again → ms, or null when there is none at all. */
 const workRest = () => {
   const t = Date.now(), all = [...['reviewer', 'builder', 'writer', 'scout'].map((id) => crewNow().find((s) => s.id === id)?.spec).filter(Boolean).map((s) => pickOf(s.provider, s.model)), ...chainOrder().filter(notLive), ...phonePicks()];

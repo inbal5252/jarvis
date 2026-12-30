@@ -466,6 +466,20 @@ export async function resolveTarget(t, look, r) {
 /** The beats with every place resolved to the screen. Paths (trace, line…) map each screenshot pixel. Cards and actions
  *  keep their content; ties and fields are resolved too. Throws the first problem, naming the mark. */
 const POINTS = new Set(['point', 'target', 'hover', 'ring', 'frame', 'underline', 'highlight', 'spotlight', 'circle', 'num', 'label']);
+/** The control a pixel-guessed mark names, from its label ("AC button") or its spoken line ("The AC button is right
+ *  here"): Live models only give guessed pixels, and on 30 Dec those landed on 7 and then on Delete instead of AC.
+ *  null when nothing names one, so the guess is used as before. */
+const NOT_NAMES = new Set(['this', 'that', 'the', 'a', 'an', 'same', 'next', 'first', 'last', 'right', 'left', 'top', 'bottom', 'other', 'true', 'real', 'correct', 'big', 'small', 'blue', 'red', 'green', 'grey', 'gray', 'orange', 'round', 'little', 'main', 'your', 'my', 'its', 'one']);
+export function namedControl(mark, say) {
+  const pick = (w) => { const v = String(w ?? '').trim().replace(/^["“'‘]|["”'’]$/g, ''); return v && v.length <= 24 && !NOT_NAMES.has(v.toLowerCase()) ? v : null; };
+  const lab = /^\s*(?:the\s+)?(.{1,24}?)\s+(?:button|key)\s*$/i.exec(String(mark?.label ?? ''));
+  if (lab && pick(lab[1])) return pick(lab[1]);
+  const said = String(say ?? '').match(/(?:["“'‘][^"”'’]{1,24}["”'’]|[^\s,.;:!?]{1,24})(?=\s+(?:button|key)\b)/gi) ?? [];
+  const names = [...new Set(said.map(pick).filter(Boolean))];
+  return names.length === 1 ? names[0] : null;
+}
+const NAMEABLE = new Set(['target', 'ring', 'point']);
+
 export async function resolveTargets(beats, look) {
   const out = [], missed = [];
   for (const [i, b] of beats.entries()) {
@@ -487,7 +501,10 @@ export async function resolveTargets(beats, look) {
         }
         // from: which of the beat's marks it was made from (every can turn one into several).
         const o = { ...m, from: j };
-        if (m.at && hasAt(m.at)) o.at = await resolveTarget(m.at, look, m.r);
+        // A guessed spot for a control the mark names: the named control itself when it's there, else the guess.
+        const named = m.at && m.at.text == null && m.at.id == null && NAMEABLE.has(m.kind) ? namedControl(m, b.say) : null;
+        if (named) o.at = await resolveTarget({ text: named }, look, m.r).catch(() => null);
+        if (m.at && hasAt(m.at) && !o.at?.rect) o.at = await resolveTarget(m.at, look, m.r);
         if (m.to && hasAt(m.to)) o.to = await resolveTarget(m.to, look);
         if (m.tie && hasAt(m.tie)) o.tie = await resolveTarget(m.tie, look);
         if (PATHS.has(m.kind) && m.points?.length >= 2) o.points = await Promise.all(m.points.map(([x, y]) => look.pixel(x, y)));
