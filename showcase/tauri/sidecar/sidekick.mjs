@@ -1,4 +1,4 @@
-import { APP_CATALOG, appCallGuard, connectionRows } from './appcatalog.mjs';
+import { APP_CATALOG, appCallGuard, connectionRows, installedAppName } from './appcatalog.mjs';
 // Sidekick brain: a gg-agent Agent with tools whose calls drive the sidekick's animations.
 // Talks to the Tauri shell over stdio, one JSON object per line. stdout is the protocol, so all
 // logging goes to stderr. Auth is GG Coder's ~/.gg/auth.json, shared with the app and CLI.
@@ -2301,7 +2301,7 @@ async function moreRun(area, what, text = '', from = 'mac') {
 const sh = (cmd, args, ms = 12_000) => new Promise((res) => execFile(cmd, args, { timeout: ms }, (e, out, err) => res({ ok: !e, out: String(out ?? '').trim(), err: String(err ?? e?.message ?? '').trim() })));
 const DENIED_HERE = /-1743|not authori[sz]ed|not allowed|-25211|-1719/i;
 /** Is that app on this Mac? Looked up in the folders apps live in. ("open -Ra" answers the same question, but shows the app in a Finder window.) */
-const appOnMac = async (name) => { for (const d of ['/Applications', '/System/Applications', path.join(os.homedir(), 'Applications')]) if (existsSync(path.join(d, `${name}.app`))) return true; const r = await sh('mdfind', [`kMDItemContentType == 'com.apple.application-bundle' && kMDItemFSName == '${name}.app'`], 5000); return r.ok && r.out !== ''; };
+const appOnMac = async (name) => { for (const d of ['/Applications', '/System/Applications', path.join(os.homedir(), 'Applications')]) {if (existsSync(path.join(d, `${name}.app`))) return true;if((await fs.readdir(d).catch(()=>[])).some(file=>installedAppName(file,name)))return true;} const r = await sh('mdfind', [`kMDItemContentType == 'com.apple.application-bundle' && kMDItemFSName == '${name}.app'`], 5000); return r.ok && r.out !== ''; };
 const readApp = async (slug, args, app, title) => {
   if (!composioRow(mcp)) return off('Composio is not connected.', 'Say “connect my apps” to Jarvis on your Mac.');
   try { await composioRead(mcp, slug, args); return ok('I just read from it.'); } catch (e) { const w = String(e?.message ?? e); if (quotaIn(w)) return ok('Connected. Google’s daily limit is used up, so numbers wait until tomorrow morning.'); if (/no (?:active |connected )?(?:connection|account)|not connected|expired|unauthori[sz]ed|\b401\b|revoked/i.test(w)) return bad(`${title} is not signed in.`, 'Press Connect and sign in.', { label: 'Connect', act: 'connect', app }); return bad(`${title} answered with an error.`, w.replace(/\s+/g, ' ').slice(0, 120), { label: 'Connect again', act: 'connect', app }); }
@@ -2357,7 +2357,7 @@ const checkup = createCheckup({
       if (n > 1) return bad(`There are ${n} copies of it, and only the newest one works.`, 'In the Shortcuts app delete every Hey Jarvis, then press Make it again and add it once.', { label: 'Make it again', act: 'hey' }); if (n === 0) return bad('It is not in your Shortcuts app.', 'Press Make it again, then Add Shortcut.', { label: 'Make it again', act: 'hey' });
       if (v.look !== HEY_LOOK) return bad(v.look === 3 ? 'Yours opens Safari.' : 'Yours is the old one, which talks through Siri.', 'Press the button, then Add Shortcut and Replace. The new one opens the Jarvis on your Home Screen.', { label: 'Make the new one', act: 'hey' });
       if (v.oldAt && v.oldAt > (v.at ?? 0)) return bad('Your iPhone is using an old copy.', 'On your iPhone open Vocal Shortcuts, delete Hey Jarvis there and add it again.');
-      const u = mobile.url(); if (u) { const r = await fetch(`${u.replace(/\/$/, '')}/`, { signal: AbortSignal.timeout(12_000) }).catch(() => null); if (!r || r.status >= 500) return bad('Your iPhone can’t reach this Mac.', 'Open Tailscale on the Mac and the iPhone and check that both say Connected.'); }
+      const u = mobile.url(); if (u) { const r = await fetch(`${u.replace(/\/$/, '')}/`, { signal: AbortSignal.timeout(12_000) }).catch(() => null); if (!r || r.status >= 500) return bad('I couldn’t verify the private address from this Mac.', 'Open Tailscale on the Mac and the iPhone and check that both say Connected.'); }
       const t = hey.trouble(); if (t && v.at) return bad(t[0], t[1]);
       return v.at && v.at > v.made ? ok(v.app ? 'It opens the app on your Home Screen.' : v.safari ? 'It works, but only in Safari: your iPhone did not open the Home Screen app.' : 'Your iPhone has used it.') : bad('Your iPhone has not used it yet.', 'On your iPhone open Jarvis, press Connect, then Set up “Hey Jarvis”.'); } },
     { id: 'health', group: PH, name: 'Apple Health', run: async () => {
@@ -2907,7 +2907,7 @@ function anim(name, args = {}) {
 const ON_SCREEN = new Set(['open', 'web_page', 'act_in_app', 'focus_app', 'quit_app', 'take_screenshot', 'read_window', 'type_in_window', 'write_in_docs', 'pointer_drag', 'window_control', 'run_command', 'draw', 'play_music', 'message_contact']);
 const SLOW_TOOLS = new Set(['web_page', 'web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'look', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows', 'quit_app']);
 // How replies are written: for bubbles (text only), or for the ear (spoken with Fish Audio or Gemini, details on screen).
-const VOICE_ON = () => config.replies === 'voice' && speech.on;
+const VOICE_ON = () => config.replies === 'voice' && (onLiveModel()?config.liveAudio!==false:speech.on);
 // VoiceStudio's engines would read voice cues out, so its prompt has no cue paragraph (and any cue left is removed).
 const replyStyle = () => !VOICE_ON() ? TEXT_STYLE : tts().local ? VOICE_STYLE : `${VOICE_STYLE}\n${CUE_STYLE}`;
 const TEXT_STYLE = `Small speech bubbles: 1 to 3 sentences unless asked for detail. Light markdown (**key word**, \`code\` for commands/files, [links](https://…)), occasional emoji; no headings, tables or *waves*. A quick web fact stays a short bubble. Lists: one sentence before the points; the card renders markdown, no preamble.`;
@@ -3249,6 +3249,7 @@ const goingOn = () => {
   const st = interaction.get(), out = iphoneStop ? [{ id: 'iphone', label: 'On your iPhone' }] : [], tool = st.state === 'executing' && st.label !== st.agent ? st.label : '';
   if ((busy && st.state !== 'speaking' && st.state !== 'listening') || tool) out.push({ id: 'turn', label: tool || 'Thinking' }); if (finishing) out.push({ id: 'finish', label: activity.doing() || 'Doing what you asked' });
   if(quickTasks.activity)out.push(quickTasks.activity);
+  if(checkingApps?.size)out.push({id:'connectionCheck',label:'Checking '+[...checkingApps.keys()].map(id=>APP_CATALOG.find(a=>a.id===id)?.name??id).join(', ')});
   if (helpers) out.push(...helpers.lights());
   if(atelier?.busy)out.push({id:'atelier',label:atelier.name,soon:true});
   if(business?.busy)out.push({id:'business',label:business.label,soon:true});
@@ -4410,8 +4411,8 @@ function setLook(l) {
 
 async function setReplies(mode) {
   await voiceKeysLoaded;
-  if (mode === 'voice' && !speech.on) return voiceKeyLogin({ thenVoice: true });
-  if (mode === 'voice' && tts().local && !(await studioReady())) return;
+  if (mode === 'voice' && !onLiveModel() && !speech.on) return voiceKeyLogin({ thenVoice: true });
+  if (mode === 'voice' && !onLiveModel() && tts().local && !(await studioReady())) return;
   if (config.replies === mode) return;
   config.replies = mode; saveConfig();
   agentStale = true; // the spoken and written styles are different prompts
@@ -4918,7 +4919,7 @@ function startJarvisUpdate() {
 // state when it opens and gets it again after each change, at most once per tick, only while it's open.
 // The Chat tab's streamed reply refreshes the panel at most every 150 ms (the state holds the whole conversation).
 let panelMeter=false;
-const appConnectionChecks={};
+const appConnectionChecks={};var checkingApps=new Map();
 const QUICK_ACTIONS=[['point','Ask about an area'],['rewrite','Rewrite selected text'],['music','Control music'],['prompt','Create a prompt'],['reminder','Set a reminder'],['open','Open an app']];
 let afterPanelAction=null,snapPrompt=false;
 async function runQuickAction(id){
@@ -4933,7 +4934,7 @@ async function runQuickAction(id){
 
 const panelWorkspace=createPanelWorkspace({dir:ROAMIES_DIR,knowledge,checkRead:p=>checkRead(p,HOME),secret:secretText,changed:()=>panel(),open:p=>new Promise((ok,no)=>execFile(MAC?'open':'xdg-open',[p],e=>e?no(e):ok()))});
 let chatTimer = null;
-const localChat=createLocalChat({messages:()=>session?.messages??[],changed:()=>panel()});
+const localChat=createLocalChat({messages:()=>session?.messages??[],changed:()=>panel(),speak:line=>{if(config.replies==='voice')speakLocalResult(line);}});
 const chatPush = () => { if (chatTimer) return; chatTimer = setTimeout(() => { chatTimer = null; panel(); }, 150); };
 let chatTyped = ''; // what was typed in the Chat tab for the turn running (system-looking text starting with "(" is not blanked there)
 let panelOpen = false, panelQueued = false, panelAt = 0, chatWatch = false; // chatWatch: the Chat tab is showing, so the state carries its messages
@@ -4955,8 +4956,17 @@ async function panelConnection(m){
       panel();
     }else if(m.action==='connect')void connectFromPanel(app.name);
     else if(m.action==='check'){
-      const t=tools.find(t=>t.name==='connect_app');
-      try{const answer=String(await t.execute({app:app.name,status_only:true},{}));appConnectionChecks[app.id]={at:Date.now(),connected:new RegExp('^'+app.name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+' is connected').test(answer)||answer.includes('is connected and signed in.')};panelNote(answer.replace(/ Call connect_app.*$/s,''));}catch{delete appConnectionChecks[app.id];panelNote('I could not check '+app.name+' just now.',true);}panel();
+      if(checkingApps.has(app.id))return;
+      const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),12000),t=tools.find(t=>t.name==='connect_app');
+      checkingApps.set(app.id,ctl);panel();
+      try{
+        const answer=String(await t.execute({app:app.name,status_only:true},{signal:ctl.signal}));
+        ctl.signal.throwIfAborted();
+        appConnectionChecks[app.id]={at:Date.now(),connected:answer.startsWith(app.name+' is connected')||answer.includes('is connected and signed in.')};
+        panelNote(answer.replace(/ Call connect_app.*$/s,''));
+      }catch{delete appConnectionChecks[app.id];panelNote(ctl.signal.aborted?'I stopped checking '+app.name+'. Its sign-in is still unverified.':'I could not check '+app.name+' just now.',true);}
+      finally{clearTimeout(timer);checkingApps.delete(app.id);panel();}
+
     }
   }
 function panelState() {
@@ -4974,7 +4984,7 @@ function panelState() {
     quickActions:QUICK_ACTIONS.map(([id,title])=>({id,title,on:!config.quickActionsOff?.includes(id)})),
     workspace: wsInfo(), workspaceData: panelWorkspace.view(),
     workspaceHome: {...safe(()=>dashboard.view('home'),{}),...safe(()=>dashboard.view('content'),{})},
-    appConnections: connectionRows({rows:mcp.status(),disabled:config.disabledApps,checked:appConnectionChecks}),
+    appConnections: connectionRows({rows:mcp.status(),disabled:config.disabledApps,checked:appConnectionChecks,checking:checkingApps}),
     doneToday: safe(()=>{const l=listItems();return [...l.today,...l.later].filter(i=>i.done&&!i.unread).map(i=>({id:i.id,text:i.text,at:i.doneAt??Date.now()}));},[]),
     status: busy||quickTasks.busy||localDoing ? { state: 'busy', text: localDoing||quickTasks.activity?.label||doing||'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
     localWork:localDoing,
@@ -5370,7 +5380,7 @@ function onWriteTap() {
 function stopWork() {
   stopTaskSpeech();
   const id = working.top; logLine('working_stop', { what: String(id ?? '').replace(/\d.*$/, '') }); if (!id) return;
-  if(id==='quick')quickTasks.stop(); else if (id === 'atelier') atelier?.stop(); else if(id === 'business')business?.stop(); else if (id === 'iphone') iphoneStop?.(); else if (id === 'standby') {standby.off('stop');send({type:'panel_standby',on:false});} else if (id === 'openline') { openLine.stop('stop'); if (goingOn().length) onMenu('stop').catch(() => {}); }
+  if(id==='connectionCheck'){for(const ctl of checkingApps.values())ctl.abort();}else if(id==='quick')quickTasks.stop(); else if (id === 'atelier') atelier?.stop(); else if(id === 'business')business?.stop(); else if (id === 'iphone') iphoneStop?.(); else if (id === 'standby') {standby.off('stop');send({type:'panel_standby',on:false});} else if (id === 'openline') { openLine.stop('stop'); if (goingOn().length) onMenu('stop').catch(() => {}); }
   else if (helpers?.stop(id)) working.tick();
   else if (id.startsWith('job')) bigJobs.talk('stop');
   else if (id.startsWith('mission')) missions.stop('you');
@@ -5382,7 +5392,7 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'openline') { const line = openLineDo(!openLine.on); if (line && !openLine.on && line !== 'I stopped listening.') panelNote(line, true); } else if (id === 'openheadphones') { config.openHeadphones = !config.openHeadphones; saveConfig(); menu(); }
-  else if (id === 'stop') { standby.off('stop');send({type:'panel_standby',on:false});quickTasks.stop(); stopTaskSpeech(); helpers?.stopLocal(); atelier?.stop(); business?.stop(); phoneLine?.hangUp(); if(callMe?.view().ring)void callMe.act({id:callMe.view().ring.id,do:'decline'}); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') {for(const ctl of checkingApps.values())ctl.abort();standby.off('stop');send({type:'panel_standby',on:false});quickTasks.stop(); stopTaskSpeech(); helpers?.stopLocal(); atelier?.stop(); business?.stop(); phoneLine?.hangUp(); if(callMe?.view().ring)void callMe.act({id:callMe.view().ring.id,do:'decline'}); openLine.stop('stop'); wakeScene.cancel(); reader.stop(true); istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop', reason: stopWhy(via === 'esc' ? 'esc' : 'stop') }); endIntro(); controller?.abort(); chromeDirect.halt(); obscuraDirect.halt(); skipHalt.abort(); skipHalt = new AbortController(); recall?.teach.stop(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') { quickFacts=[];localChat.clear(); atelier?.clear();
     endIntro();
     freshSession('new'); menu();
@@ -6429,7 +6439,7 @@ if (!config.onboarded) send({ type: 'onboarding' });
 // Local Builder, renderers and longer background jobs have the same grounded commentary as model tools.
 // Only fixed activity categories leave this Mac for the selected Live voice. Offline Brain stays entirely local.
 {
-  const labels = { builder:'Building your local preview', goalMode:'Working on your goal', model3d:'Creating a 3D model', video:'Rendering your video', atelier:'Working on the local workshop request', business:'Preparing the business request' };
+  const labels = { liveGuide:'Guiding you through the screen',localDesk:'Working on your local request',rewrite:'Rewriting your selection',builder:'Building your local preview', goalMode:'Working on your goal', model3d:'Creating a 3D model', video:'Rendering your video', atelier:'Working on the local workshop request', business:'Preparing the business request' };
   const tracked = new Map(), suppressed = new Set();
   const n = createTaskNarration({
     allowed: () => !standby.active && liveLines() && !atelier?.offline && !busy && !voiceBusy && !openLine.on && !pending.size && !missions.awaitingApproval() && (!mobile.calling() || phoneLine.busy),

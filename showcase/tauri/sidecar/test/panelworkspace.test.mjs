@@ -44,3 +44,7 @@ const calendar=approvalReview('calendar create event',JSON.stringify({title:'Loc
 
 const batch=approvalReview('composio',JSON.stringify({tools:[{tool_slug:'GMAIL_FETCH_EMAILS',arguments:{query:'nothing to approve'}},{tool_slug:'GMAIL_SEND_EMAIL',arguments:{body:'First'}},{tool_slug:'GMAIL_SEND_EMAIL',arguments:{body:'Second'}}]}));assert.equal(batch.kind,'multiple');assert.equal(batch.fields.length,2);assert.ok(batch.fields.some(f=>f.text==='Second'));
 assert.equal(approvalReview('gmail: send_message',JSON.stringify({body:'x'.repeat(17000)})).tooLong,true);
+
+const {installedAppName}=await import('../appcatalog.mjs');assert.equal(installedAppName('Google Chrome 2.app','Google Chrome'),true);assert.equal(installedAppName('Google Chrome Helper.app','Google Chrome'),false);
+{let release,first=true;const notes=[];const w=createPanelWorkspace({dir:'/nonexistent-test-workspace',checkRead:()=>({level:'block'}),changed(){},knowledge:{list:()=>{if(first){first=false;return new Promise(r=>release=r);}return Promise.resolve(notes);},remember:async item=>{notes.push({...item,id:'new'});return 'new';}}});
+const initial=w.refresh(),saved=w.saveNote({text:'New during refresh'});await Promise.resolve();release([]);await Promise.all([initial,saved]);assert.equal(w.view().notes[0].text,'New during refresh');}

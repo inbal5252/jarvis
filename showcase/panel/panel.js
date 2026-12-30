@@ -210,6 +210,10 @@
     update: 'M20 5v6h-6M4 19v-6h6M20 11a8 8 0 00-15-3m-1 5a8 8 0 0015 3',
     stop: 'M5 5h14v14H5z',
     mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3ZM5.500 11a6.500 6.500 0 0013 0M12 17.500V21',
+    folder: 'M3 6h7l2 2h9v12H3zM3 6V4h7l2 2',
+    connect: 'M9 8l6 8M7 3l4 4-4 4-4-4zM17 13l4 4-4 4-4-4z',
+    moon: 'M20 15A9 9 0 019 4a9 9 0 1011 11Z',
+    gear: 'M12 8a4 4 0 100 8 4 4 0 000-8M10 2h4l1 4 4 1 3 5-3 5-4 1-1 4h-4l-1-4-4-1-3-5 3-5 4-1z',
     camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 100-8 4 4 0 000 8',
   };
   const icon = (name) => {
@@ -434,7 +438,7 @@
   // The chat keeps the full reply. Speech follows the owner's existing Voice/Text preference.
   // the sidecar sends its last 30 messages (state.chat, only while this tab is open) and the turn running now. The input
   // is one element kept across renders so a draft, focus and the caret survive live updates.
-  let chatInput = null, chatSig = '';
+  let chatInput = null, chatSig = '',chatFollow=true;
   function submitChat(e) {
     e?.preventDefault();
     if (!state || pending) return;
@@ -478,7 +482,7 @@
   function updateChat() {
     const sig = JSON.stringify([state.name, state.chat?.messages ?? null]), list = $('chat-list');
     if (sig !== chatSig) { chatSig = sig; list.replaceChildren(...chatRows()); list.scrollTop = list.scrollHeight; $('chat-ideas').hidden = (state.chat?.messages?.length ?? 0) > 3; }
-    chatControls(); workspaceUi?.chrome(tab);const listen=$('workspace-listening');if(listen)listen.textContent=state.openLine?.on?'Listening':state.localWork||state.status?.text||'Ready when you are';
+    chatControls(); workspaceUi?.chrome(tab);if(chatFollow)requestAnimationFrame(()=>{const l=$('chat-list');if(l&&chatFollow)l.scrollTop=l.scrollHeight;});const listen=$('workspace-listening');if(listen)listen.textContent=state.openLine?.on?'Listening':state.localWork||state.status?.text||'Ready when you are';
   }
   // One line to start with, taller as he writes (max-height stops it, then it scrolls).
   function growChat() { if (!chatInput) return; chatInput.style.height = 'auto'; if (chatInput.value && chatInput.scrollHeight) chatInput.style.height = `${chatInput.scrollHeight}px`; }
@@ -494,7 +498,8 @@
     }
     chatInput.setAttribute('aria-label', `Message ${state.name}`);
     chatSig = JSON.stringify([state.name, state.chat?.messages ?? null]);
-    const list = el('ol', { id: 'chat-list', className: 'chat-list', role: 'log', tabIndex: 0, 'aria-label': `Conversation with ${state.name}` }, ...chatRows());
+    chatFollow=true;
+    const list = el('ol', { on:{scroll:e=>{const l=e.target;chatFollow=l.scrollHeight-l.scrollTop-l.clientHeight<40;}},id: 'chat-list', className: 'chat-list', role: 'log', tabIndex: 0, 'aria-label': `Conversation with ${state.name}` }, ...chatRows());
     const page = el('div', { className: 'chat' }, ...(window.PanelWorkspace?[el('div',{className:'workspace-chat-lead'},el('div',{className:'workspace-orb','aria-hidden':'true'}),el('div',{},el('h2',{textContent:(new Date().getHours()<12?'Good morning':new Date().getHours()<18?'Good afternoon':'Good evening')+', sir'}),el('p',{id:'workspace-listening',textContent:state.openLine?.on?'Listening':'Ready when you are'})))]:[]),list, chatIdeas(),
       el('p', { id: 'chat-busy', className: 'chat-busy', role: 'status', hidden: !(state.busy||state.localWork), textContent: state.localWork||`${state.name} is working…` }),
       el('form', { className: 'chat-box', on: { submit: submitChat } }, chatInput,
@@ -1536,11 +1541,11 @@
 
   // ---------------------------------------------------------------- render
   const workspaceUi=window.PanelWorkspace?.({el,icon,send,act,show,get:()=>state,
-    voiceSettings:()=>[speakingPage(),listeningPage()].flat(),settings:generalPage,
+    voiceSettings:()=>[...(state.geminiLiveVoice?[group('Conversation voice',null,null,el('p',{textContent:'Gemini Live · '+state.geminiLiveVoice}),toggle('Speak replies','Hear replies and task updates in the same voice.',state.replies==='voice',()=>act('replies:'+(state.replies==='voice'?'text':'voice')),'workspace-speech'),volumeRow())]:speakingPage()),...listeningPage()],settings:generalPage,
     fill:t=>{if(!chatInput)chatPage();chatInput.value=t;growChat();chatInput.focus();},
     legacy:{render,card:taskCard,areas:()=>dashUi?.areas()??[]}})??null;
   if(workspaceUi)for(const name of Object.keys(workspaceUi.pages)){
-    const b=el('button',{id:'nav-'+name,type:'button','data-page':name,textContent:name});
+    const b=el('button',{id:'nav-'+name,type:'button','data-page':name,textContent:({workspaceSettings:'Settings',appconnections:'Connections'})[name]??name[0].toUpperCase()+name.slice(1)});
     document.querySelector('.nav').append(el('li',{},b));
     document.querySelector('.body').append(el('section',{className:'pane',id:'pane-'+name,hidden:true,'aria-label':name}));
   }
@@ -1767,10 +1772,10 @@
   window.__panel = (m) => {
     window.HandMode?.receive(m);
     if (m.kind === 'state') {
-      const first = !state; state = m.state;
+      const first = !state,notesChanged=tab==='notes'&&state?.workspaceData?.at!==m.state.workspaceData?.at; state = m.state;
       if (m.state.mtab === 'facts' || m.state.mtab === 'commits') ui.mtab = m.state.mtab;
       if (ui.arm && !document.querySelector(`[data-k="${CSS.escape(ui.arm)}"]`)) ui.arm = null;
-      if(!state.standby){render(null, first);resumeAvatar();} if (!CARD) window.Rise?.state(state);
+      if(!state.standby){render(notesChanged?'workspace-note':null, first);resumeAvatar();} if (!CARD) window.Rise?.state(state);
       if(first&&workspaceUi&&!m.state.tab&&!CARD)show('chat',true);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }

@@ -61,11 +61,11 @@
     function voice(){const s=get(),speaking=s.interaction?.state==='speaking',listening=s.openLine?.on||s.interaction?.state==='listening';return [heading('Voice',listening?'Listening':speaking?'Speaking':'Ready'),el('div',{className:'workspace-voice'},el('div',{className:'workspace-voice-main'},el('div',{className:'workspace-orb','data-mood':speaking?'speaking':listening?'listening':'idle','aria-hidden':'true'}),el('div',{className:'workspace-waveform','aria-label':'Live audio level'},...levels.map(v=>{const bar=el('i');bar.style.height=levelHeight(v);return bar;})),text('p',listening?'I’m listening.':'Start a conversation.'),button(listening?'Stop listening':'Talk freely',()=>act('openline'),'primary'),el('div',{className:'workspace-transcript'},...(s.chat?.messages??[]).slice(-6).map(m=>text('p',m.text,m.role==='user'?'me':'')))),el('aside',{className:'workspace-voice-settings'},...voiceSettings()))];}
     function connections(){
       const apps=get().appConnections??[],groups=[...new Set(apps.map(a=>a.group))];
-      const labels={connected:'Connected · checked recently',not_connected:'Not connected',unverified:'Sign-in not checked',needs_sign_in:'Sign in again',off:'Off in Jarvis',unavailable:'Unavailable'};
+      const labels={connected:'Connected · checked recently',not_connected:'Not connected',unverified:'Sign-in not checked',needs_sign_in:'Sign in again',off:'Off in Jarvis',unavailable:'Unavailable',checking:'Checking sign-in…'};
       const appRow=a=>{
         const details=el('div',{},text('p',a.name),text('small',labels[a.state]??'Not checked'),a.note?text('small',a.note):null);
         const controls=el('div',{},
-          button('Check',()=>send({type:'panel_connection',app:a.id,action:'check'})),
+          el('button',{type:'button',className:'workspace-button',disabled:a.state==='checking',on:{click:()=>send({type:'panel_connection',app:a.id,action:'check'})}},a.state==='checking'?'Checking…':'Check'),
           a.state!=='connected'?button('Connect',()=>send({type:'panel_connection',app:a.id,action:'connect'})):null,
           switcher('Use '+a.name,a.enabled,()=>send({type:'panel_connection',app:a.id,action:'toggle',on:!a.enabled})));
         return el('div',{className:'workspace-row'},el('img',{src:'app-icons/'+a.toolkit+'.svg',alt:'',loading:'lazy'}),details,controls);

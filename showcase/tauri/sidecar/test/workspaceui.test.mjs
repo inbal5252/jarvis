@@ -36,3 +36,8 @@ w2.__panel({kind:'state',state:{...state,asks:[{id:'a1',text:'Review',choices:['
 assert.match($('#workspace-chat-rail').textContent,/Unsent content/);
 [...$('#workspace-chat-rail').querySelectorAll('button')].find(b=>b.textContent==='Send email').click();
 assert.ok(sent.some(m=>m?.type==='panel_approval'&&m.id==='a1'&&m.choice===0));
+
+w2.__panel({kind:'state',state:{...state,workspaceData:{...state.workspaceData,at:2}}});go('notes');$('#workspace-note').focus();
+w2.__panel({kind:'state',state:{...state,workspaceData:{notes:[{id:'n1',text:'Visible after save'}],files:[],at:3}}});assert.match($('#pane-notes').textContent,/Visible after save/);assert.equal($('#workspace-note').value,'Changed note');
+w2.__panel({kind:'state',state:{...state,geminiLiveVoice:'Charon',replies:'voice',fishKey:false}});go('voice');assert.match($('#pane-voice').textContent,/Gemini Live · Charon/);assert.ok(!$('#pane-voice').textContent.includes('Needs a Fish Audio key'));
+for(const page of ['files','appconnections','workspaceSettings']){const path=$('[data-workspace-page="'+page+'"] svg path');assert.ok(path.getAttribute('d')&&path.getAttribute('d')!=='undefined');}

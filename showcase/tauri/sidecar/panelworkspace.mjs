@@ -52,6 +52,7 @@ export function createPanelWorkspace(d) {
       if(id&&!(await d.knowledge.list({source:'note',limit:10000})).some(n=>n.id===id))throw Error('That note no longer exists. Reload Notes first.');
       const saved=await d.knowledge.remember({...(id?{id}:{}),text:text.trim(),source:'note'},{localOnly:true});
       if(typeof saved!=='string')throw Error(saved?.reason||'The note could not be saved.');
+      if(refreshing)await refreshing;
       await refresh();return saved;
     };
     const result=saving.then(run);saving=result.catch(()=>{});return result;

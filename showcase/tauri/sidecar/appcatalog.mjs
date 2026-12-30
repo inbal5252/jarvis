@@ -24,14 +24,16 @@ export function appCallGuard(disabled,server,name,args={}) {
   }
 }
 
-export function connectionRows({rows=[],disabled={},checked={}}={}) {
+export function connectionRows({rows=[],disabled={},checked={},checking=new Set()}={}) {
   const bridge=rows.find(r=>r.name==='composio');
   return APP_CATALOG.map(app=>{
     const own=rows.find(r=>r.name!=='composio'&&[app.id,app.toolkit,app.name.toLowerCase().replaceAll(' ','-')].includes(r.name.toLowerCase()));
     const off=disabled[app.id]===true||own?.enabled===false;
     // A server listing tools is not proof that a user is signed into the app.
     const proof=checked[app.id],fresh=proof&&Date.now()-proof.at<5*60_000;
-    const state=off?'off':own?.state==='needs-login'?'needs_sign_in':own?.state==='connected'?(fresh&&proof.connected?'connected':'unverified'):own?'unavailable':bridge?.enabled&&bridge.state==='connected'?(fresh?(proof.connected?'connected':'not_connected'):'unverified'):'not_connected';
+    const state=off?'off':checking.has(app.id)?'checking':own?.state==='needs-login'?'needs_sign_in':own?.state==='connected'?(fresh&&proof.connected?'connected':'unverified'):own?'unavailable':bridge?.enabled&&bridge.state==='connected'?(fresh?(proof.connected?'connected':'unverified'):'unverified'):'not_connected';
     return {...app,enabled:!off,state,checkedAt:proof?.at??null};
   });
 }
+
+export function installedAppName(file,name){return file===name+'.app'||new RegExp('^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+' \\d+\\.app$').test(file);}

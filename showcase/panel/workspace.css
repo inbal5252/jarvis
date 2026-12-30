@@ -89,3 +89,5 @@
 .workspace-nav>button[aria-current]{background:linear-gradient(150deg,rgba(var(--workspace-color,64,155,255),.24),#ffffff0b)}
 .workspace-orb{width:calc(128px * var(--workspace-orb-scale,1));height:calc(128px * var(--workspace-orb-scale,1));filter:drop-shadow(0 0 15px rgba(var(--workspace-color,64,155,255),.3))}
 .workspace-chat-lead .workspace-orb{width:calc(52px * var(--workspace-orb-scale,1));height:calc(52px * var(--workspace-orb-scale,1))}
+
+.frame.workspace-ui .chat-ideas[hidden]{display:none!important}.frame.workspace-ui .chat-list .msg{flex-shrink:0}.frame.workspace-ui .chat-list{padding-bottom:16px;scroll-padding-bottom:16px}

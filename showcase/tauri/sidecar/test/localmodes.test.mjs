@@ -189,3 +189,9 @@ test('a stuck guide planner is aborted before trying its local fallback',async()
  const result=await run('guide','goal',new AbortController().signal);assert.equal(aborted,true);assert.equal(result.steps.length,1);
  }finally{clearTimeout(keep);}
 });
+
+test('direct local replies speak once and a separately reported result is not repeated',async()=>{
+ const {createLocalChat}=await import('../localchat.mjs');const heard=[];const chat=createLocalChat({changed(){},messages:()=>[],speak:t=>heard.push(t)});
+ chat.receive('guide',()=>Promise.resolve('Step one.'));await new Promise(setImmediate);assert.deepEqual(heard,['Step one.']);
+ let done;chat.receive('build',()=>new Promise(r=>done=r));chat.note({title:'Your website is ready',body:'Open it.',ref:'abcdef12'});done('Your website is ready');await new Promise(setImmediate);assert.equal(heard.length,1);
+});

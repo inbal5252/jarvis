@@ -280,7 +280,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     try { await onAdded?.(COMPOSIO_NAME, { url: COMPOSIO_URL }); } catch {}
     if (!r?.ok) throw new Error(`Composio is saved but not working: ${plainOAuthError(cut(r?.error ?? 'unknown', key), 'Composio')}`);
   }
-  const runMeta = async (name, args) => { const t = await mcp.tool(COMPOSIO_NAME, name); return t.execute(args, {}); };
+  const runMeta = async (name, args, ctx={}) => {ctx.signal?.throwIfAborted();const t=await mcp.tool(COMPOSIO_NAME,name);const call=t.execute(args,ctx);if(!ctx.signal)return call;return Promise.race([call,new Promise((ok,no)=>ctx.signal.addEventListener('abort',()=>no(ctx.signal.reason),{once:true}))]);};
   async function connectViaComposio(app, ctx, { force = false } = {}) {
     const title = APP_TITLES[app], toolkit = TOOLKITS[app];
     const row = (() => { try { return mcp.status().find((x) => x.name === COMPOSIO_NAME) ?? null; } catch { return null; } })();
@@ -347,7 +347,7 @@ export function createIntegrationTools({ z, mcp, ask, isYes, secrets, openUrl = 
     if (app && statusOnly && TOOLKITS[app] && !(PRESETS[app] && mcp.has(PRESETS[app].name))) { // a Composio app: ask Composio itself (no sign-in is opened), so the model never loops on a status
       const title = APP_TITLES[app], row = composioRow(mcp);
       let st = null;
-      if (row) { try { st = stateIn(await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [TOOLKITS[app]] }), TOOLKITS[app]); } catch { st = null; } }
+      if (row) { try { st = stateIn(await runMeta('COMPOSIO_MANAGE_CONNECTIONS', { toolkits: [TOOLKITS[app]] },ctx), TOOLKITS[app]); } catch { st = null; } }
       if (st === 'active') return `${title} is connected through Composio.${app === 'calendar' ? ` Connected. To add the event call use_connection with tool ${CALENDAR_CREATE} and args {title,start,end}.` : ''}`;
       return `${title} is not connected yet. Call connect_app with app "${title}" and status_only false: it opens the sign-in. Do not call status_only again.`;
     }
