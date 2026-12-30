@@ -1036,7 +1036,7 @@
     },
     // Closing for real (Esc, hiding it, switching it off) passes force; any other close while a mission runs goes
     // back to the mission's label, so the capsule never vanishes under a running mission.
-    dismiss(){st.userHidden=true;st.mission=null;st.work=null;st.shown=null;close(true);},
+    dismiss(){st.userHidden=true;st.mission=null;st.work=null;st.shown=null;close(true);try{window.__TAURI__?.core?.invoke?.('sidecar_send',{msg:{type:'pill_hidden'}})?.catch?.(()=>{});}catch{}},
     close(force) { if (force === true) { st.mission = null; st.work = null; st.shown = null; close(); } else settle(); },
     rect: () => R.notchRect(),
     // The host says whether a turn is still going, so an answered prompt goes back to thinking instead of closing.

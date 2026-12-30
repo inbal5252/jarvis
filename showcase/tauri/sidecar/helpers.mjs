@@ -7,6 +7,9 @@ import { createFlashcards } from './flashcards.mjs';
 import { createDesk, secondLocal } from './localdesk.mjs';
 import { tidy } from './phrases.mjs';
 import { createBuilder, parseBuild } from './builder.mjs';
+/** A build the quick template maker can't do well: several pages, real content, many parts, or a long brief. */
+export const bigBuild = (t) => { const x = String(t ?? ''); return x.length > 140 || /\b(?:multi(?:ple|-)?|several|many|\d+|two|three|four|five|six|seven|eight|nine|ten)[ -]?pages?\b|\bpages\b|\b(?:real|full|complete|detailed|proper|professional|working)\b|\b(?:sections?|log ?in|sign ?up|database|backend|checkout|cart|search bar)\b.*\b(?:and|with)\b/i.test(x); };
+const clipText = (t, n) => { const s = String(t ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 import { createGoalMode, parseGoalMode } from './goalmode.mjs';
 import { createLiveGuide, guideFallback } from './liveguide.mjs';
 import { createKeepWorking } from './keepworking.mjs';
@@ -68,6 +71,12 @@ export function createHelpers(d) {
       if(r)return r;
     }
     const build = parseBuild(text);
+    // The quick page maker fills one small template in a few seconds. A site with several pages, real sections or a long brief
+    // goes to a helper that writes it properly, and he hears why (30 Dec: "multiple pages" came back as one empty page in 2 s).
+    if (build?.op === 'make' && bigBuild(text) && d.bigJob) {
+      const line = d.bigJob(`Build this ${build.kind} as real files in ~/Roamies/Builder (a folder of its own), then open it: ${clipText(text, 1200)}`);
+      if (line) return Promise.resolve(`That needs more than my quick one-page maker, so a Builder helper is writing it properly. It takes a few minutes, and I'll tell you when it's open. ${line}`);
+    }
     return build ? builder.run(build) : null;
   }
   function stopLocal() {

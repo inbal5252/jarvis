@@ -8,7 +8,7 @@
   // running ahead over Bluetooth) restarts it behind a cushion that doubles each time, so the rest join up. Longer
   // pauses (a tool running) don't count; it eases back after a reply with none late. Elsewhere it stays LEAD.
   const ADAPT = true, MAX_LEAD = window.ROAMIE_LINUX ? 1 : 1.2, JITTER = 0.5;
-  const RESUME = 0.15; // Mac: the cushion a late chunk restarts on, mid-reply
+  const RESUME = 0.08; // Mac: the cushion a late chunk restarts on, mid-reply (0.15 s still made a heard gap, 30 Dec)
   let lead = LEAD, late = false, smoothReplies = 0;
   let ac = null, out = null, meter = null, buf = null, id = null, endAt = 0, lv = 0;
   const live = new Set();

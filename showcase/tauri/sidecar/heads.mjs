@@ -16,7 +16,7 @@ export function createHeads({ tell, note = () => {}, away = () => false, waitMs 
       if (!moves(name)) return;
       // Away from home there is nobody at the Mac to warn: the line used to reach his phone after the job was done, and read as if Jarvis still needed the Mac.
       if (!told && away()) { told = true; log('heads_up', { tool: name, away: true, said: false }); }
-      if (!told) { told = true; log('heads_up', { tool: name, away: away() }); tell(`I am going to use your Mac now for “${clip(String(words).replace(/\s+/g, ' ').replace(/[.!?\s]+$/, ''), 70)}”. Say “stop the job” if you don’t want that.`); if (!away()) await sleep(waitMs, signal); if (signal?.aborted) throw new Error('He stopped the job.'); }
+      if (!told) { told = true; log('heads_up', { tool: name, away: away() }); tell('I’ll use your screen for this now. Say stop if you’d rather I didn’t.'); /* plain words, not his request read back (30 Dec) */ if (!away()) await sleep(waitMs, signal); if (signal?.aborted) throw new Error('He stopped the job.'); }
       const l = moveLabel(name, args); if (l && l !== last) { last = l; note(`${l}…`); }
     };
   };

@@ -9,8 +9,9 @@ import { hasSensitiveNumber } from './sensitive.mjs';
 const VERB_ON = '(?:start|turn on|enter|begin|switch to|go into)';
 const VERB_OFF = '(?:stop|end|exit|finish|turn off|quit|leave|cancel)';
 const MODE = '(?:transcrib(?:e|ing)|transcription|dictation|dictating)(?:\\s+mode)?';
-const LEAD = '^\\s*(?:(?:hey\\s+)?jarvis[,.]?\\s+)?(?:please\\s+)?';
-const END = '\\s*(?:please)?\\s*[.!]?\\s*$';
+// 30 Dec: "No, I told you to turn on transcribe mode" and "Can you turn on transcribe mode" were not taken, and Live only talked about it.
+const LEAD = '^\\s*(?:(?:no|ok(?:ay)?|yes|so)[,.]?\\s+)?(?:(?:hey\\s+)?jarvis[,.]?\\s+)?(?:(?:i (?:told|asked) you to|i said|can you|could you|would you|i want you to|i need you to)\\s+)?(?:please\\s+)?';
+const END = '\\s*(?:please)?\\s*[.!?]?\\s*$';
 export const START_RE = new RegExp(`${LEAD}(?:${VERB_ON}\\s+${MODE}|${MODE}\\s+on)${END}`, 'i');
 export const STOP_RE = new RegExp(`${LEAD}(?:${VERB_OFF}\\s+(?:${MODE}|typing)|${MODE}\\s+off)${END}`, 'i');
 export const MAX_MS = 30 * 60_000;

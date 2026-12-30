@@ -120,8 +120,10 @@ const base = { allowActions: () => false, ui: noop, ask: async () => false, open
   assert.equal((cam.match(/getUserMedia/g) ?? []).length, 1, 'one getUserMedia: no second capture');
   assert.match(cam, /transform: scaleX\(-1\)/, 'mirrored like a selfie');
   assert.match(cam, /pvVideo\.muted = true/);
-  assert.match(cam, /\.cam-pv \{[^}]*pointer-events: none/, 'click-through');
-  assert.match(cam, /\.pv-x \{[^}]*pointer-events: auto/, 'only the close button takes clicks');
+  // 30 Dec: he moves and resizes the preview by hand, so the whole preview takes clicks; its place is kept.
+  assert.match(cam, /\.cam-pv \{[^}]*pointer-events: auto/, 'the preview takes clicks');
+  assert.match(cam, /\.pv-x \{[^}]*pointer-events: auto/, 'the close button too');
+  assert.match(cam, /pv-grip/, 'a corner to resize it'); assert.match(cam, /localStorage\.setItem\(PLACE/, 'its place is kept');
   assert.match(cam, /R\.cameraHit = over/); assert.match(cam, /inRect\(pvRect\(\), x, y\)/, 'close button is a hit rect');
   assert.match(cam, /const show = on && !!stream && pvCfg\.on && !pvHidden/, 'only while the camera is on and holds a stream');
   assert.match(cam, /stream\?\.getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\);[\s\S]*paintPreview\(\);\s*\};/, 'stop releases tracks then hides');

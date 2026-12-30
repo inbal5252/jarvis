@@ -31,14 +31,25 @@ export function savings(t) {
   return `Total per month ${fmt(sum/12)} · per year ${fmt(sum)}. I treated unlabeled amounts as monthly. Largest cost to review is ${rows[0].name} at ${fmt(rows[0].year)} per year. Nothing was cancelled.`;
 }
 
+/** "tell me to check totals" said as a person would: "Time to check your totals." (30 Dec: he said "Watch and act, check totals"). */
+export function remindLine(words){
+  let w=tidy(words).replace(/^(?:to|that) +/i,'').replace(/[.!]+$/,'');
+  w=w.replace(/\bmy\b/gi,'your').replace(/\bme\b/gi,'you').replace(/\bI am\b/g,'you are').replace(/\bI\b/g,'you');
+  if(/^(?:check|look|save|send|call|drink|take|stand|stretch|start|stop|finish|go|get|buy|pay|write|read|open|close|move|turn|put|clean|eat|sleep|rest|breathe|reply|answer|review|upload|post|lock|charge)\b/i.test(w)){
+    w=w.replace(/^(\w+) (?!your\b|the\b|a\b|an\b|it\b|them\b|you\b|out\b|up\b|to\b|in\b|on\b|off\b|with\b|for\b)([a-z])/i,'$1 your $2');
+    return 'Time to '+w.charAt(0).toLowerCase()+w.slice(1)+'.';
+  }
+  return w;
+}
+
 export function createDesk(d) {
   const store=d.file('one-word'), list=()=>store.load().list??[];
   let job=null, watch=null, checking=false;
-  const message=body=>d.tell({title:'Watch and act',body});
+  const message=body=>d.tell({title:'Watch and act',body,spokenAlone:true}); // the reminder itself is what he hears, not the feature's name
   async function action(input) {
     const t=tidy(input);
     if (!d.may() || !safeAction.test(t)) return 'I stopped before an unsupported action.';
-    if (/^tell me /i.test(t)) return t.slice(8).replace(/^to +/i,'');
+    if (/^tell me /i.test(t)) return remindLine(t.slice(8));
     if (/^show (?:my )?routines$/i.test(t)) return names();
     if (/^open /i.test(t)&&!/(?:build|report|model|video)$/i.test(t)) {
       const app=t.slice(5);
@@ -122,7 +133,9 @@ export function createDesk(d) {
     if(/^watch status$/i.test(t))return Promise.resolve(watch?'Watching for '+(watch.app?rules[0]?.what:watch.word)+'.':'No active watch.');
     if(/^stop (?:local work|second opinion|money scout|background read|routine)$/i.test(t)){job?.abort();return Promise.resolve('Stopped.');}
     if (/^(?:list|show)(?: my)? (?:one[- ]word routines|shortcuts)$/i.test(t))return Promise.resolve(names());
-    if ((m=/^(?:one[- ]word routine|teach once|remember routine)(?: called)?[,: ]+([a-z][a-z0-9-]{2,24})[,:] +(.+)$/i.exec(t))) {
+    // Speech often hears "one word the routine check totals. open …" (30 Dec): the name may be two words, ended by a full stop.
+    if ((m=/^(?:one[- ]?word(?: the)? routine|teach once|remember routine)(?: called)?[,: ]+([a-z][a-z0-9-]{1,24}(?: [a-z][a-z0-9-]{1,24})?)[,:.] +(.+)$/i.exec(t))) {
+      m[1]=m[1].replace(/ /g,'');
       const c=parseMacro('create a routine called '+m[1]+': '+m[2],[]);
       if (!d.may()) return Promise.resolve('Actions are off on this Mac.');
       if(!c||c.kind!=='create'||!c.steps.every(s=>safeAction.test(s))||d.secret(t))return Promise.resolve('Use a reminder, a timer, a built-in Mac app or a local result. Try “One-word routine Focus: open Calculator, then tell me to check totals”.');
@@ -132,7 +145,7 @@ export function createDesk(d) {
     }
     const routine=list().find(x=>x.name===t.toLowerCase().replace(/^run /,''));
     if(routine)return start(()=>runSteps(routine.steps));
-    if (/^(?:one[- ]word routine|remember routine)\b/i.test(t))return Promise.resolve('Try “One-word routine Focus: open Calculator, then tell me to check totals”.');
+    if (/^(?:one[- ]?word(?: the)? routine|remember routine)\b/i.test(t))return Promise.resolve('Try “One-word routine Focus: open Calculator, then tell me to check totals”.');
     if (/^teach once(?: called [^,:]+)?$/i.test(t))return d.may()?d.teach.start(t.replace(/^teach once(?: called )?/i,'')):Promise.resolve('Actions are off.');
     if (/^(?:finish teaching|done teaching)$/i.test(t))return d.teach.done();
     if (/^(?:cancel teaching|stop teaching)$/i.test(t))return d.teach.cancel();

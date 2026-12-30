@@ -13,7 +13,7 @@ export function parseGoalMode(text) {
   const op = /^(stop|end|cancel|pause|resume|continue) (?:the |my )?goal(?: mode)?$/i.exec(t)?.[1];
   if (op) return {op:/pause/i.test(op)?'pause':/continue|resume/i.test(op)?'resume':'stop'};
   const length = span.exec(t);
-  const prefix = /^(?:(?:start|run|use|enter) )?(?:goal mode|work on (?:this |my |the )?goal)\b[:, ]*/i;
+  const prefix = /^(?:(?:start|run|use|enter) )?(?:goal mode|go(?:al)?[- ]mode|gold mode|work on (?:this |my |the )?goal)\b[:, ]*/i; // "go mode": how speech heard it on 30 Dec
   if (!prefix.test(t) && !(length && /^(?:keep )?work (?:on |for )/i.test(t))) return null;
   const n = length ? minutes[length[1].toLowerCase()] ?? Number(length[1]) : 2;
   const duration = n * (/^m/i.test(length?.[2]) ? 1 : 60);

@@ -61,7 +61,7 @@ test('the two shortcuts are made, signed and opened together', async () => {
 });
 test('he is told once before a job uses his Mac, has a moment to stop it, and sees where it goes', async () => {
   const told = [], notes = [], make = createHeads({ tell: (x) => told.push(x), note: (x) => notes.push(x), waitMs: 20 }), w = make(); assert.ok(!moves('web_search') && !moves('take_screenshot') && moves('focus_app'));
-  await w('web_search', {}, 'check my mail'); assert.equal(told.length, 0); const t0 = Date.now(); await w('focus_app', { app: 'WhatsApp' }, 'check my WhatsApp.'); assert.ok(Date.now() - t0 >= 18); await w('open', { target: 'https://www.google.com/x' }, 'check my WhatsApp'); await w('open', { target: 'https://www.google.com/y' }, 'x'); assert.equal(told.length, 1); assert.match(told[0], /going to use your Mac now for “check my WhatsApp”.*stop the job/); assert.deepEqual(notes, ['Going to WhatsApp…', 'Opening google.com…']);
+  await w('web_search', {}, 'check my mail'); assert.equal(told.length, 0); const t0 = Date.now(); await w('focus_app', { app: 'WhatsApp' }, 'check my WhatsApp.'); assert.ok(Date.now() - t0 >= 18); await w('open', { target: 'https://www.google.com/x' }, 'check my WhatsApp'); await w('open', { target: 'https://www.google.com/y' }, 'x'); assert.equal(told.length, 1); assert.match(told[0], /use your screen for this now\. Say stop/); assert.deepEqual(notes, ['Going to WhatsApp…', 'Opening google.com…']);
   const ctl = new AbortController(), v = make()('open', { target: 'Notes' }, 'x', ctl.signal); ctl.abort(); await assert.rejects(v, /stopped/);
 });
 test('a message to himself: two cards with his name are one, his number is asked once, "the WhatsApp one" is understood', async () => {

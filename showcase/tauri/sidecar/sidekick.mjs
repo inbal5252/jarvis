@@ -6,7 +6,7 @@ import { APP_CATALOG, appCallGuard, connectionRows, installedAppName } from './a
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
 import { chromeOpenArgs, chromeProfiles, profileFor } from './chromeprofiles.mjs';
-import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs'; import { restMemory } from './restmemory.mjs';
+import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs'; import { restMemory } from './restmemory.mjs'; import { appBundle, NEW_DOC } from './appfind.mjs';
 import { createChromeDirect } from './chromedirect.mjs'; import { createStandby, parseStandby } from './standby.mjs'; import { recallHelper } from './recallwire.mjs'; import { createAvoid, createBrowsers, createObscura, parseObscura } from './obscura.mjs'; import { removedLine } from './removed.mjs'; import { handsClicker, SKIP_WORDS, skipAdNow } from './skipad.mjs'; import { parseWebFast } from './webfast.mjs'; import { createSeen } from './seenclick.mjs'; import { isScreenJob, restUntil, SCREEN_FIRST_MS } from './jobfast.mjs'; import { stockRefusal, answerAgain } from './refusal.mjs'; import { AUTOMATION_HELP } from './chromeui.mjs';
 import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
@@ -388,6 +388,8 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
     const table = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
     for (const [k, d] of Object.entries(DEFAULTS)) if (Array.isArray(d) ? !Array.isArray(config[k]) : table(d) && !table(config[k])) config[k] = structuredClone(d);
   } else config.safetyDefaultsV2 = true; // a new install already has the new defaults
+  // Once (30 Dec): the camera stops coming on when he speaks, whatever was saved before; he turns it on himself from now on.
+  if (!config.cameraManualOnly) { config.cameraOnSpeak = false; config.cameraManualOnly = true; }
   // Before voices were per look: the one picked becomes the current look's.
   for (const [one, each] of [['geminiVoice', 'geminiVoices'], ['studioVoice', 'studioVoices']]) {
     if (!(one in config)) continue;
@@ -489,7 +491,7 @@ const liveOpts = {
     } finally { s.close(); }
   },
   canReuseShot: () => canReuseShotNow(),
-  getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], backupKey: async () => (config.geminiBackupSaved ? await geminiBackupKey().catch(() => null) : null), log: (kind, data) => logLine(kind, data),
+  getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], backupKey: async () => (config.geminiBackupSaved ? await geminiBackupKey().catch(() => null) : null), keyPref: () => config.geminiKeyPref ?? null, log: (kind, data) => logLine(kind, data),
   // One picture a second is the most Live takes: with the camera and the screen both on they take turns. Never a private window.
   frames: { eyes: () => phoneEyes.on(), on: () => !standbyQuiet && (phoneEyes.on() || camera.on || screenShareOn()), frame: ((macFrame) => async () => (phoneEyes.on() ? phoneEyes.latest() : macFrame()))(takeTurns([
     { on: () => camera.on, frame: async () => { const i = await camera.sample(); return i ? { mimeType: i.mediaType, data: i.data } : null; } },
@@ -512,7 +514,8 @@ const screenShare = { at: 0, timer: null, skipped: 0 };
 // are still skipped frame by frame.
 const speakEyesOn = (key) => config[key] !== false && onLiveModel() && !transcribe.on();
 const stillGoing = () => voiceBusy || busy;
-const speakCam = createSpeakEyes({ enabled: () => speakEyesOn('cameraOnSpeak'), isOn: () => camera.on, set: (on) => camera.set(on, on ? 'speak' : 'speak_end'), active: stillGoing });
+// The camera only on his word (30 Dec: "from now on just let me activate it manually"): Camera while I talk is off unless he switches it on.
+const speakCam = createSpeakEyes({ enabled: () => config.cameraOnSpeak === true && speakEyesOn('cameraOnSpeak'), isOn: () => camera.on, set: (on) => camera.set(on, on ? 'speak' : 'speak_end'), active: stillGoing });
 const speakScreen = createSpeakEyes({ enabled: () => speakEyesOn('screenOnSpeak'), isOn: () => screenShareOn(), set: (on) => setScreenShare(on, on ? 'speak' : 'speak_end'), active: stillGoing });
 const eyesOpen = () => { speakCam.begin(); speakScreen.begin(); };
 const eyesRest = () => { speakCam.release(); speakScreen.release(); };
@@ -1031,7 +1034,7 @@ async function secondKeyCreds(provider, model, scheduled) {
   const key = await geminiBackupKey();
   if (!key) return null;
   const mainFree = !limits.laneLimited(model, 'main'), backupFree = !limits.laneLimited(model, 'backup');
-  const useSecond = scheduled ? backupFree || !mainFree : !mainFree && backupFree;
+  const useSecond = config.geminiKeyPref === 'backup' ? backupFree || !mainFree : scheduled ? backupFree || !mainFree : !mainFree && backupFree;
   lastLane.set(model, { lane: useSecond ? 'backup' : 'main', at: Date.now() });
   if (!scheduled) chatLane.set(model, useSecond ? 2 : 1);
   return useSecond ? { accessToken: key } : null;
@@ -1336,11 +1339,25 @@ function speakLocalResult(line){
   say(line,'happy');
   if(config.voice!==false&&config.liveAudio!==false)ui({kind:'speech',id:'local-'+Date.now().toString(36),local:line});
 }
+// A long answer in voice mode goes into a page he can read, and he hears one or two sentences (30 Dec: a second opinion and a
+// Money Scout report were each read out for half a minute). The page is a plain text file in ~/Documents/Jarvis, opened at once.
+const LONG_SPOKEN = 320;
+async function longAnswerDoc(title, body) {
+  const dir = path.join(HOME, 'Documents', 'Jarvis'), name = `${String(title || 'Answer').replace(/[^\p{L}\p{N} -]+/gu, '').trim().slice(0, 50) || 'Answer'} ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.txt`;
+  await fs.mkdir(dir, { recursive: true }); const f = path.join(dir, name); await fs.writeFile(f, `${title}\n\n${body}\n`);
+  if (MAC) execFile('/usr/bin/open', ['-a', 'TextEdit', f], () => {});
+  return f;
+}
+const gist = (t) => { const s = String(t).replace(/\s+/g, ' ').trim().match(/[^.!?]+[.!?]+/g) ?? [String(t)]; let g = ''; for (const x of s) { if ((g + x).length > 200 && g) break; g += x; } return g.trim(); };
 function localNotice(x){
   localChat.note(x);
   if(!chatWatch || config.replies === 'voice'){
     const body=x.preview?x.preview.intro:x.body;
-    speakLocalResult(x.title+'. '+clipWords(String(body||'').replace(/Open (?:result|build) [a-f0-9]{8}/gi,'Open it in Chat'),500));
+    if (config.replies === 'voice' && !x.spokenAlone && String(body || '').length > LONG_SPOKEN) {
+      void longAnswerDoc(x.title, String(body)).then(() => speakLocalResult(`${gist(body)} I've opened the full ${String(x.title || 'answer').toLowerCase()} for you to read.`), () => speakLocalResult(x.title+'. '+clipWords(String(body),500)));
+      return;
+    }
+    speakLocalResult((x.spokenAlone?'':x.title+'. ')+clipWords(String(body||'').replace(/Open (?:result|build) [a-f0-9]{8}/gi,'Open it in Chat'),500));
   }
 }
 function deliverLocal(user, reply, { textOnly = false, live: inLive = false, answer = null, spoken = reply } = {}, record) {
@@ -1640,6 +1657,30 @@ function skipAdLine(said = '') {
   const t0 = Date.now(), run = (args) => new Promise((ok, no) => execFile('osascript', args, { timeout: 5000 }, (e, out, err) => (e ? no(new Error(String(err || e.message))) : ok(out))));
   return skipAdNow({ run, realClick: MAC ? handsClicker((...a) => handsSig(...a)) : null, seen: MAC ? createSeen((...a) => handsSig(...a)) : null, automationHelp: AUTOMATION_HELP, most, signal: skipHalt.signal }).then((line) => { logLine('skip_ad', { ms: Date.now() - t0 }); return line; }).catch(() => 'I could not press Skip just now.');
 }
+/** "Open Calculator", "launch Notes", "open Chrome": an app that is really installed, opened by fixed code. Anything more ("open
+ *  Chrome and search…", a site, a file) is left to the model. → true when it took it. */
+function openAppRoute(text) {
+  const m = /^\s*(?:(?:hey\s+)?jarvis[,.]?\s+)?(?:please\s+|can you\s+|could you\s+)?(?:open|launch|start|bring up)\s+(?:the\s+|my\s+)?([\p{L}\p{N} .'&-]{2,40}?)(?:\s+app)?(?:\s+please)?\s*[.!?]?\s*$/iu.exec(String(text ?? ''));
+  if (!m || !config.allowActions || pending.size > 0 || missions.awaitingApproval()) return false;
+  const name = m[1].trim(); if (/^(?:a |an |new |it$|that$|this$|the link|my (?:last|latest))/i.test(name) || NEW_DOC.test(name)) return false;
+  const at = appBundle(name); if (!at) return false;
+  const app = path.basename(at, '.app'), t0 = Date.now();
+  void tools.find((x) => x.name === 'open').execute({ target: app }).then((r) => { logLine('quick_open', { ms: Date.now() - t0, ok: !/not running|isn't|couldn't/i.test(String(r)) }); speakLine(/not running|did not start/i.test(String(r)) ? `I asked ${app} to open, but it didn't start.` : `${app} is open.`, 'happy'); }, (e) => speakLine(String(e?.message ?? e).split('.')[0] + '.', 'concerned'));
+  return true;
+}
+/** "Switch to my second Gemini key" / "go back to my first key" (30 Dec: he was told it can't be done, then a job started). */
+function parseKeySwitch(t) {
+  const w = String(t).toLowerCase();
+  if (!/\bkey\b/.test(w) || !/\b(?:switch|change|swap|move|use|go|start using|put)\b/.test(w)) return null;
+  if (/\b(?:second|backup|back-up|other|2nd|another|spare)\b/.test(w) && !/\bback to (?:my |the )?(?:first|main|1st|original|normal)\b/.test(w)) return 'backup';
+  if (/\b(?:first|main|1st|original|normal|primary)\b/.test(w)) return 'main';
+  return null;
+}
+function keySwitchLine(lane) {
+  if (lane === 'backup' && !config.geminiBackupSaved) return 'You haven’t saved a second Gemini key yet. Add it on the Model page, under the second key, and I’ll switch to it.';
+  config.geminiKeyPref = lane === 'backup' ? 'backup' : null; saveConfig(); liveChat.reconnect(); logLine('key_switch', { lane });
+  return lane === 'backup' ? 'Done. I’m using your second Gemini key now, for talking and for jobs, until you tell me to go back.' : 'Done. I’m back on your first Gemini key.';
+}
 /** "overnight, …" and other things done by fixed code, among them the answer for a removed part. → the line for him, or null. */
 function workLine(text, opts) { return working.during(workDo(text, opts), 'Working on it'); }
 function workDo(text, { onPhone = false } = {}) {
@@ -1648,6 +1689,7 @@ function workDo(text, { onPhone = false } = {}) {
   const more = MAC ? helpers?.said(t, { phone: onPhone }) : null; if (more) return Promise.resolve(more).catch((x) => { logLine('helpers', { error: String(x?.message ?? x).slice(0, 160) }); return /no model|answered/.test(String(x?.message)) ? 'No model answered just now. Try again in a minute.' : `That did not work: ${clipWords(String(x?.message ?? x), 140)}`; });
   const ahead = assistant?.said(t); if (ahead) return ahead;
   const made = MAC && config.allowActions ? studio?.said(t, { phone: onPhone }) ?? workshop?.said(t, { phone: onPhone }) : null; if (made) return made.catch((x) => { logLine('workshop', { error: String(x?.message ?? x).slice(0, 160) }); return /no model|answered/.test(String(x?.message)) ? 'No model answered just now. Try again in a minute.' : `That did not work: ${clipWords(String(x?.message ?? x), 140)}`; });
+  const kp = parseKeySwitch(t); if (kp) return Promise.resolve(keySwitchLine(kp));
   if (asksSelfChange(t)) return Promise.resolve(NO_SELF_CHANGE);
   const sb = !onPhone && parseStandby(t, { waiting: standby.active }); if (sb) return standbyDo(sb.on, { wake: sb.wake }).then((l) => l ?? 'I am here.');
   const ob = MAC && parseObscura(t); if (ob) return Promise.resolve(obscuraLine(ob));
@@ -2642,6 +2684,8 @@ function liveHeardHook(heard, early = false) {
     if (!h) return;
     if (typeof voiceAsks !== 'undefined' && !missions.awaitingApproval() && voiceAsks.answer(h)) { logLine('asked_answer', { by: 'live' }); return 'quiet'; } // the take had begun before the question came up
     if (typeof transcribe !== 'undefined' && TRANSCRIBE_START.test(h)) { transcribe.set(true, 'voice'); return true; } // "start transcribing" said to Live
+    { const kp = typeof parseKeySwitch === 'function' ? parseKeySwitch(h) : null; if (kp) { speakLine(keySwitchLine(kp), 'happy'); return true; } } // "switch to my second key" said to Live
+    if (typeof openAppRoute === 'function' && typeof MAC !== 'undefined' && MAC && openAppRoute(h)) return true; // "open Calculator": opened here at once, no model round trip (30 Dec: 5 to 22 s)
     if (typeof instinctRoute === 'function') { const i = instinctRoute(h, { live: true }); if (i) return i; }
     { const e = typeof everydayRoute === 'function' && everydayRoute(h, { live: true }); if (e) return e; } // timers, layouts, undo, a quiz answer, said to a Live model
     if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return true; }
@@ -2805,6 +2849,7 @@ if (process.platform === 'linux' && HANDS_OK) tools.push({
   },
 });
 let requestNo = 0; // the request being answered (nextTurn), for holdAfterLaunch
+let pillHidden = false; // he pressed the pill's ×: unclear sounds after that get no "say it again" until he asks something (30 Dec)
 holdAfterLaunch(tools, () => requestNo);
 leanTools(tools); // short schemas for the model (lean.mjs)
 
@@ -4134,6 +4179,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), ...silentFlag(text), speech: voice?.id ?? null } : { type: 'done', ...silentFlag(text), speech: voice?.id ?? null, ...(controller.signal.aborted ? { quiet: true } : {}), ...(turnToolEnds > 0 ? { ran: true } : {}), ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t, ...googleKey(use) });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
+    if (String(lastReply ?? '').trim() || turnToolEnds) pillHidden = false; // a real exchange: the pill is back in use
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     // Live could not make out the take: not a failure. He is asked to say it again; nothing is recorded as failed.
@@ -4170,7 +4216,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (retryNext) ui({ kind: 'agent', e: { type: 'done', ...silentFlag(text) } });
     else if ((controller.signal.aborted && quiet) || unclear) {
       // Unclear: say it again first (the pill shows the line and clears after it), and log last: nothing here may throw before it.
-      if (unclear) { speakLine("I didn't catch that. Say it again?", 'concerned'); try { logLine('live_unclear', { turn: requestNo, called: err.called, ms: err.ms, toolAgoMs: err.toolAgoMs, firstResponseMs: err.firstResponseMs, heard: err.heard, modelChars: err.modelChars }); } catch { /* a log line never blocks the line */ } }
+      if (unclear && !pillHidden) { speakLine("I didn't catch that. Say it again?", 'concerned'); try { logLine('live_unclear', { turn: requestNo, called: err.called, ms: err.ms, toolAgoMs: err.toolAgoMs, firstResponseMs: err.firstResponseMs, heard: err.heard, modelChars: err.modelChars }); } catch { /* a log line never blocks the line */ } }
       ui({ kind: 'agent', e: { type: 'done', quiet: true, ...silentFlag(text) } });
     }
     else {
@@ -4429,11 +4475,13 @@ async function setReplies(mode) {
 // With a Live model as his voice there is no other voice to read a line out: everything the app answered by itself after a moment (closing apps, a job that is done, how it
 // is going, a timer) was only a bubble, and he wrote "no voice" next to it. Live says those lines too now, one after the other, and never over him.
 const liveLines = () => config.replies === 'voice' && onLiveModel() && config.liveAudio !== false && !onboarding;
-let liveLineEpoch = 0, liveLineActive = null, liveLineRunning = Promise.resolve();
+let liveLineEpoch = 0, liveLineActive = null, liveLineRunning = Promise.resolve(); const liveLineSaid = new Map();
 const liveLinePlayers = new Set();
 function cancelLiveLine() { liveLineEpoch++; const active = liveLineActive; liveLineActive = null; active?.ctl.abort(); for(const player of liveLinePlayers)player.abort(); liveLinePlayers.clear(); }
 function sayLive(text, again = false, epoch = liveLineEpoch) {
   const line = String(text).replace(/https?:\/\/\S+/g, 'the link').replace(/\s+/g, ' ').trim(), asked = Date.now(); if (!line) return;
+  // The same line twice in a short time is said once (30 Dec: most local answers were spoken twice, the second 5 to 25 s later).
+  if (!again) { const k = line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); for (const [x, t] of liveLineSaid) if (asked - t > 30_000) liveLineSaid.delete(x); if (liveLineSaid.has(k)) { logLine('live_line', { skipped: 'repeat' }); return; } liveLineSaid.set(k, asked); }
   // On a phone call the Mac stays quiet: he hears it on the phone (25 December: both talked at once). Not for "away" alone: with "I'm not home"
   // switched on while he sat at the Mac, every answer was silent (25 December, 10:40).
   if (callQuiet.line(line)) { logLine('live_line', { skipped: 'call' }); return; }
@@ -4442,7 +4490,7 @@ function sayLive(text, again = false, epoch = liveLineEpoch) {
     for (let i = 0; i < 60 && voiceBusy && epoch === liveLineEpoch; i++) await new Promise((r) => { setTimeout(r, 200); }); if (epoch !== liveLineEpoch || voiceBusy || Date.now() - asked > 25_000) return;
     const ctl = new AbortController(), id = `ll${Date.now().toString(36)}`, player = livePlayback({ emit: ui, stop: rid => ui({kind:'speech',id:rid,stop:true}), id, muted: false, append: true }), stop = setInterval(() => { if (voiceBusy) ctl.abort(); }, 100), over = setTimeout(() => ctl.abort(), 40_000); let ok = false;
     liveLineActive = { ctl, player }; liveLinePlayers.add(player); if(liveLinePlayers.size>128)liveLinePlayers.delete(liveLinePlayers.values().next().value);
-    try { for await (const e of liveEvents(liveSession(''), `(System, not ${userName}: say this to ${userName} now in your own voice, word for word and nothing else: ${JSON.stringify(clipWords(line, 600))} Call no tool, add nothing, promise nothing.)`, { player, signal: ctl.signal, runTool: async () => ({ text: 'Just say the line.', isError: true, images: [] }) })) { if (e.type === 'error') throw e.error; } ok = player.heard; if (ctl.signal.aborted) player.abort(); else player.end(); }
+    try { for await (const e of liveEvents(liveSession(''), `(System, not ${userName}: say this to ${userName} now in your own voice, word for word and nothing else: ${JSON.stringify(clipWords(line, 600))} Call no tool, add nothing, promise nothing.)`, { player, signal: ctl.signal, relay: true, runTool: async () => ({ text: 'Just say the line.', isError: true, images: [] }) })) { if (e.type === 'error') throw e.error; } ok = player.heard; if (ctl.signal.aborted) player.abort(); else player.end(); }
     catch (e) { player.abort(); logLine('live_line', { error: String(e?.message ?? e).slice(0, 120) }); } finally { clearInterval(stop); clearTimeout(over); if (liveLineActive?.ctl === ctl) liveLineActive = null; }
     logLine('live_line', { ok, ms: Date.now() - asked, chars: line.length });
     // Cut off before a single sound, within a few seconds (the end of his own sentence still in the microphone): said once more when it is quiet,
@@ -4980,7 +5028,7 @@ function panelState() {
   const doing = activity.doing();
   const today = usage.today(),localDoing=safe(()=>goingOn().map(x=>x.label).join(' · '),'');
   return {
-    rise: riseAt && Date.now() - riseAt < 20_000 ? riseAt : null, standby: standby.active, standbyClap:config.standbyClap!==false,standbyWake: WAKE_OK?wakeName(config):null, camera: camera.on, openLine: liveMicReady() ? { ...openLine.view(), headphones: config.openHeadphones === true } : null, transcribe: transcribe.on(), clipHistory: MAC ? config.clipHistory === true : null, contextAware: config.contextAwareness !== false, instinctAsk: config.instinctAddress ? config.instinctSkipApproval === false : null, cameraOnSpeak: config.cameraOnSpeak !== false, screenOnSpeak: config.screenOnSpeak !== false, screenShare: screenShareOn(), screenShareOk: onLiveModel(), coach: coach.on ? { goal: coach.goal, paused: coach.paused } : null, version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
+    rise: riseAt && Date.now() - riseAt < 20_000 ? riseAt : null, standby: standby.active, standbyClap:config.standbyClap!==false,standbyWake: WAKE_OK?wakeName(config):null, camera: camera.on, openLine: liveMicReady() ? { ...openLine.view(), headphones: config.openHeadphones === true } : null, transcribe: transcribe.on(), clipHistory: MAC ? config.clipHistory === true : null, contextAware: config.contextAwareness !== false, instinctAsk: config.instinctAddress ? config.instinctSkipApproval === false : null, cameraOnSpeak: config.cameraOnSpeak === true, screenOnSpeak: config.screenOnSpeak !== false, screenShare: screenShareOn(), screenShareOk: onLiveModel(), coach: coach.on ? { goal: coach.goal, paused: coach.paused } : null, version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
     interaction: (() => { try { return interaction.get(); } catch { return null; } })(),
@@ -5938,7 +5986,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'camera_toggle') { speakCam.manual(); camera.set(typeof m.on === 'boolean' ? m.on : !camera.on); }
   else if (m.type === 'dash') onDash(m);
   else if (m.type === 'camera_speak_toggle') {
-    config.cameraOnSpeak = typeof m.on === 'boolean' ? m.on : config.cameraOnSpeak === false; saveConfig();
+    config.cameraOnSpeak = typeof m.on === 'boolean' ? m.on : config.cameraOnSpeak !== true; config.cameraManualOnly = true; saveConfig();
     if (config.cameraOnSpeak === false) speakCam.off();
     panel(); menu();
   }
@@ -6034,6 +6082,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   // A second launch with a flag (roamies --talk and friends, bound to keys on Wayland); --summon and --panel the shell does itself.
   else if (m.type === 'cli') onCli(String(m.action ?? '')).catch((e) => console.error('cli', e));
   else if (m.type === 'login_item_status') onLoginStatus(m);
+  else if (m.type === 'pill_hidden') { pillHidden = true; logLine('pill_hidden', {}); }
   else if (m.type === 'notch_screen') { notchScreen = !!m.on; notchUi(); voiceConfig(); menu(); }
   // The agents' corner: Stop, Allow / Don't allow, a file tile, Open folder, and closing a shelf or a failed row.
   else if (m.type === 'agent_stop') agents.stop(String(m.id));
@@ -6200,6 +6249,7 @@ const inFinder = async () => { const r = await runTool('osascript', ['-e', 'tell
 var helpers = createHelpers({
   teach:recall?.teach, timer:t=>everyday.handle(t)?.now, launch:async app=>(await runTool('/usr/bin/open',['-a',app])).ok,
   localTell:localNotice,
+  bigJob: (words) => (config.allowActions && config.bigJobs !== false ? bigJobs.add(String(words), { origin: 'mac' }) : null), // a build too big for the quick page maker
   local: onDevice, apps: studio.apps, coach, capture: width => coachShotFn(String(width)), guideCapture: width => coachShotFn(String(width),'front'), hint: text => {if(chatWatch)localChat.note({title:'Live Guide',body:text});else say(text,'happy');},
   tasks: () => listTasks({ limit: 700 }), act: (words) => { logLine('routine_words', { chars: words.length }); enqueue(words); }, here: async () => !presence.away() && await macIdle() < 5 * 60_000, limit: ownHelpers,
   /** The Mac's own window to choose files. The dashboard steps aside, or it would lie on top of it, and comes back after. */

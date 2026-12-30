@@ -28,7 +28,7 @@
 .cam-btn.on .cam-dot { display: block; }
 @keyframes cam-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .cam-btn .cam-dot { animation: none; } }
-.cam-pv { position: fixed; z-index: 6; display: none; width: var(--pv-w, 320px); aspect-ratio: 16 / 9; overflow: hidden; pointer-events: none;
+.cam-pv { position: fixed; z-index: 6; display: none; width: var(--pv-w, 320px); aspect-ratio: 16 / 9; overflow: hidden; pointer-events: auto; cursor: grab; touch-action: none; user-select: none;
   border: 1px solid var(--roam-edge); border-radius: 18px; background: #000; box-shadow: 0 8px 28px rgba(0,0,0,.4); }
 .cam-pv.on { display: block; }
 .cam-pv.bottom-left { left: 14px; bottom: 14px; } .cam-pv.top-left { left: 14px; top: 14px; } .cam-pv.top-right { right: 14px; top: 14px; }
@@ -41,6 +41,8 @@
 .cam-pv .pv-x { position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;
   background: rgba(0,0,0,.55); color: #fff; font: 600 12px/1 var(--roam-mono); opacity: .6; }
 .cam-pv .pv-x:hover, .cam-pv .pv-x:focus-visible { opacity: 1; }
+.cam-pv.moving { cursor: grabbing; }
+.cam-pv .pv-grip { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,.55) 50% 60%, transparent 60% 70%, rgba(255,255,255,.55) 70% 80%, transparent 80%); }
 @media (prefers-reduced-motion: reduce) { .cam-pv .pv-live { animation: none; } }
 `;
   const style = document.createElement('style');
@@ -49,14 +51,21 @@
 
   let btn = null, label = null, stream = null, video = null, starting = 0, on = false;
   let pv = null, pvVideo = null, pvTag = null, pvX = null, pvHidden = false, pvTimer = 0, pvCfg = { on: true, corner: 'bottom-left', width: 320 };
+  // Where he dragged it and how big he made it (30 Dec: it covered part of the screen): kept in this window's storage.
+  const PLACE = 'jarvis-camera-preview';
+  let place = null; try { place = JSON.parse(localStorage.getItem(PLACE) || 'null'); } catch { place = null; }
+  const keepPlace = () => { try { localStorage.setItem(PLACE, JSON.stringify(place)); } catch { /* storage off: it moves for now only */ } };
+  const clampPlace = (p) => { const w = Math.min(720, Math.max(160, p.w)), h = w * 9 / 16; return { w, x: Math.min(Math.max(0, p.x), Math.max(0, innerWidth - w)), y: Math.min(Math.max(0, p.y), Math.max(0, innerHeight - h)) }; };
   const send = (m) => window.__TAURI__?.core?.invoke?.('sidecar_send', { msg: m }).catch(() => {});
   // The self-view: only while the camera is on, a stream is held, the setting is on and it wasn't closed this time.
   const paintPreview = () => {
     const show = on && !!stream && pvCfg.on && !pvHidden;
     if (show && !pv) buildPreview();
     if (!pv) return;
-    pv.className = `cam-pv ${pvCfg.corner}${show ? ' on' : ''}`;
-    pv.style.setProperty('--pv-w', `${pvCfg.width}px`);
+    pv.className = `cam-pv ${place ? '' : pvCfg.corner}${show ? ' on' : ''}`;
+    if (place) { const p = clampPlace(place); Object.assign(pv.style, { left: `${p.x}px`, top: `${p.y}px`, right: 'auto', bottom: 'auto' }); pv.style.setProperty('--pv-w', `${p.w}px`); }
+    else { Object.assign(pv.style, { left: '', top: '', right: '', bottom: '' }); pv.style.setProperty('--pv-w', `${pvCfg.width}px`); }
+    paint();
     if (show) { if (pvVideo.srcObject !== stream) { pvVideo.srcObject = stream; pvVideo.play?.().catch(() => {}); } }
     else { pvVideo.srcObject = null; clearTimeout(pvTimer); pvTag.classList.remove('sent'); }
   };
@@ -68,7 +77,18 @@
     pvX.title = 'Hide the preview (the camera stays on)'; pvX.setAttribute('aria-label', 'Hide the camera preview');
     pvX.addEventListener('click', () => { pvHidden = true; paintPreview(); send({type:'camera_preview_closed'}); });
     const dot = document.createElement('i'); dot.className = 'pv-live'; dot.setAttribute('aria-hidden', 'true');
-    pv.append(pvVideo, dot, pvTag, pvX);
+    const grip = document.createElement('i'); grip.className = 'pv-grip'; grip.title = 'Drag to make it bigger or smaller';
+    pv.append(pvVideo, dot, pvTag, pvX, grip);
+    // Drag the picture to move it; drag the corner to resize it.
+    pv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target === pvX) return;
+      const r = pv.getBoundingClientRect(), sizing = e.target === grip, sx = e.clientX, sy = e.clientY;
+      pv.setPointerCapture?.(e.pointerId); pv.classList.add('moving'); e.preventDefault();
+      const move = (m) => { place = clampPlace(sizing ? { x: r.left, y: r.top, w: r.width + (m.clientX - sx) } : { x: r.left + m.clientX - sx, y: r.top + m.clientY - sy, w: r.width }); paintPreview(); };
+      const up = () => { pv.removeEventListener('pointermove', move); pv.classList.remove('moving'); if (place) keepPlace(); };
+      pv.addEventListener('pointermove', move); pv.addEventListener('pointerup', up, { once: true }); pv.addEventListener('pointercancel', up, { once: true });
+    });
+    pv.addEventListener('dblclick', (e) => { if (e.target === pvX) return; place = null; try { localStorage.removeItem(PLACE); } catch {} paintPreview(); });
     document.body.appendChild(pv);
   };
   // A frame was just taken for the assistant: light the tag for a moment.
@@ -116,14 +136,16 @@
     if (!btn) return;
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-pressed', String(on));
-    btn.title = on ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see';
-    label.textContent = on ? 'Camera on' : 'Camera';
+    const hiddenNow = on && pvHidden && pvCfg.on;
+    btn.title = hiddenNow ? 'Camera on, preview hidden: press to show it (press again to turn the camera off)' : on ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see';
+    label.textContent = hiddenNow ? 'Camera on · show' : on ? 'Camera on' : 'Camera';
   };
   const build = () => {
     btn = document.createElement('button'); btn.type = 'button'; btn.className = 'cam-btn';
     btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 100-8 4 4 0 000 8"/></svg><i class="cam-dot" aria-hidden="true"></i><span></span>';
     label = btn.querySelector('span');
-    btn.addEventListener('click', () => send({ type: 'camera_toggle', on: !on }));
+    // With the preview hidden, the button brings it back first; otherwise it turns the camera on or off.
+    btn.addEventListener('click', () => { if (on && pvHidden && pvCfg.on) { pvHidden = false; paintPreview(); return; } send({ type: 'camera_toggle', on: !on }); });
     document.body.appendChild(btn);
     paint();
   };
@@ -148,8 +170,8 @@
   // Always there (off by default), so the button can be pressed.
   if (document.body) build(); else addEventListener('DOMContentLoaded', build, { once: true });
   const inRect = (r, x, y) => !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-  // Only the preview's close button takes clicks; the picture itself lets them through.
-  const pvRect = () => (pv?.classList.contains('on') ? pvX.getBoundingClientRect() : null);
+  // The whole preview takes clicks now: it is moved and resized by hand.
+  const pvRect = () => (pv?.classList.contains('on') ? pv.getBoundingClientRect() : null);
   const over = (x, y) => inRect(btn?.getBoundingClientRect(), x, y) || inRect(pvRect(), x, y);
   R.cameraHit = over;
   R.cameraPreviewRect = () => { const r = pvRect(); return r ? [r.left, r.top, r.width, r.height] : null; };

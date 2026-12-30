@@ -93,7 +93,7 @@ const decls = [{ functionDeclarations: [{ name: 'look', description: 'd' }] }];
   await collect(s.turn('hi'));
   const su = WS.made[0].sent[0].setup;
   assert.deepEqual(su.tools, decls);
-  assert.deepEqual(su.contextWindowCompression, { slidingWindow: {} });
+  assert.deepEqual(su.contextWindowCompression, { triggerTokens: '48000', slidingWindow: { targetTokens: '24000' } }); // bounded (30 Dec: replies slowed from 0.6 s to 3.4 s over an evening)
   assert.deepEqual(su.sessionResumption, {});
   assert.ok(su.inputAudioTranscription);
   s.close();

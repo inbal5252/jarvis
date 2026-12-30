@@ -42,7 +42,7 @@ import { createSeen } from './seenclick.mjs';
 import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, isBlankShot, isRunning, isRetryWords, clipboard, clipboardIsText, pasteInto, probeOf, macOpenArgs, showsFile, siteOf, sameSite, TEXT_EXT, wantsShown, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
 import { BRIEFING_NOW, isBriefingOnly } from './brief.mjs';
 import { WRAP_NOW, isWrapUpOnly } from './wrapup.mjs';
-import { chromeOpenArgs, findProfile } from './chromeprofiles.mjs';
+import { chromeOpenArgs, findProfile } from './chromeprofiles.mjs'; import { appBundle, NEW_DOC } from './appfind.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -1460,6 +1460,11 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
               mapped.push({ ...s, x, y, global: true, rel: [s.x, s.y] });
             }
             else if (live && i < upTo && s.id != null) { const c = live(s.id); mapped.push({ ...s, id: c.id, label: c.label }); }
+            // A keypad key by its other name ("AC" reads "C" once a number is typed, and its control is "All Clear"): that control, by id (30 Dec).
+            else if (s.do === 'click_text' && !preControls.some((c) => String(c.label ?? '').trim().toLowerCase() === String(s.text ?? '').trim().toLowerCase()) && (() => { const names = keyAliases(s.text).map((n) => n.toLowerCase()); return preControls.find((c) => c.id != null && !c.offscreen && names.includes(String(c.label ?? '').trim().toLowerCase())); })()) {
+              const names = keyAliases(s.text).map((n) => n.toLowerCase()), c = preControls.find((x) => x.id != null && !x.offscreen && names.includes(String(x.label ?? '').trim().toLowerCase()));
+              clickNotes.push(`"${s.text}" is the "${c.label}" button (id ${c.id})`); mapped.push({ ...s, do: 'click', id: c.id, label: c.label });
+            }
             else if (s.do === 'click_text' && asksProfileIcon(s.text) && profileButton(preControls)) { const p = profileButton(preControls); clickNotes.push(`"${s.text}" is the profile icon, button "${p.label}" (id ${p.id})`); mapped.push({ ...s, do: 'click', id: p.id, label: p.label }); }
             else mapped.push(s);
           }
@@ -1864,6 +1869,10 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         // A missing file used to come back as "There's no app called C:\…" (#159).
         if (isPath && !(await fs.stat(expand(t)).then(() => true, () => false))) { const near = await nearFile(expand(t)); if (near) { allowed(checkOpen(near, HOME, { executable: false })); t = near; } }
         if (isPath && !(await fs.stat(expand(t)).then(() => true, () => false))) throw new Error(`There's nothing at ${t}: no such file or folder. Check the path (or make the file first).`);
+        // "A new document" in an app is no app's name (30 Dec: "There's no app called New Document"): open the app, then ⌘N.
+        // Any other plain words with an app given open that app.
+        let newDoc = false;
+        if (app && !isUrl && !isPath) { newDoc = NEW_DOC.test(t); t = String(app).trim(); app = undefined; }
         // Was the app already up (maybe shutting down after a quit)? Then the check afterwards looks twice; a cold start needs one look.
         const wasUp = process.platform === 'darwin' && !isUrl && !isPath && !!appName(t) ? await isRunning(t).catch(() => false) : false;
         let r;
@@ -1887,6 +1896,11 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
         else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
         else r = await openLinuxApp(t);
+        // macOS lost the app by name while it is still installed (30 Dec: Chrome): open its bundle by its path instead.
+        if (r.err && process.platform === 'darwin' && /Unable to find application/i.test(r.stderr)) {
+          const want = prof ? 'Google Chrome' : inApp.length ? String(app) : !isUrl && !isPath ? t : null, at = want ? appBundle(want) : null;
+          if (at) r = await run('open', prof ? ['-a', at, '--args', `--profile-directory=${prof}`, t] : inApp.length ? ['-a', at, isPath ? expand(t) : t] : [at]);
+        }
         // "Open Google Docs": no such app, but it is a website he means.
         if (r.err && !inApp.length && !isPath && !isUrl && /Unable to find application/i.test(r.stderr) && siteOf(t)) return tools.find((x) => x.name === 'open').execute({ target: siteOf(t) });
         // A file for an app that isn't here ("open it in Word" without Word): it opens in the app that usually opens it, and he hears which.
@@ -1899,6 +1913,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         // `open -a` returns as soon as the launch is requested: say "opened" only once the app is running.
         if (process.platform === 'darwin' && !isUrl && !isPath && appName(t)) {
           if (!(await waitRunning(t, { reopen: () => run('open', ['-a', t]), confirm: wasUp }).catch(() => false))) return `Asked macOS to open ${t}, but it is not running (it did not start, or it quit again). I have not confirmed it opened: check with focus_app or take_screenshot before saying so.`;
+          if (newDoc && CAN_RUN) { const made = await hands('act', JSON.stringify({ app: t, steps: [{ do: 'key', key: 'cmd+n' }] })).then(() => true, () => false); return made ? `Opened ${t} and pressed ⌘N for a new document (the key was sent; a template picker may show first).` : `Opened ${t}, but couldn't press ⌘N for a new document: use act_in_app key cmd+n there.`; }
           return `Opened ${t}; it is running (${wasUp ? 'checked twice, a second apart' : 'checked'}; not necessarily in front: use focus_app to bring it forward).`;
         }
         // A link on a Mac: his helper reads the address of the page in front, so "it is open" is said from the page itself.

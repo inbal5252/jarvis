@@ -478,7 +478,7 @@ export function namedControl(mark, say) {
   const names = [...new Set(said.map(pick).filter(Boolean))];
   return names.length === 1 ? names[0] : null;
 }
-const NAMEABLE = new Set(['target', 'ring', 'point']);
+const NAMEABLE = new Set(['target', 'ring', 'point', 'highlight', 'frame', 'underline']); // highlight too: "the print button" landed on a random spot (30 Dec)
 /** A Live model's draw call, tidied before it runs (30 Dec: "The AC button is right here" said three times before one
  *  ring was drawn). x, y (w, h) put on the mark itself are its place, as if under at. A pixel guess for a control the
  *  mark names becomes that control's name: no screenshot needed, and the real button instead of the guessed spot. */
