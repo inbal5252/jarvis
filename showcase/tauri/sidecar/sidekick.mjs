@@ -6,7 +6,7 @@ import { APP_CATALOG, appCallGuard, connectionRows, installedAppName } from './a
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
 import { chromeOpenArgs, chromeProfiles, profileFor } from './chromeprofiles.mjs';
-import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs'; import { restMemory } from './restmemory.mjs'; import { appBundle, NEW_DOC } from './appfind.mjs'; import { createExtremeFocus, parseExtreme, EXTREME_END } from './extremefocus.mjs';
+import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs'; import { restMemory } from './restmemory.mjs'; import { appBundle, NEW_DOC } from './appfind.mjs'; import { createExtremeFocus, parseExtreme, EXTREME_END } from './extremefocus.mjs'; import { createSelfTest, SELFTEST_START, SELFTEST_STOP } from './selftest.mjs';
 import { createChromeDirect } from './chromedirect.mjs'; import { createStandby, parseStandby } from './standby.mjs'; import { recallHelper } from './recallwire.mjs'; import { createAvoid, createBrowsers, createObscura, parseObscura } from './obscura.mjs'; import { removedLine } from './removed.mjs'; import { handsClicker, SKIP_WORDS, skipAdNow } from './skipad.mjs'; import { parseWebFast } from './webfast.mjs'; import { createSeen } from './seenclick.mjs'; import { isScreenJob, restUntil, SCREEN_FIRST_MS } from './jobfast.mjs'; import { stockRefusal, answerAgain } from './refusal.mjs'; import { AUTOMATION_HELP } from './chromeui.mjs';
 import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
@@ -56,7 +56,7 @@ import {
   getModelsForProvider, getSupportedThinkingLevels, loginChatGPT, ollamaServedContext, parseLocalModelId, pointScale, registerRuntimeModels, resolveClaudeCodeBinary, revokeChatGPTSignIn, signInWithClaudeCode,
   signOutOfClaudeCode, storageKeyProvider, localAuthStorageKey,
 } from '@kenkaiiii/gg-core';
-import { execFile, execFileSync, fork } from 'node:child_process';
+import { execFile, execFileSync, fork, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -2702,6 +2702,7 @@ function liveHeardHook(heard, early = false) {
     if (typeof clipRoute === 'function' && clipRoute(h, { live: true })) return true; // "paste the second thing I copied" said to a Live model
     if (typeof weekRoute === 'function' && weekRoute(h, { live: true })) return true; // "how was my week"
     if (wrapRoute(h, { live: true })) return true; // "wrap up my day" said to a Live model
+    if (typeof selftestRoute === 'function' && selftestRoute(h, { live: true })) return true; // "run the self-test tonight at 1"
     if (typeof extremeRoute === 'function' && extremeRoute(h, { live: true })) return true; // "extreme focus for 2 hours"
     if (focusRoute(h, { live: true })) return true; // "focus for 45 minutes" said to a Live model
     if (typeof dashboardRoute === 'function' && dashboardRoute(h, { live: true })) return true; // "show my dashboard", "how did I sleep", goals said to a Live model
@@ -3381,7 +3382,7 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
   if (phone) { queued++; running = running.then(() => phoneRun(text, phone)).catch((e) => console.error('phone prompt', e)).finally(() => { if (--queued === 0) maybeCompact(); }); return running; }
   if (!news && !note && !intro) text = fromHebrew(text); // his own quick commands work in Hebrew too
   if (!suspect && !news && !note && !intro && !listenAfter && !image && quickRoute(text,{textOnly})) return running;
-  if (!news && !note && !listenAfter && !image && (extremeRoute(text, { textOnly }) || instinctRoute(text, { textOnly }) || everydayRoute(text, { textOnly }) || mobileRoute(text, { textOnly }) || openLineRoute(text, { textOnly }) || healthRoute(text, { textOnly }) || pictureRoute(text, { textOnly }) || phoneRoute(text, { textOnly }) || readRoute(text, { textOnly }) || transcribeRoute(text) || dashboardRoute(text, { textOnly }) || workflowRoute(text, { textOnly }) || macroRoute(text, { textOnly }) || clipRoute(text, { textOnly }) || weekRoute(text, { textOnly }) || appleRoute(text, { textOnly }) || captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }) || webRoute(text, { textOnly }) || jobRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
+  if (!news && !note && !listenAfter && !image && (selftestRoute(text, { textOnly }) || extremeRoute(text, { textOnly }) || instinctRoute(text, { textOnly }) || everydayRoute(text, { textOnly }) || mobileRoute(text, { textOnly }) || openLineRoute(text, { textOnly }) || healthRoute(text, { textOnly }) || pictureRoute(text, { textOnly }) || phoneRoute(text, { textOnly }) || readRoute(text, { textOnly }) || transcribeRoute(text) || dashboardRoute(text, { textOnly }) || workflowRoute(text, { textOnly }) || macroRoute(text, { textOnly }) || clipRoute(text, { textOnly }) || weekRoute(text, { textOnly }) || appleRoute(text, { textOnly }) || captureRoute(text, { textOnly }) || focusRoute(text, { textOnly }) || wrapRoute(text, { textOnly }) || deadlineRoute(text, { textOnly }) || webRoute(text, { textOnly }) || jobRoute(text, { textOnly }))) return running; // a note or focus phrase is answered here, never by the model
   if (!news && !note && !intro && !String(text).startsWith('(') && reader.active()) reader.pause('question'); // a question mid-reading: paused, and the model is shown what was read
   if (!news && !note && isBriefingRequest(text)) { void briefNow({ interrupt, byVoice }); return running; } // answered now, from the same inputs as the morning one
   if (interrupt && busy) interruptQuietly('new request');
@@ -3693,6 +3694,7 @@ const LOG_DIR = path.join(DATA_DIR, 'logs');
 let runtimeIssues;
 const logLine = (kind, data) => {
   runtimeIssues?.observe(kind,data);
+  try { selfTest?.observe(kind, data); } catch { /* before it exists */ }
   const now = new Date(), day = now.toLocaleDateString('en-CA');
   const line = `${now.toISOString()} ${kind} ${typeof data === 'string' ? data : JSON.stringify(data)}\n`;
   fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => fs.appendFile(path.join(LOG_DIR, `${day}.log`), line, { mode: 0o600 })).catch(() => {});
@@ -4187,6 +4189,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     logUsage({ ...use, ms: Date.now() - use.t, ...googleKey(use) });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     if (String(lastReply ?? '').trim() || turnToolEnds) pillHidden = false; // a real exchange: the pill is back in use
+    try { selfTest?.observe('reply_text', { text: String(lastReply ?? '') }); } catch { /* before it exists */ }
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     // Live could not make out the take: not a failure. He is asked to say it again; nothing is recorded as failed.
@@ -4506,6 +4509,7 @@ function sayLive(text, again = false, epoch = liveLineEpoch) {
   }).catch((e) => console.error('live line', e));
 }
 function speakLine(text, mood = 'happy') {
+  try { selfTest?.observe('say_text', { text: String(text) }); } catch { /* before it exists */ } // kept in memory for the self-test only, never written
   if (liveSay) return void liveSay.push(String(text));
   if (callQuiet.line(text)) { if (!phoneGate.ctx()) say(text, mood); return; } // on the screen only
   const v = config.replies === 'voice' && !liveLines() ? speech.start() : null;
@@ -4751,6 +4755,7 @@ function endFocus(why = 'early') {
 }
 // Extreme focus (extremefocus.mjs): during the block, a distracting app is quit and a distracting tab closed at once.
 const osa = (lines) => new Promise((ok) => execFile('osascript', lines.flatMap((l) => ['-e', l]), { timeout: 4000 }, (e) => ok(!e)));
+const osaOut = (lines) => new Promise((ok) => execFile('osascript', lines.flatMap((l) => ['-e', l]), { timeout: 4000 }, (e, out) => ok(e ? '' : String(out))));
 const safeName = (a) => String(a).replace(/["\\]/g, '');
 const extreme = createExtremeFocus({
   front: () => frontFn(),
@@ -4761,6 +4766,32 @@ const extreme = createExtremeFocus({
   lists: () => ({ ...(Array.isArray(config.extremeFocusApps) ? { apps: config.extremeFocusApps } : {}), ...(Array.isArray(config.extremeFocusSites) ? { sites: config.extremeFocusSites } : {}) }),
   log: (k, d) => logLine(k, d),
 });
+// The self-test (selftest.mjs): his own requests typed one after another, each checked by what really happened.
+let awakeProc = null;
+var selfTest = createSelfTest({
+  send: async (t) => { void enqueue(String(t)); },
+  running: (app) => osaOut([`tell application "System Events" to (name of processes) contains "${safeName(app)}"`]).then((o) => /true/.test(o)),
+  quit: (app) => osa([`if application "${safeName(app)}" is running then tell application "${safeName(app)}" to quit`]),
+  openApp: (app) => new Promise((ok) => { const at = appBundle(app); execFile('/usr/bin/open', at ? [at] : ['-a', app], () => ok()); }),
+  openUrl: (url) => new Promise((ok) => { const at = appBundle('Google Chrome'); execFile('/usr/bin/open', at ? ['-a', at, url] : [url], () => ok()); }),
+  front: () => frontFn(),
+  files: async (dir) => { const full = path.join(HOME, dir); const names = await fs.readdir(full).catch(() => []); return (await Promise.all(names.map((n) => fs.stat(path.join(full, n)).then((st) => ({ name: n, mtimeMs: st.mtimeMs }), () => null)))).filter(Boolean); },
+  config: () => config,
+  writeReport: async (text) => { const dir = path.join(HOME, 'Documents', 'Jarvis'); await fs.mkdir(dir, { recursive: true }); const f = path.join(dir, `Self-test ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.txt`); await fs.writeFile(f, text + '\n'); return f; },
+  tell: (line) => tellBoth({ title: 'Self-test', body: line, quietly: true }),
+  awake: (on) => { if (on && !awakeProc && MAC) { try { awakeProc = spawn('/usr/bin/caffeinate', ['-i', '-s'], { stdio: 'ignore' }); awakeProc.on('exit', () => { awakeProc = null; }); } catch { awakeProc = null; } } else if (!on && awakeProc) { try { awakeProc.kill(); } catch {} awakeProc = null; } },
+  log: (k, v) => logLine(k, v), now: () => Date.now(),
+});
+function selftestRoute(text, opts = {}) {
+  try {
+    if (!MAC) return false;
+    const t = String(text ?? '').trim();
+    if (SELFTEST_STOP.test(t)) { deliverLocal(t, selfTest.stop(), opts); return true; }
+    const m = SELFTEST_START.exec(t); if (!m) return false;
+    if (!config.allowActions) { deliverLocal(t, 'Actions are switched off on this Mac, so I can’t run the self-test.', opts); return true; }
+    deliverLocal(t, selfTest.start(m[1] != null ? Number(m[1]) : null, m[2], m[3]), opts); return true;
+  } catch { return false; }
+}
 function extremeRoute(text, opts = {}) {
   try {
     if (!MAC) return false;
