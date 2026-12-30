@@ -55,6 +55,17 @@ const bursty = (p, id, t0) => { for (let i = 0; i < 40; i++) p.at(t0 + i * 0.1 +
   assert.ok(p.gaps(1) < 0.8, 'bursts remain joined');
   assert.ok(p.out.lead() >= 0.7 && p.out.lead() <= 1.2);
 }
+{ // Mac, one chunk 0.3 s late mid-reply (30 Dec: 0.35 s late became ~1.5 s of silence): it resumes on a short
+  // cushion, so the silence stays well under half a second; the bigger lead is kept for the next reply.
+  const p = player(false);
+  p.at(0, 'mid');
+  const end = p.starts[0].at + p.starts[0].d;
+  p.at(end + 0.3, 'mid');
+  const silence = p.starts[1].at - end;
+  assert.ok(silence > 0.3 && silence < 0.5, `mid-reply silence ${silence.toFixed(2)} s`);
+  assert.ok(p.out.lead() > 0.7, 'next reply still starts on the learned cushion');
+  assert.ok(Math.abs(p.at(end + 5, 'after') - p.out.lead()) < 1e-9);
+}
 { // A short observed underrun raises the next reply's cushion, instead of forgetting it on the first chunk.
   const p = player(false);
   p.at(0, 'short'); p.at(0.85, 'short');

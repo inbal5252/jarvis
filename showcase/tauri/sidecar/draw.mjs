@@ -401,6 +401,23 @@ export function pickTextMatch(matches, find) {
   return (matches ?? []).find((m) => m.match !== 'partial' && m.text.trim().length <= Math.max(40, q.length * 3)) ?? null;
 }
 
+/** Other names one short keypad label goes by. Calculator's clear key reads "AC" or "C" depending on the display,
+ *  and its accessibility names are words ("All Clear", "Clear", "Subtract"), so asking for "AC" found nothing and the
+ *  model fell back to guessing pixels (it ringed 7, the key below). [] for anything that isn't such a label. */
+const KEY_NAMES = [
+  ['ac', 'all clear', 'clear', 'c'],
+  ['+', 'add', 'plus'], ['-', '−', 'subtract', 'minus'], ['×', 'x', '*', 'multiply', 'times'],
+  ['÷', '/', 'divide'], ['=', 'equals'], ['%', 'percent'], ['±', '+/-', '+/−', 'change sign', 'negate'], ['.', 'decimal', 'point'],
+];
+export function keyAliases(find) {
+  const q = String(find ?? '').trim().toLowerCase();
+  if (!q || q.length > 12) return [];
+  const set = KEY_NAMES.find((g) => g.includes(q));
+  if (!set) return [];
+  // Words first (they are the accessibility names); the asked one itself is already tried.
+  return set.filter((n) => n !== q).sort((a, b) => b.length - a.length).map((n) => (n.length > 2 ? n.replace(/\b\w/g, (c) => c.toUpperCase()) : n.toUpperCase()));
+}
+
 /** Big enough to be a window or a pane of one. The fit to drawn content is for icons, words and buttons: on a box
  *  this size it joined the neighbouring windows in, so frames came out several windows wide. */
 export const windowSized = ([, , w, h]) => w >= 200 && h >= 150;

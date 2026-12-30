@@ -15,7 +15,7 @@ import { getTurnWords } from './turnctx.mjs';
 import { toolbarNotes, profileButton, asksProfileIcon, axTabs, axOtherTabs, AUTOMATION_HELP } from './chromeui.mjs';
 import { clickAtCheck, clickVerdict, windowSignature, gridMixupProblem, pointBoundsProblem, parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkQuit, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
-import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
+import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, keyAliases, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { recentDuplicate } from './capture.mjs';
@@ -797,8 +797,15 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
           const o = await readOne();
           if (o) return o;
           if (k >= (retry ? 4 : 0)) {
+            // A keypad label by its other names ("AC" is "C" once a number is typed; its accessibility name is "All
+            // Clear"): the real control, instead of a box guessed from a screenshot landing on the key next to it.
+            for (const alias of keyAliases(find)) {
+              const a = await hands('find-text', spec, alias, 'scroll').catch(() => null);
+              const am = pickTextMatch(a?.matches, alias);
+              if (am) return am;
+            }
             const near = (res.matches ?? []).slice(0, 3).map((x) => `"${x.text.replace(/\s+/g, ' ').slice(0, 50)}"`).join(', ');
-            throw new Error(`No button, label or heading reads "${find}"${near ? ` (it only appears inside longer text: ${near})` : ''}. Use the exact words shown on screen; if you don't know them, take a screenshot first.`);
+            throw new Error(`No button, label or heading reads "${find}"${near ? ` (it only appears inside longer text: ${near})` : ''}. Call read_window and mark the control by its id, or use the exact words shown on screen. Guess screenshot pixels only for something read_window doesn't list.`);
           }
           await new Promise((r) => setTimeout(r, 400));
         }

@@ -8,6 +8,7 @@
   // running ahead over Bluetooth) restarts it behind a cushion that doubles each time, so the rest join up. Longer
   // pauses (a tool running) don't count; it eases back after a reply with none late. Elsewhere it stays LEAD.
   const ADAPT = true, MAX_LEAD = window.ROAMIE_LINUX ? 1 : 1.2, JITTER = 0.5;
+  const RESUME = 0.15; // Mac: the cushion a late chunk restarts on, mid-reply
   let lead = LEAD, late = false, smoothReplies = 0;
   let ac = null, out = null, meter = null, buf = null, id = null, endAt = 0, lv = 0;
   const live = new Set();
@@ -114,7 +115,10 @@
     // On the Mac, carry the cushion learned from a bursty reply into the first chunk of the next one.
     // Previously it was learned and then ignored at every new reply, so every answer could cut once.
     let cushion = endAt && gap < 0 ? 0 : !endAt && !window.ROAMIE_LINUX ? lead : LEAD;
-    if (ADAPT && gap > 0 && gap < JITTER) { late = true; lead = Math.min(MAX_LEAD, lead * 2); cushion = lead; }
+    // Mid-reply on the Mac the late chunk resumes on a short cushion: waiting the whole learned lead (up to 1.2 s)
+    // turned a 0.35 s late chunk into ~1.5 s of silence (30 Dec log). The bigger lead is still learned for the next
+    // reply's start. Linux keeps resuming on the grown lead (WebKitGTK bursts, #80).
+    if (ADAPT && gap > 0 && gap < JITTER) { late = true; lead = Math.min(MAX_LEAD, lead * 2); cushion = window.ROAMIE_LINUX ? lead : Math.min(lead, RESUME); }
     const at = Math.max(endAt, now + cushion);
     s.start(at); endAt = at + b.duration; secs += b.duration; sched.push([at, b.duration]);
     if (sched.length === 1) report('scheduled', { leadMs: Math.round((at-now)*1000) });
