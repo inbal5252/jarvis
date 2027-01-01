@@ -245,6 +245,7 @@ const HANDS = process.env.ROAMIES_HANDS || '';
 // CAN_RUN: the helper can be run right now. Every call below checks this one, so a Mac without the helper still gets
 // the "needs the Roamies app" answers and never runs an empty path.
 const HANDS_OK = (process.platform === 'darwin' || !!HANDS) && (process.platform !== 'linux' || !!process.env.HYPRLAND_INSTANCE_SIGNATURE);
+const ALWAYS_ASK_CLICK = /^(?:pay|purchase|buy|place (?:the |your )?order|checkout|check out|confirm (?:payment|order|purchase|transfer)|transfer|withdraw|send|publish|post|delete|erase|destroy|wipe|empty trash|close (?:my |your )?account|cancel .*)$/;
 const CAN_RUN = !!HANDS && (process.platform !== 'linux' || !!process.env.HYPRLAND_INSTANCE_SIGNATURE);
 // The AppImage points PYTHONHOME and PYTHONPATH at its own mount, which has no Python standard library, so the Linux
 // helper (a script for the system's python3) died before it started (#238). Run from an AppImage, it gets neither.
@@ -562,6 +563,12 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
   }
   // A yes/no in an input bubble. Stop (or the turn ending) counts as no.
   // Only the yes/no is skipped (skipAllow: the user turned "Skip Allow prompts" on). BLOCK verdicts never reach here.
+  // A button that pays, orders, sends, publishes or deletes asks even with "no Allow prompts" on: that setting never covered
+  // money or things that can't be taken back (1 Jan test: Place Order on a shop was clicked with no question).
+  async function confirmAlways(question, ctx) {
+    const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal);
+    return isYes(answer);
+  }
   async function confirm(question, ctx, extra) {
     if (skipAllow()) return true;
     // `extra` ({ command, reason }) carries what the question text clips, for a mission's approvals; the chat's ask drops it.
@@ -1382,7 +1389,8 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
               try { out.push(await self.execute({ target, steps: [s] }, { ...ctx, single: true, skipTry: true })); } catch (e) {
                 const m = String(e?.message ?? e);
                 if (!PAGE_DOS.includes(s.do) || !/no visible text|not found|could not find|couldn't find|no (?:field|control|menu|option|element)/i.test(m) || !(inChrome || /Google Chrome/.test(m))) throw e;
-                const said = await pageHands(s, { signal: ctx?.signal, approved: s.do === 'click_text' ? riskyKind(s.text) : null });
+                // Nothing is pre-approved here: the page step asks itself for a button that pays, sends or deletes (1 Jan: this passed riskyKind as if he had said yes).
+                const said = await pageHands(s, { signal: ctx?.signal, approved: null });
                 out.push(`In Google Chrome, inside the page: ${said}.`);
               }
             }
@@ -1497,7 +1505,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
               if (!inThisPlan.has(kind) && !(key && allowedClicks.keys.has(key))) {
                 const where = appName === 'front' ? '' : ` in ${appName}`;
                 const covers = key ? ` Allow covers every "${kind}" click there for the rest of this request.` : '';
-                if (!(await confirm(`Click "${label}"${where}? It could delete, pay, send or sign out.${covers}`, ctx))) {
+                if (!(await (ALWAYS_ASK_CLICK.test(kind) ? confirmAlways : confirm)(`Click "${label}"${where}? It could delete, pay, send or sign out.${covers}`, ctx))) {
                   throw new Error(`${userName} said no, so I didn't click "${label}" (nothing after it ran either).`);
                 }
                 inThisPlan.add(kind);

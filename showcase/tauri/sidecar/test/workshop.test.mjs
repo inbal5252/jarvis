@@ -37,8 +37,8 @@ assert.match(await say('hunt bugs in space cats'), /helper is on it/); const bug
 const inside = execFileSync('tar', ['-tzf', bug.inputs[0]], { encoding: 'utf8' }); assert.match(inside, /main\.js/); assert.doesNotMatch(inside, /\.env|node_modules|\.git/);
 // Its changes wait for a yes, go in, and come out again.
 await fs.writeFile(path.join(bug.dir, 'files', 'changes.patch'), 'diff --git a/main.js b/main.js\n--- a/main.js\n+++ b/main.js\n@@ -1 +1 @@\n-let a = 1; // TODO: add sound\n+let a = 2;\n');
-await w.ended({ ...bug, state: 'done' }); assert.match(told.at(-1).body, /untouched/); yes = false; assert.match(await say('apply the changes'), /nothing changed/); assert.match(await fs.readFile(path.join(app, 'main.js'), 'utf8'), /a = 1/);
-yes = true; assert.match(await say('apply the changes'), /Done/); assert.equal(await fs.readFile(path.join(app, 'main.js'), 'utf8'), 'let a = 2;\n'); await d.undo.run(); assert.match(await fs.readFile(path.join(app, 'main.js'), 'utf8'), /a = 1/);
+await w.ended({ ...bug, state: 'done' }); assert.match(told.at(-1).body, /untouched/); assert.match(await say('apply the changes'), /Nothing is changed yet/); assert.match(await fs.readFile(path.join(app, 'main.js'), 'utf8'), /a = 1/);
+assert.match(await say('yes, apply them'), /Done/); assert.equal(await fs.readFile(path.join(app, 'main.js'), 'utf8'), 'let a = 2;\n'); await d.undo.run(); assert.match(await fs.readFile(path.join(app, 'main.js'), 'utf8'), /a = 1/);
 assert.match(await say('hunt bugs in dragon'), /no project called/);
 
 // A page a helper made: opened with the internet shut off, whatever it brought itself.

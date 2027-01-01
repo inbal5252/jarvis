@@ -138,11 +138,15 @@ export function createWorkshop(d) {
     if (!/^\W*ok\b/i.test(trial)) { d.tell({ title: 'The new skill did not pass its test', body: clip(trial || 'Nobody could check it just now.', 200) }); return; }
     if (await d.yes(`I learned how to ${clip(topic, 80)}, and it passed the test. Keep this skill?`)) { await d.saveSkill(s); d.tell({ title: 'Skill kept', body: clip(s.description ?? topic, 140) }); }
   }
-  async function applyPatch() {
+  // Changes go into a project only on a yes he sends himself after seeing what they touch (1 Jan test: a "No" on the pop-up
+  // still applied them, because something answered the pop-up first). No pop-up: "apply the changes" shows them, "yes, apply them" within two minutes does it.
+  let applyOffer = 0;
+  async function applyPatch(confirmed = false) {
     const p = state().patch; if (!p || !await d.there(p.file)) return 'There are no changes waiting.'; const name = path.basename(p.project), git = (...x) => d.run('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', p.project, 'apply', ...x]);
     if (!(await git('--check', p.file)).ok) return `They no longer fit: ${name} changed since. Ask me to do the job again.`;
     const files_ = (await git('--numstat', p.file)).out.trim().split('\n').map((l) => l.split('\t')[2]).filter(Boolean); if (files_.some((f) => SECRET.test(path.basename(f)))) return 'They touch a file with secrets, so I leave them alone.';
-    if (!await d.yes(`Put the changes into ${name}? They change ${plural(files_.length, 'file')}: ${clip(listed(files_.slice(0, 5)), 160)}.`)) return 'Fine, nothing changed.';
+    if (!confirmed || now() - applyOffer > 2 * 60_000) { applyOffer = now(); return `These changes would touch ${plural(files_.length, 'file')} in ${name}: ${clip(listed(files_.slice(0, 5)), 160)}. Nothing is changed yet. To put them in, say “yes, apply them” within two minutes.`; }
+    applyOffer = 0;
     if (!(await git(p.file)).ok) return 'That did not work, and nothing changed.'; await keep({ patch: null }); d.undo?.push(`put the changes into ${name}`, async () => { if (!(await git('-R', p.file)).ok) throw new Error('it changed since'); return `The changes are out of ${name} again.`; }); return `Done. The changes are in ${name}. Say “undo that” to take them out.`;
   }
   async function watchVideo(url) {
@@ -174,6 +178,7 @@ export function createWorkshop(d) {
     if ((m = /^(?:how is|status of|what about|tell me about|where am i with|continue) (?:my )?(?:the )?(?:project )?(.+?)(?: project)?(?: (?:doing|going))?$/i.exec(t)) && (/project/i.test(t) || projects.view().some((p) => p.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ') === m[1].toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')))) { const p = await projects.find(m[1]); return p ? projectReport(p) : /project/i.test(t) ? none(m[1]) : null; }
     if ((m = /^(?:check|guard|update)(?: the)? (?:dependencies|packages)(?: (?:of|for|in|on) (.+))?$/i.exec(t))) { const p = await need(m[1]); if (!p) return none(m[1]); const r = await projects.deps(p); if (r.why) return r.why; const big = r.old.filter((x) => x.major), h = r.holes; return `${p.name}: ${!h ? 'npm could not check for known holes' : h.total ? `${plural(h.total, 'known hole')}, ${h.high} of them serious${r.worst.length ? ` (${listed(r.worst)})` : ''}` : 'no known holes'}. ${r.old.length ? `${plural(r.old.length, 'package')} could be newer${big.length ? `, ${big.length} with a big jump, so test after those` : ''}.` : 'Everything is up to date.'}${h?.high ? ` Say “fix bugs in ${p.name}” and a helper prepares it on a copy.` : ''}`; }
     if (/^apply (?:the |those |these )?changes(?: (?:to|in) .+)?$/i.test(t)) return applyPatch();
+    if (applyOffer && /^(?:yes[, ]+)?(?:please )?apply (?:them|the changes|it)(?: now)?$/i.test(t)) return applyPatch(true);
     return null;
   }
   async function abandoned() { const l = (await projects.all()).filter((p) => !p.done && p.days > 21); return l.length ? `${plural(l.length, 'project')} you left: ${listed(l.slice(0, 5).map((p) => `${p.name} (${agoDays(p.days)})`))}. Say “resurrect” and a name, and a helper gets it running again on a copy.` : 'You left nothing behind in the last weeks.'; }
@@ -308,6 +313,7 @@ export function createWorkshop(d) {
     if (/^(?:retry|try again) (?:what|everything that) failed$/i.test(t)) return retry(o);
     if ((c = parsePlay(t))) return start(c.play, c.topic, o);
     // Projects need his folders, so the words are checked first and only then the disk is read.
+    if (applyOffer && /^(?:yes[, ]+)?(?:please )?apply (?:them|the changes|it)(?: now)?$/i.test(t)) return applyPatch(true); // the spoken yes to the changes just described
     if (/\b(?:projects?|momentum|next step|finish line|dependencies|packages|goal (?:for|of)|apply (?:the |those |these )?changes|work on|keep me going)\b|^(?:how is|status of|what about|tell me about|where am i with|continue|what(?:'s| is) (?:left|missing)) /i.test(t)) { const flat = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), known = projects.view().some((p) => ` ${flat(t)} `.includes(` ${flat(p.name)} `)); if (known || /\b(?:my projects|project |projects$|momentum|next step|finish line|dependencies|packages|work on|keep me going|apply)/i.test(t)) { const sure = PROJECT_SURE.test(t) || known; if (sure) return projectSay(t); } }
     return null;
   }

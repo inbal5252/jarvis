@@ -416,7 +416,7 @@
     pending = null;
     if (p.chat) { if (tab === 'chat') render(); } else if (tab === 'home') render('question');
     if (error) note(error, true);
-    else if (!p.chat) hide(); // a question from Home steps aside; the Chat tab stays so the answer can be read
+    else if (!p.chat && !question) show('chat'); // (not while he is already typing the next one) a question typed on Home opens Chat, where its written answer shows (1 Jan: the panel hid and the answer was only spoken, so it looked like no answer)
   }
   function submitQuestion(e) {
     e.preventDefault();
