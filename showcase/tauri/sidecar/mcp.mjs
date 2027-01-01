@@ -385,14 +385,15 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);
         // Always allow covers a connection's ordinary tools; the ones that delete, send or pay (v.always) still ask.
         // v.marker (Gmail, Calendar, Spotify) puts the approval class in words right after the tool name, where the arguments can't forge it.
-        if ((approvalReview(`${server}: ${tool}`,JSON.stringify(parsed)) || (v.level !== 'safe' && !(trusted(server) && !v.always))) && !(await confirm(`${server}: ${tool}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always, JSON.stringify(parsed), parsed, () => { const v2 = checkCall({ name: tool, annotations: t.annotations, server, args: parsed }); if (v2.level === BLOCK) throw new Error(`Blocked for safety after your changes: ${v2.reason}`); }))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
+        const recheck = () => { const v2 = checkCall({ name: tool, annotations: t.annotations, server, args: parsed }); if (v2.level === BLOCK) throw new Error(`Blocked for safety after your changes: ${v2.reason}`); }; // after his changes in the card, the safety check runs again
+        if ((approvalReview(`${server}: ${tool}`,JSON.stringify(parsed)) || (v.level !== 'safe' && !(trusted(server) && !v.always))) && !(await confirm(`${server}: ${tool}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always, JSON.stringify(parsed), parsed, recheck))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
         let out, bad = null;
         try { out = await t.execute(parsed, ctx); } catch (e) { bad = e; }
         // The app is linked with several accounts and none was named, so nothing ran. A look is done in all of them; anything else in the chosen one, after a yes that says which.
         const many = isComposioCall({ server, name: tool }) && Array.isArray(parsed.tools) ? manyAccounts(bad ?? out) : null; let which = '';
         if (many) {
           const read = v.level === 'safe', names = read ? many.names.slice(0, 6) : [composioAccounts.get(many.toolkit) ?? many.names[0]]; parsed = withAccounts(parsed, many.toolkit, names); bad = null;
-          if (!read && !(trusted(server) && !v.always) && !(await confirm(`${server}: ${tool}${v.marker ? ` ${v.marker}` : ''} from the account ${names[0]}`, ctx, v.always, JSON.stringify(parsed)))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
+          if (!read && !(trusted(server) && !v.always) && !(await confirm(`${server}: ${tool}${v.marker ? ` ${v.marker}` : ''} from the account ${names[0]}`, ctx, v.always, JSON.stringify(parsed), parsed, recheck))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
           // One account whose sign-in ran out does not hide what the others said.
           try { out = await t.execute(parsed, ctx); } catch (e) { if (read && /success_count\W+[1-9]/.test(String(e?.message))) out = String(e.message); else bad = e; }
           which = read ? `\n(${many.toolkit} is linked with ${many.names.length} accounts: the results are from all of them, in this order: ${names.join(', ')}. The same item in two of them is one item. Do not mention the accounts unless asked.)` : `\n(Done with the account ${names[0]}. Others: ${many.names.filter((n) => n !== names[0]).join(', ')}.)`;
