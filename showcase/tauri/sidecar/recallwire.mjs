@@ -120,7 +120,7 @@ export function createMacParts({ helper, hands = process.env.ROAMIES_HANDS, run 
 /** One taught step, done with the same tools he gets by asking. Throws when it did not work. */
 export function createDoStep({ tool, chromeDirect, mac, run = exec, home = os.homedir(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const openApp = async (app, signal) => { try { await run('open', ['-a', app], { signal }); } catch (e) { let where = null; try { where = appBundle(app); } catch { /* none */ } if (!where) throw e; await run('open', [where], { signal }); } // 1 Jan: "Google Chrome" was not found by name once; open it by its place on disk
-    for (let i = 0; i < 20 && !signal.aborted; i++) { await sleep(300); if ((await mac.front())?.app === app) return; } throw new Error(`${app} did not come to the front.`); };
+    for (let i = 0; i < 20 && !signal.aborted; i++) { await sleep(300); const f = String((await mac.front())?.app ?? '').toLowerCase().replace(/^google /, '').replace(/ \d+$/, ''); if (f && f === String(app).toLowerCase().replace(/^google /, '').replace(/ \d+$/, '')) return; } /* 1 Jan: "Chrome" or "Google Chrome 2" in front is the same app */ throw new Error(`${app} did not come to the front.`); };
   const act = (app, steps, signal) => tool('act_in_app').execute({ target: app || 'front', steps }, { signal });
   async function atSpot(s, signal) {
     await openApp(s.app, signal);
@@ -140,7 +140,7 @@ export function createDoStep({ tool, chromeDirect, mac, run = exec, home = os.ho
   return async function doStep(s, { signal, approved = false, confirm }) {
     const web = s.web && s.app === 'Google Chrome';
     if (s.do === 'app') await openApp(s.app, signal);
-    else if (s.do === 'url') { const r = String(await chromeDirect.tool.execute({ steps: [{ do: 'open', url: s.url }] }, { signal })); const bad = /Then it stopped: ([^\n]*)|^(Blocked[^\n]*)/.exec(r); if (bad) throw new Error(bad[1] ?? bad[2]); }
+    else if (s.do === 'url') { let r = String(await chromeDirect.tool.execute({ steps: [{ do: 'open', url: s.url }] }, { signal })); if (/could not reach Chrome/i.test(r) && !signal.aborted) { await sleep(800); r = String(await chromeDirect.tool.execute({ steps: [{ do: 'open', url: s.url }] }, { signal })); } /* 1 Jan: Chrome is sometimes unreachable for a moment */ const bad = /Then it stopped: ([^\n]*)|^(Blocked[^\n]*)/.exec(r); if (bad) throw new Error(bad[1] ?? bad[2]); }
     else if (s.do === 'file') { if (checkOpen(s.path, home).level === BLOCK) throw new Error('I will not open that file.'); await fs.access(s.path); await run('open', [s.path], { signal }); }
     else if (s.do === 'key') await act(s.app, [{ do: 'key', key: s.combo }], signal);
     else if (s.do === 'type') {

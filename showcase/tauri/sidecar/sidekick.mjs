@@ -1515,7 +1515,7 @@ const quickTasks = createQuickTasks({
   tool:(name,args,ctx)=>tools.find(t=>t.name===name).execute(args,ctx),timed:timedPath,changed:()=>{working.tick();panel();},
 });
 function quickRoute(text,opts={}) {
-  if(!MAC||busy||queued||quickTasks.busy||!config.allowActions||pending.size||missions.awaitingApproval()||phoneGate.origin()||atelier?.offline||(typeof parseScreenAsk === 'function' && parseScreenAsk(text)))return false; // 1 Jan: "open home" is the Jarvis screen, not Apple's Home app
+  if(!MAC||busy||queued||quickTasks.busy||!config.allowActions||(typeof askWaiting === 'function' ? askWaiting() : pending.size)||missions.awaitingApproval()||phoneGate.origin()||atelier?.offline||(typeof parseScreenAsk === 'function' && parseScreenAsk(text)))return false; // 1 Jan: "open home" is the Jarvis screen, not Apple's Home app
   const plan=quickTasks.plan(text);if(!plan)return false;
   const at=Date.now(), inSession=!!session;
   nextTurn();turnWords=bareText(text);logLine('quick_request',{kind:plan.kind});queued++;
@@ -1585,8 +1585,8 @@ function jobRoute(text, opts = {}) {
 }
 function everydayRoute(text, opts = {}) {
   try {
-    if (MAC && (pending.size || missions.awaitingApproval() || phoneGate.origin()) && Date.now() - (everydayRoute.skipLog ?? 0) > 60_000) { everydayRoute.skipLog = Date.now(); logLine('local_skip', { pending: pending.size, approval: !!missions.awaitingApproval(), phone: !!phoneGate.origin() }); } // 1 Jan: last night every typed ask went to the model; this says why
-    if (MAC && !pending.size && !missions.awaitingApproval() && !phoneGate.origin() && !String(text).startsWith('(')) {
+    if (MAC && (askWaiting() || missions.awaitingApproval() || phoneGate.origin()) && Date.now() - (everydayRoute.skipLog ?? 0) > 60_000) { everydayRoute.skipLog = Date.now(); logLine('local_skip', { pending: pending.size, approval: !!missions.awaitingApproval(), phone: !!phoneGate.origin() }); } // 1 Jan: last night every typed ask went to the model; this says why
+    if (MAC && !askWaiting() && !missions.awaitingApproval() && !phoneGate.origin() && !String(text).startsWith('(')) {
       const direct = localCommand(text);
       if (direct) {
         if(!opts.answer)localChat.receive(text,()=>direct);
@@ -1712,7 +1712,7 @@ function keySwitchLine(lane) {
 /** "overnight, …" and other things done by fixed code, among them the answer for a removed part. → the line for him, or null. */
 function workLine(text, opts) { return working.during(workDo(text, opts), 'Working on it'); }
 function workDo(text, { onPhone = false } = {}) {
-  const t = String(text ?? '').trim(); if (!t || t.startsWith('(') || pending.size > 0 || missions.awaitingApproval()) return null;
+  const t = String(text ?? '').trim(); if (!t || t.startsWith('(') || askWaiting() || missions.awaitingApproval()) return null;
   if (MAC && SKIP_WORDS.test(t)) return skipAdLine(t);
   if (MAC && !onPhone && typeof parseRewrite === 'function' && helpers && parseRewrite(t)) return backToHisWindow().then((no) => no ?? helpers.said(t)); // 1 Jan: the text he selected, not the Terminal behind it
   const more = MAC ? helpers?.said(t, { phone: onPhone }) : null; if (more) return Promise.resolve(more).catch((x) => { logLine('helpers', { error: String(x?.message ?? x).slice(0, 160) }); return /no model|answered/.test(String(x?.message)) ? 'No model answered just now. Try again in a minute.' : `That did not work: ${clipWords(String(x?.message ?? x), 140)}`; });
@@ -4320,6 +4320,8 @@ const stallMessage = () => `${PROVIDER_LABELS[config.provider] ?? 'The AI'} stop
 // ---------- asking the user (input bubble in the overlay) ----------
 let askSeq = 0;
 const pending = new Map();
+// 1 Jan: a question left unanswered (its bubble closed without an answer) froze every local command all night. Only a fresh one holds them back.
+const askedAt = new Map(), askWaiting = () => { const old = Date.now() - 5 * 60_000; for (const id of pending.keys()) if ((askedAt.get(id) ?? Date.now()) > old) return true; return false; };
 // Which pending prompts the user's own voice may answer (voiceallow.mjs). While one waits, what he says next is written down on the Mac instead of going to the live voice as
 // sound: "yes" used to reach only the live voice, which cannot press Allow, and starting to talk already threw the question away.
 const voiceAsks = createVoiceAsks({ changed: () => { try { syncLiveMic(); } catch { /* the microphone is not there yet */ } } });
@@ -4345,7 +4347,7 @@ function showAsk(opts, signal) {
   to({ kind: 'ask', id, ...opts, ...(byVoice ? { voice: true } : {}) }); // voice: it stays up while he talks
   if (byVoice && config.replies === 'voice' && !(missionInfo && !missionInfo.spokenAt)) speakLine('I need your okay before I do that. Say yes to allow it, or no to cancel.', 'concerned');
   return new Promise((resolve) => {
-    pending.set(id, resolve);
+    pending.set(id, resolve); askedAt.set(id, Date.now());
     if (typeof openAsks !== 'undefined' && !onboarding && Array.isArray(opts.choices)) { openAsks.set(id, { id, at: Date.now(), text: String(opts.placeholder ?? opts.prompt ?? 'Is that OK?').replace(/ You can also say .*$/, '').slice(0, 600), choices: opts.choices.map(String).slice(0, 4),...(opts.review?{review:opts.review}:{}),...(opts.buttonsOnly?{buttonsOnly:true}:{}) }); mobile.wake(); panel(); }
     sinceAsk = '';
     voiceAsks.add(id, (v) => { to({ kind: 'cancel_ask', id }); pending.delete(id); resolve(v); }, byVoice, missionInfo);

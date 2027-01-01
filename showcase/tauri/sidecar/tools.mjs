@@ -1002,6 +1002,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
           if (!look || sg.after) look = lookups(spec, sg.after);
           seg = await resolveTargets(beats.slice(sg.from, sg.to), look);
           if (seg.missed) notes.push(`Not marked, because these words are not on the screen: ${seg.missed.map((x) => `"${x}"`).join(', ')}.`);
+          { const guessed = [...new Set(seg.flatMap((b) => b.marks.map((m) => m.guessedFor).filter(Boolean)))]; if (guessed.length) notes.push(`Not verified: I could not find ${guessed.map((x) => `"${x}"`).join(', ')} on the screen, so the mark is at a guessed spot that is probably wrong. Say that plainly and ask ${userName} to point to it or read_window first.`); }
           // Typing needs the original place (its words or id) to act on; resolveTargets keeps it.
           seg.forEach((b, j) => b.marks.forEach((m, n) => { if (m.at) m.at.src = beats[sg.from + j].marks[m.from ?? n]?.at; }));
           await prepare(seg, t, notes);

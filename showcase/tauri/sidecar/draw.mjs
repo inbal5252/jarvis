@@ -527,6 +527,7 @@ export async function resolveTargets(beats, look) {
         // A guessed spot for a control the mark names: the named control itself when it's there, else the guess.
         const named = m.at && m.at.text == null && m.at.id == null && NAMEABLE.has(m.kind) ? namedControl(m, b.say) : null;
         if (named) o.at = await resolveTarget({ text: named }, look, m.r).catch(() => null);
+        if (named && !o.at?.rect) o.guessedFor = named; // 1 Jan: "highlight the print button" ringed a random spot; the caller says the place is a guess
         if (m.at && hasAt(m.at) && !o.at?.rect) o.at = await resolveTarget(m.at, look, m.r);
         if (m.to && hasAt(m.to)) o.to = await resolveTarget(m.to, look);
         if (m.tie && hasAt(m.tie)) o.tie = await resolveTarget(m.tie, look);
