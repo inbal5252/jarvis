@@ -83,7 +83,7 @@ import { acceptsSuggestion, createProactive, levelOf, parseProactiveCommand, rea
 import { briefDay, briefNote, briefTimeText, findCalendar, isBriefingRequest, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
 import { airNow, parseLocation, todaysWeather } from './weather.mjs';
 import { KIND } from './healthkinds.mjs';
-import { AREAS, answerFrom, createDashboard, parseDashboard } from './dashboard.mjs';
+import { AREAS, SCREENS, answerFrom, createDashboard, parseDashboard } from './dashboard.mjs';
 import { budgetView, createGoals, parseGoals, runGoals } from './goals.mjs';
 import { createImports, takeExport } from './importdata.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, nudgeNow, parseDistractions, startBlock } from './focus.mjs';
@@ -1858,7 +1858,7 @@ function dashState() {
     focus: safe(() => { const b = focusQuiet.block(); return b ? { startedAt: b.startedAt, until: b.until, task: b.task ?? '' } : null; }, null),
     deadlines: due.slice(0, 3), deadlineCount: due.length, health: MAC ? safe(() => ({ ...healthLink.view(), phone: mobile.view().state, phones: mobile.view().phones }), null) : null,
     ...safe(() => dashScreen(dashArea), {}),
-    ...(handsOn || wakeView ? { screens: Object.fromEntries((wakeView ? AREAS : handAreas).map((a) => [a, safe(() => dashScreen(a), {})])) } : {}),
+    ...(handsOn || wakeView ? { screens: Object.fromEntries((wakeView ? SCREENS : handAreas).map((a) => [a, safe(() => dashScreen(a), {})])) } : {}),
   };
 }
 /** One screen's data plus his own goals, habits, savings and budget (every screen shows some of them). */
@@ -1869,7 +1869,7 @@ function dashScreen(area) {
 }
 /** Opens the dashboard on a screen (and turns the Glass theme on: that is where it lives). */
 function openDashboard(area = null) {
-  if (area && AREAS.includes(area)) dashArea = area;
+  if (area && SCREENS.includes(area)) dashArea = area;
   if (!glass()) { config.panelTheme = 'glass'; saveConfig(); sendGlass(); }
   openPanel('home'); menu();
 }
@@ -1913,7 +1913,7 @@ if (MAC && config.standby) setTimeout(() => { if (config.standby && !standby.act
 let handsOn = false, handsMac = false, lineBefore = false, handAreas = [];
 const handMac = createHandMac({ place: (spot) => hands('place', 'front', ...SPOTS[spot].map(String)), log: (k, v) => logLine(k, v), changed: () => { if (handsMac && !handMac.running) handMode(true, null, false); else if (handsOn) panel(); }, note: (t) => panelNote(t, true) });
 async function handMode(on, areas = null, mac = null) {
-  const was = handsOn, wasMac = handsMac; handsOn = !!on; if (areas) handAreas = areas.filter((a) => AREAS.includes(a)).slice(0, 4);
+  const was = handsOn, wasMac = handsMac; handsOn = !!on; if (areas) handAreas = areas.filter((a) => SCREENS.includes(a)).slice(0, 4);
   if (handsOn && !glass()) { config.panelTheme = 'glass'; saveConfig(); sendGlass(); }
   if (!was && handsOn) lineBefore = openLine.on; if (was && !handsOn && openLine.on && !lineBefore) openLine.stop('hands'); // a conversation he began there ends there
   if (!handsOn) { handsMac = false; handMac.off(); }
@@ -1939,7 +1939,7 @@ function dashboardRoute(text, opts = {}) {
     const c = parseDashboard(t);
     if (c && opts.answer && c.kind !== 'ask') return false; // opening a window here is no answer for somebody on his iPhone
     if (c) {
-      if (c.kind === 'open') { openDashboard(c.area); deliverLocal(t, c.area && c.area !== 'home' ? `Here is your ${c.area} screen.` : 'Here is your dashboard.', opts); } else if (c.kind === 'close') { send({ type: 'panel', msg: { kind: 'close' } }); deliverLocal(t, 'Closed.', opts); } else if (c.kind === 'hands') { const was = handsOn; handMode(c.on, null, c.mac === true ? true : null); deliverLocal(t, c.on ? (c.mac ? 'Your hand is the mouse now.' : was ? 'Hand mode is already on.' : 'Hold up a hand.') : 'Hand mode is off.', opts); } else if (c.kind === 'size') { dashSize(c.full); openDashboard(); deliverLocal(t, c.full ? 'Dashboard, full size.' : 'Dashboard, small.', opts); } else void (c.what === 'channel' ? dashboard.channelNow() : dashboard.imported().then((d) => answerFrom(d, c.what))).then((line) => deliverLocal(t, line, opts)).catch(() => sorry(opts, 'I could not read that just now.'));
+      if (c.kind === 'open' && c.area === 'money') deliverLocal(t, 'I took the Money screen out, as you asked. Tell Claude if you want it back.', opts); else if (c.kind === 'open') { openDashboard(c.area); deliverLocal(t, c.area && c.area !== 'home' ? `Here is your ${c.area} screen.` : 'Here is your dashboard.', opts); } else if (c.kind === 'close') { send({ type: 'panel', msg: { kind: 'close' } }); deliverLocal(t, 'Closed.', opts); } else if (c.kind === 'hands') { const was = handsOn; handMode(c.on, null, c.mac === true ? true : null); deliverLocal(t, c.on ? (c.mac ? 'Your hand is the mouse now.' : was ? 'Hand mode is already on.' : 'Hold up a hand.') : 'Hand mode is off.', opts); } else if (c.kind === 'size') { dashSize(c.full); openDashboard(); deliverLocal(t, c.full ? 'Dashboard, full size.' : 'Dashboard, small.', opts); } else void (c.what === 'channel' ? dashboard.channelNow() : dashboard.imported().then((d) => answerFrom(d, c.what))).then((line) => deliverLocal(t, line, opts)).catch(() => sorry(opts, 'I could not read that just now.'));
       return true;
     }
     const v = goals.view(), like = (list, q) => { const w = String(q).toLowerCase().trim(); return list.some((x) => x.title.toLowerCase() === w || (w.length > 2 && (x.title.toLowerCase().includes(w) || (x.unit && w.includes(x.unit.replace(/s$/, '')))))); };
@@ -1956,7 +1956,7 @@ const QUICK_SAY = { brief: 'Give me my briefing', focus: 'Start a 25 minute focu
 // What the dashboard's own buttons send.
 function onDash(m) {
   const done = (p) => p.then((r) => { if (r && r.ok === false) panelNote(r.say, true); panel(); }).catch(() => panelNote('That could not be saved. Try again.', true));
-  if (m.do === 'area' && AREAS.includes(m.area)) { dashArea = m.area; panel(); } else if (m.do === 'refresh') void dashboard.want(dashArea, { force: true }).then(() => panel());
+  if (m.do === 'area' && SCREENS.includes(m.area)) { dashArea = m.area; panel(); } else if (m.do === 'refresh') void dashboard.want(dashArea, { force: true }).then(() => panel());
   else if (m.do === 'tick' && typeof m.id === 'string') done(goals.tick(m.id, m.on === true));
   else if (m.do === 'bump' && typeof m.id === 'string') done(goals.bump(m.id, m.by === -1 ? -1 : 1));
   else if (m.do === 'remove' && typeof m.id === 'string') done(goals.remove(m.id));

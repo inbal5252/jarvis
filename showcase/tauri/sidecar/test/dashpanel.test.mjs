@@ -29,7 +29,7 @@ const FULL = { home: { calendar: ok([{ title: 'Gym', start: now + 1e6, end: now 
 const NONE = { home: { calendar: no, music: no }, content: { channel: no, mail: no, files: no, notes: ok([]) }, life: { life: no, problems: [] }, money: { money: { state: 'error', note: 'odd' }, problems: [] }, goals: {} };
 const push = (area, set, o = {}) => window.__panel({ kind: 'state', state: { ...state, panelTheme: 'glass', dash: { area, full: false, user: 'Inbal', weather: null, agents: 0, needs: 1, focus: null, deadlines: [{ id: '1', title: 'Rent', due: now }], goals, ...set[area], ...o } } });
 const pane = () => document.getElementById('pane-home');
-for (const area of ['home', 'life', 'money', 'goals']) for (const [name, set] of [['full', FULL], ['none', NONE], ['loading', {}]]) test(`${area}, ${name}`, () => {
+for (const area of ['home', 'life', 'goals']) for (const [name, set] of [['full', FULL], ['none', NONE], ['loading', {}]]) test(`${area}, ${name}`, () => {
   errors.length = 0; push(area, set, name === 'full' ? { focus: { startedAt: now - 1e5, until: now + 1e5, task: '' } } : { goals: none });
   assert.deepEqual(errors, []); assert.ok(pane().firstElementChild.classList.contains('composer')); assert.ok(pane().querySelector('.d-tile'), 'has tiles');
   assert.doesNotMatch(pane().textContent, /undefined|NaN|\[object|null/);
@@ -39,19 +39,20 @@ test('typing survives an update, on a screen with no quick buttons too', () => {
   assert.equal(document.getElementById('question'), i); assert.equal(i.value, 'my draft'); assert.doesNotMatch(pane().textContent, /null|undefined/);
   document.activeElement = null;
 });
+test('The Money screen is gone: a money area draws the Home screen', () => {
+  push('money', FULL);
+  assert.doesNotMatch(document.getElementById('frame').dataset.area ?? '', /money/);
+});
 test('Classic: no dashboard, no leftovers', () => {
   window.__panel({ kind: 'state', state: { ...state, panelTheme: 'classic', dash: null } });
   assert.equal(document.getElementById('frame').classList.contains('glass'), false); assert.equal(document.getElementById('areas').hidden, true); assert.ok(document.getElementById('activity'));
 });
 
-test('Life: one next step at a time to connect Apple Health; Money: receipts first, the file second', () => {
+test('Life: one next step at a time to connect Apple Health', () => {
   const life = (health, set = NONE) => { push('life', set, { health }); return pane().textContent; };
   assert.match(life({ made: null, at: null, phone: 'off', phones: 0 }), /Set up the phone app/); assert.doesNotMatch(life({ made: null, at: null, phone: 'on', phones: 0 }), /Make my shortcut/);
   assert.match(life({ made: null, at: null, phone: 'on', phones: 1 }), /Make my shortcut/); assert.match(life({ made: now, at: null, phone: 'on', phones: 1 }), /Add Shortcut.*run Jarvis Health.*Waiting for the first run/s);
   assert.match(life({ made: now, at: now, phone: 'on', phones: 1 }, FULL), /Your iPhone last sent its days just now/); assert.match(life({ made: null, at: null, phone: 'off', phones: 0 }, FULL), /Keep it up to date from my iPhone/);
-  push('money', { money: { money: no, problems: [], receipts: 'not_connected' } }); assert.match(pane().textContent, /Read my PayPal receipts in Gmail.*Or add a file/s);
-  push('money', { money: { money: no, problems: [], receipts: 'ok' } }); assert.match(pane().textContent, /No PayPal receipts/);
-  push('money', { money: { money: no, problems: [], receipts: 'ok', receiptMails: 3 } }); assert.match(pane().textContent, /found 3 PayPal mails.*could not read the amounts.*Or add a file/s); assert.doesNotMatch(pane().textContent, /No PayPal receipts/);
 });
 test('Activity: tasks, one task, and the health check; the window setting', () => {
   errors.length = 0;
@@ -68,7 +69,7 @@ test('Activity: tasks, one task, and the health check; the window setting', () =
 test('nothing he is told floats loose: every word on a screen is in a bubble, a header or a control', () => {
   document.getElementById('nav-home').click();
   const goals2 = { ...none, savings: null };
-  for (const area of ['home', 'life', 'money', 'goals']) for (const set of [FULL, NONE]) for (const extra of [{}, { goals: goals2, deadlines: [], health: { made: null, at: null, phone: 'off', phones: 0 } }]) {
+  for (const area of ['home', 'life', 'goals']) for (const set of [FULL, NONE]) for (const extra of [{}, { goals: goals2, deadlines: [], health: { made: null, at: null, phone: 'off', phones: 0 } }]) {
     push(area, set, extra);
     const loose = []; const walk = (n) => { for (const c of n.childNodes) { if (c.nodeType === 3) { if (c.textContent.trim() && !c.parentElement.closest('.d-tile, .d-bub, .d-line, .d-tips, .d-folds, .d-warn, .usage-group, .group, h2, .d-clock, button, form')) loose.push(c.textContent); } else if (c.nodeType === 1) walk(c); } };
     assert.equal(document.getElementById('frame').dataset.area, area, 'this screen is really drawn'); walk(pane()); assert.deepEqual(loose, [], area);

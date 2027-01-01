@@ -1,4 +1,4 @@
-// The dashboard (Appearance > Theme > Glass, or "show my dashboard"): a header, its screens (home, life, goals, people, calls, connect; money by asking) and the bar that
+// The dashboard (Appearance > Theme > Glass, or "show my dashboard"): a header, its screens (home, life, goals, people, calls, connect) and the bar that
 // switches them. The data and its rules are in the sidecar (dashboard.mjs): a tile says where its number is from and how old it is, a source that
 // is missing gets one line and a button, never a zero that looks real. panel.js owns the page; this only draws, from the tools it is handed.
 window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: taskCard, fill }) => {
@@ -114,7 +114,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
   // Hand mode, always in reach on Home: Jarvis's own screens, or the whole Mac.
   const handRow = () => (window.HandMode ? el('div', { className: 'd-hands', role: 'group', 'aria-label': 'Hand mode' }, button('Hand mode', () => window.HandMode.enter(), { k: 'h:cards', name: 'hand', cls: 'main', title: 'See yourself and control Jarvis with your hands' }), button('My Mac by hand', () => window.HandMode.enter({ mac: true }), { k: 'h:mac', name: 'pointer', title: 'Your hand moves the real mouse' }), button('Standby', () => dash({ do: 'standby', on: true }), { k: 'h:standby', name: 'moon', title: 'A quiet orb. Clap twice or say the wake word to continue' })) : null);
   // Which screens are on the bar.
-  const pickScreens = () => [grid(tile('Your screens', [el('p', { className: 'd-none', textContent: 'Turn off the ones you don’t use. You can still ask for them: “show my money”.' }), el('div', { className: 'd-picks' }, AREAS.filter(([id]) => !FIXED.includes(id)).map(([id, name]) => { const on = !off().includes(id); return button(name, () => { setOff(on ? [...off(), id] : off().filter((x) => x !== id)); render(`pick:${id}`); }, { k: `pick:${id}`, name: id, pressed: on }); })), button('Done', () => { ui.dEdit = false; render('d-edit'); }, { k: 'd-done', cls: 'main' })], { cls: 'wide' }))];
+  const pickScreens = () => [grid(tile('Your screens', [el('p', { className: 'd-none', textContent: 'Turn off the ones you don’t use. You can still ask for them: “show my studio screen”.' }), el('div', { className: 'd-picks' }, AREAS.filter(([id]) => !FIXED.includes(id)).map(([id, name]) => { const on = !off().includes(id); return button(name, () => { setOff(on ? [...off(), id] : off().filter((x) => x !== id)); render(`pick:${id}`); }, { k: `pick:${id}`, name: id, pressed: on }); })), button('Done', () => { ui.dEdit = false; render('d-edit'); }, { k: 'd-done', cls: 'main' })], { cls: 'wide' }))];
 
   // ---- Home's cards for the sky and for his body today
   const toLife = () => { dash({ do: 'area', area: 'life' }); d0().area = 'life'; render('area:life'); }, d0 = () => get().dash;
@@ -215,21 +215,6 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     values.forEach((v, i) => { if (v == null) { pen = false; return; } p += `${pen ? 'L' : 'M'}${((i / (values.length - 1)) * W).toFixed(1)} ${(H - 3 - ((v - lo) / span) * (H - 6)).toFixed(1)}`; pen = true; });
     return S('svg', { viewBox: `0 0 ${W} ${H}`, class: 'd-spark', preserveAspectRatio: 'none', 'shape-rendering': 'geometricPrecision', 'aria-hidden': 'true' }, S('path', { d: p, 'vector-effect': 'non-scaling-stroke' }));
   }
-  function moneyPage(s, d) {
-    const t = d.money, v = t?.value, sv = d.goals?.savings;
-    if (!t || t.state === 'loading') return [grid(tile('Money', el('p', { className: 'd-none', textContent: 'Reading…' }), { cls: 'wide' }))];
-    const mailOn = d.receipts != null && d.receipts !== 'not_connected', receipts = (cls) => button('Read my PayPal receipts in Gmail', () => dash({ do: 'receipts' }), { k: 'pp-mail', name: 'mail', cls });
-    const bills = (d.deadlines ?? []).length ? tile('Bills and deadlines', rows(d.deadlines.map((x) => row(x.title, inDays(daysTo(x.due)), { cls: daysTo(x.due) < 0 ? 'late' : '', sub: x.amount })), 'Bills and deadlines')) : null, plan = [d.budget ? null : { text: 'Set a monthly budget', fill: 'Set my monthly budget to ' }, sv ? null : { text: 'Save for something', fill: 'Set my savings goal to  for ' }, { text: 'Remember a bill', fill: 'My  bill is due on ' }].filter(Boolean), plans = tile('Plan ahead', starts(plan));
-    if (!v) return [desk([mailOn ? tile('PayPal', el('p', { className: 'd-none', textContent: d.receipts === 'loading' ? 'Reading your receipts…' : d.receiptMails > 0 ? `I found ${d.receiptMails} PayPal mail${d.receiptMails === 1 ? '' : 's'} in your Gmail but could not read the amounts in them. Add the PayPal file instead: the steps are below.` : 'No PayPal receipts in the last six months of your Gmail.' })) : tile('See what you spend', [el('p', { className: 'd-none', textContent: 'PayPal mails you a receipt for every payment. I read those in your Gmail and add them up here. I never log in to PayPal and can’t pay.' }), el('div', { className: 'd-row' }, receipts('main'))]),
-      setup('Or add a file, for every payment', ['On paypal.com, open Activity and choose Download.', 'Pick the dates, choose CSV, and create the report.', 'Put the file in the Import folder. Add a newer one whenever you like.'], d.problems, !mailOn)], [d.budget ? budgetTile(d.budget, (n) => cash(n, d.budget.cur ?? 'ILS')) : null, bills, sv ? savings(sv) : null, plans])];
-    const x = v.months.find((m) => m.month === v.month) ?? { out: 0, in: 0 }, name = day(`${v.month}-15`, { month: 'long' }), f = (n) => cash(n, v.currency);
-    return [desk([
-      tile(`Paid in ${name}`, [el('div', { className: 'd-hero' }, stat(f(x.out)), stat(f(x.in), '', 'received')), v.months.length > 1 ? chart(v.months.map((m) => ({ v: m.out, label: day(`${m.month}-15`, { month: 'short' }), tip: day(`${m.month}-15`, { month: 'long', year: 'numeric' }) })), { name: 'Paid each month', fmt: f, share: .64 }) : null, el('p', { className: 'd-src', textContent: `${v.receipts ? 'From your PayPal receipts' : 'PayPal only'}, up to ${day(v.upTo)}${v.others.length ? `. Payments in ${v.others.join(', ')} are not counted here` : ''}.` })].filter(Boolean)),
-      tile('Last payments', rows(v.recent.map((p) => row(p.name, p.amount < 0 ? f(-p.amount) : `+${f(p.amount)}`, { sub: day(p.day) })), 'Last payments'))], [
-      d.budget ? budgetTile(d.budget, f) : null, bills,
-      v.recurring.length ? tile('Repeating', rows(v.recurring.map((p) => row(p.name, f(p.amount), { sub: `last ${day(p.last)}` })), 'Repeating payments')) : null,
-      sv ? savings(sv) : null, plans, mailOn ? null : tile('From your Gmail', [el('p', { className: 'd-none', textContent: 'These payments come from a file.' }), receipts('')])]), ...(d.problems ?? []).map((p) => el('p', { className: 'd-warn', textContent: p }))];
-  }
   // The budget against this month's PayPal payments (budgetView in goals.mjs does the comparing; this only draws it).
   function budgetTile(b, f) {
     if (b.why) return tile('Monthly budget', [stat(b.amount.toLocaleString('en-US'), b.cur ?? ''), el('p', { className: 'd-none', textContent: `I can't compare it: ${b.why}.` })]);
@@ -294,7 +279,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     const turns = [...Array(Math.max(main.length, side.length))].flatMap((_, i) => [main[i], side[i]]).filter(Boolean);
     return [desk([...every.filter((c) => c.map), ...turns, ...cards.filter((c) => c.columns)].map(draw))];
   }
-  const SCREENS = { home, life, money: moneyPage, goals: goalsPage, calls: more, people: more, recall: more, brain: more, command: more, studio: more, connect: more };
+  const SCREENS = { home, life, goals: goalsPage, calls: more, people: more, recall: more, brain: more, command: more, studio: more, connect: more };
 
   // ---- the header and the bar, kept between updates so the orb never restarts and a press is never lost
   let orb = null;
@@ -307,7 +292,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     const focus = document.activeElement?.closest?.('#dash-top') ? document.activeElement.dataset.k : null;
     const onDay = tab === 'home' && d.area === 'home', plain = [onDay ? '' : clock(now), w ? `${w.now ?? w.high}°` : ''].filter(Boolean).join('  ·  ');
     host.replaceChildren(...[orb,
-      el('div', { className: 'd-hello' }, el('h1', { textContent: ui.dEdit && tab === 'home' ? 'Screens' : tab !== 'home' ? document.getElementById(`nav-${tab}`)?.textContent.trim() || 'Settings' : onDay ? 'Jarvis' : NAME[d.area] ?? (d.area === 'money' ? 'Money' : 'Jarvis') }), el('p', { role: 'status', title: status, textContent: d.agents ? `${status}, ${d.agents} working` : status })),
+      el('div', { className: 'd-hello' }, el('h1', { textContent: ui.dEdit && tab === 'home' ? 'Screens' : tab !== 'home' ? document.getElementById(`nav-${tab}`)?.textContent.trim() || 'Settings' : onDay ? 'Jarvis' : NAME[d.area] ?? 'Jarvis' }), el('p', { role: 'status', title: status, textContent: d.agents ? `${status}, ${d.agents} working` : status })),
       d.needs ? el('button', { type: 'button', className: 'd-needs', 'data-k': 'd-needs', textContent: `${d.needs} need${d.needs === 1 ? 's' : ''} you`, on: { click: () => act('list', true) } }) : null,
       plain ? el('span', { className: 'd-plain', title: w ? [w.high != null && `High ${w.high}°, low ${w.low}°`, w.rain ? `${w.rain}% chance of rain` : '', w.air ? `Air quality ${w.air.aqi}, ${w.air.word}` : ''].filter(Boolean).join('. ') : '', textContent: plain }) : null,
       el('div', { className: 'd-tools' },
@@ -356,13 +341,13 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
   return {
     ic, areas: () => { const gone = off(); return AREAS.filter(([id]) => !gone.includes(id)); }, // for hand mode's own bar (hand.js)
     /** The active screen's tiles. */
-    screen: () => { const s = get(), d = s.dash; if (ui.dEdit) return pickScreens(); try { return SCREENS[d.area]?.(s, d) ?? []; } catch (e) { console.error('dashboard', e); return [grid(tile('Dashboard', el('p', { className: 'd-none', textContent: 'This screen could not be drawn. The rest of the panel still works.' })))]; } },
+    screen: () => { const s = get(), d = s.dash; if (ui.dEdit) return pickScreens(); try { return (SCREENS[d.area] ?? SCREENS.home)(s, d) ?? []; } catch (e) { console.error('dashboard', e); return [grid(tile('Dashboard', el('p', { className: 'd-none', textContent: 'This screen could not be drawn. The rest of the panel still works.' })))]; } },
     /** Header, bar and the frame's classes, on every update and on every page. */
     chrome(frame, tab) {
       const s = get(), d = s.dash, on = !!d, top = document.getElementById('dash-top'), nav = document.getElementById('areas');
       frame.classList.toggle('glass', on); frame.classList.toggle('native', on && (s.panelGlass === 'regular' || s.panelGlass === 'clear')); frame.classList.toggle('clear', on && s.panelGlass === 'clear'); frame.classList.toggle('in-settings', on && tab !== 'home' && tab !== 'chat');
       frame.classList.toggle('on-day', on && tab === 'home' && d.area === 'home');
-      if (on) { frame.dataset.area = tab === 'home' ? d.area : 'home'; } else { delete frame.dataset.area; delete frame.dataset.mood; }
+      if (on) { frame.dataset.area = tab === 'home' && SCREENS[d.area] ? d.area : 'home'; } else { delete frame.dataset.area; delete frame.dataset.mood; }
       if (!top || !nav) return;
       top.hidden = nav.hidden = !on;
       if (!on) return;

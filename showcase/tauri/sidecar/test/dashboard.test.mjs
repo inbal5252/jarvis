@@ -141,3 +141,10 @@ test('air quality in words; unset or offline is nothing', async () => {
   assert.deepEqual(await airNow('32.08, 34.78', { fetchImpl: f }), { aqi: 61, word: 'moderate' });
   assert.equal(await airNow(null, { fetchImpl: f }), null); assert.equal(await airNow('32,34', { fetchImpl: async () => { throw new Error('x'); } }), null);
 });
+
+test('the Money screen cannot be opened (removed on his request)', async () => {
+  const { AREAS, SCREENS } = await import('../dashboard.mjs');
+  assert.ok(AREAS.includes('money'), 'the money data is still gathered for goals and summaries');
+  assert.ok(!SCREENS.includes('money'));
+  assert.deepEqual(SCREENS, AREAS.filter((a) => a !== 'money'));
+});

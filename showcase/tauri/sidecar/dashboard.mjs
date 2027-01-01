@@ -11,6 +11,8 @@ import { channelSay, quotaSay } from './sources.mjs';
 import { dayKey } from './usage.mjs';
 
 export const AREAS = ['home', 'life', 'money', 'goals', 'calls', 'people', 'connect', 'recall', 'brain', 'prepared', 'command', 'studio'];
+// Screens that can be opened. Money is out (Inbal, 24 Dec and 1 Jan): its data still feeds goals and summaries, but no screen shows it.
+export const SCREENS = AREAS.filter((a) => a !== 'money');
 const MIN = 60_000;
 const NEEDS = { home: ['calendar', 'music', 'imports'], content: ['mail', 'files', 'notes', 'channel'], life: ['imports'], money: ['imports', 'receipts'], goals: [] };
 const FRESH = { calendar: 5 * MIN, mail: 10 * MIN, music: 20_000, files: 2 * MIN, notes: 30_000, imports: MIN, channel: 30 * MIN, receipts: 60 * MIN };
