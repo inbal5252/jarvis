@@ -56,6 +56,7 @@ export function createEveryday(d) {
     const timer = parseTimer(t, { active: timers.active() });
     if (timer) {
       const r = timers.run(timer);
+      if (r.id && !phone) d.timerSet?.(timers.list().find((x) => x.id === r.id));
       if (r.id) undo.push(`set the ${r.say.toLowerCase().includes('timer set') ? r.say.replace(/ set for.*$/, '').toLowerCase() : 'timer'}`, () => { timers.remove(r.id); return 'Timer cancelled.'; });
       return { now: r.say };
     }

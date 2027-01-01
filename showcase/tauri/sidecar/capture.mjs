@@ -72,7 +72,7 @@ const noteWord = (n) => `${n} note${n === 1 ? '' : 's'}`;
  * in place of the words, when those held a secret). matches(text) says, without side effects,
  * whether handle would take it (so a router can decide before an async step).
  */
-export function createCapture({ knowledge, userName = 'Inbal', front = async () => null, project = () => '', now = Date.now, log = () => {}, frontMs = FRONT_MS } = {}) {
+export function createCapture({ knowledge, userName = 'Inbal', front = async () => null, project = () => '', now = Date.now, log = () => {}, saved = () => {}, frontMs = FRONT_MS } = {}) {
   let last = null;          // the one note "that note" means: just saved, or the single one just found
   let pending = null;       // { until, ids } a delete of several notes waiting for its yes
   const live = () => { if (pending && now() > pending.until) pending = null; return pending; };
@@ -96,6 +96,7 @@ export function createCapture({ knowledge, userName = 'Inbal', front = async () 
     if (id && typeof id === 'object' && id.ok === false) return { handled: true, say: String(id.reason || 'I could not save that note.') };
     last = id;
     log('capture', { saved: true, chars: body.length, app: !!app });
+    saved(body);
     return { handled: true, say: cut ? 'Noted, with a secret left out.' : 'Noted.', ...(cut ? { record: `note: ${body}` } : {}) };
   }
   async function find(query) {

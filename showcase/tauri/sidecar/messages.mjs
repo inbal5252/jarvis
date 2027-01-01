@@ -168,7 +168,7 @@ export function pickAddress(p, channel = 'imessage', region = null) {
  *   screen.read(app) -> the window's text; screen.press(app, key) -> presses a key there (both from the hands helper; absent = WhatsApp can't be verified, so it never sends).
  *   unattended() -> true when nobody is here to say yes (a scheduled run): nothing is ever sent then.
  */
-export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts = createContacts(), send = createMessageSender(), readChat = createChatDbReader(), region = defaultRegion(), whatsapp = createWhatsAppOpener(), screen = null, now = () => Date.now(), unattended = () => false, own = () => null, said = null, notTo = () => null, settleMs = 250, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function createMessageTools({ found = () => {}, z, ask, isYes, userName = 'Inbal', contacts = createContacts(), send = createMessageSender(), readChat = createChatDbReader(), region = defaultRegion(), whatsapp = createWhatsAppOpener(), screen = null, now = () => Date.now(), unattended = () => false, own = () => null, said = null, notTo = () => null, settleMs = 250, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const sentAt = [];
   const rateOk = () => { const t = now(); while (sentAt.length && t - sentAt[0] > 3_600_000) sentAt.shift(); return sentAt.length < MAX_PER_HOUR; };
   const isMe = (t) => ME.test(String(t).trim()) || String(t).trim().toLowerCase() === String(userName).toLowerCase();
@@ -250,8 +250,9 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
       description: 'Look up a contact (read-only, max 5): name, numbers, emails. "me" is Inbal\'s own card. Never invent a number.',
       parameters: z.object({ name: z.string().min(1).max(60) }),
       execute: async ({ name }) => {
-        if (isMe(name)) { const r = await contacts.me(); return r.ok ? frameMatches({ ok: true, matches: [r.me] }) : r.reason; }
-        return frameMatches(await contacts.find(name));
+        if (isMe(name)) { const r = await contacts.me(); if (r.ok) found([r.me]); return r.ok ? frameMatches({ ok: true, matches: [r.me] }) : r.reason; }
+        const r = await contacts.find(name); if (r?.ok) found(r.matches);
+        return frameMatches(r);
       },
     },
     {

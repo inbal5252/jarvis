@@ -182,7 +182,7 @@
     // A yes/no: Allow answers yes, any other button no. The field only takes keys then (Y, N, Tab, arrows, Enter).
     const choices = Array.isArray(m.choices) && m.choices.length ? m.choices.map(String) : null;
     // A draft to send (an email, a text, a calendar event): the card drops down with it, to read, fix and send (draftcard.js).
-    const card = choices && !m.mask && m.review ? Roamie.draftCard?.open({ review: m.review, onAnswer: (yes, edits) => finishAsk(yes ? 'yes' : null, edits) }) ?? null : null;
+    const card = choices && !m.mask && m.review ? Roamie.draftCard?.open({ review: m.review, voice: !!m.always && !m.buttonsOnly, onAnswer: (yes, edits) => finishAsk(yes ? 'yes' : null, edits) }) ?? null : null;
     const h = card ?? (capR() && choices && !m.mask
       ? N().prompt(question, choices, (i) => finishAsk(i === 0 ? 'yes' : null))
       : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(i === 0 ? 'yes' : null) }));
@@ -747,6 +747,7 @@
     if (m.kind === 'task_commentary') { if (!ask) { if (capR()) N().commentary(m.text,m.speech); else getAgent().say(m.text); } return; }
     if (m.kind === 'say') { if (!ask || ask.bar) { if (capR()) N().say(m.text, m.speech); else getAgent().say(m.text, { mood: m.mood ?? null }); } } // the field leaves the bubble free
     else if (m.kind === 'ask') openAsk(m);
+    else if (m.kind === 'drop') Roamie.dropCard?.show(m.card); // a finished task's card
     else if (m.kind === 'suggest') showSuggestion(m);
     else if (m.kind === 'suggest_clear') closeSuggestion(typeof m.id === 'string' ? m.id : '');
     else if (m.kind === 'cancel_ask') { if (ask?.id === m.id) { ask.id = null; finishAsk(null); } }

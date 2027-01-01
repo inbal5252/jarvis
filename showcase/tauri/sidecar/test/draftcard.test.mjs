@@ -87,3 +87,12 @@ test('the overlay opens the card only for a yes/no with a review, and it takes c
   assert.match(fs.readFileSync(new URL('../../../roamies/core.js', import.meta.url), 'utf8'), /R\.draftHit\?\.\(x, y\)/);
   assert.match(fs.readFileSync(new URL('../../../desktop.html', import.meta.url), 'utf8'), /roamies\/draftcard\.js/);
 });
+
+test('the card is as wide as its words need, inside its limits', () => {
+  const ctx = vm.createContext({ window: { Roamie: {} } });
+  vm.runInContext(fs.readFileSync(new URL('../../../roamies/draftcard.js', import.meta.url), 'utf8'), ctx);
+  const { draftWidth } = ctx.window.Roamie;
+  assert.equal(draftWidth(40), 360, 'never narrower than its buttons');
+  assert.equal(draftWidth(320), 404);
+  assert.equal(draftWidth(2000), 480, 'never wider than a mail');
+});

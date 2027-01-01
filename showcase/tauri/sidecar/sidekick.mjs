@@ -72,6 +72,7 @@ import {
 import { createKnowledge, createGeminiEmbed } from './knowledge.mjs';
 import { createLife } from './lifewire.mjs';
 import { createCapture, parseNoteCommand } from './capture.mjs';
+import { contactCard, focusCard, noteCard, timerCard, weatherCard, withCards } from './dropcards.mjs';
 import { createDeadlineCommands, createDeadlines, extractFromMail, parseDeadlineCommand, readBillMail, readMail, scanDue } from './deadlines.mjs';
 import { MAX_CHARS as READ_MAX, createPlaybackTracker, createReader, createSelectionCopier, createSources, parseReadCommand, parseReadControl } from './readtome.mjs';
 import { didLine, failLine, fromReply, outcomeOf, saysCouldNot, shortTopic, taskFacts } from './didlines.mjs';
@@ -240,6 +241,8 @@ const ui = (msg) => {
   if (intro && msg.kind === 'agent') return send({ type: 'onboard', msg: { kind: 'chat', e: msg.e } });
   send({ type: 'ui', msg });
 };
+// A finished task's drop-down card (dropcards.mjs): only for what he asked on this Mac, never over a call. A card never breaks a turn.
+const drop = (card) => { try { if (card && !fromPhone() && !callQuiet.on()) ui({ kind: 'drop', card }); } catch { /* never break a turn */ } };
 // One interaction state (idle / listening / thinking / speaking / executing) derived from the signals below, shown by the
 // overlay and the panel as { kind: 'state' }. Every call is wrapped: it can never break a turn.
 const interaction = createInteractionState((st) => { try { ui({ kind: 'state', ...st }); panel(); } catch { /* never break a turn */ } });
@@ -1330,7 +1333,7 @@ const missionLine = () => { try { const t = missions.liveText(); return t ? `- $
 // Quick capture (capture.mjs): "note this: ...", "what did I note about X", "list my notes", "delete that note" are answered here from the saved
 // notes, never by the model. The confirmation is spoken (or typed back in the chat); a Live session shows it as a bubble only. Never logs the words.
 const focusQuiet = createFocusQuiet({ load: () => config.focusState ?? null, save: (x) => { config.focusState = x; saveConfig(); } });
-const capture = createCapture({ knowledge, userName, front: async () => (await frontData())?.app ?? null, project: () => wsId(), log: (k, v) => logLine(k, v) });
+const capture = createCapture({ knowledge, userName, front: async () => (await frontData())?.app ?? null, project: () => wsId(), saved: (body) => drop(noteCard(body)), log: (k, v) => logLine(k, v) });
 // The exchange goes into the saved chat so the Chat tab shows it (not while a turn is running, and not for Live, which saves its own turn).
 // A reply built from mail text is never saved as Jarvis's own words (the model reads the saved chat): `record` is a neutral line saved in its place.
 function localTurn(user, reply) {
@@ -1494,6 +1497,7 @@ function tellBoth({ title, body, url = null, timer = false, say: line = null, qu
 function atNight(id) { try { return overnight.owns(id) || !!helpers?.goals.owns(id); } catch { return false; } }
 const dataFile = (name) => { let mem = null; const f = path.join(DATA_DIR, `${name}.json`); return { load: () => (mem ??= readJson(f) ?? {}), save: async (v) => { mem = v; await writeJson(f, v); } }; };
 const everyday = createEveryday({
+  timerSet: (t) => drop(timerCard(t)),
   undoStore: dataFile('undo'), undoRestore: async (k) => { // a file he can still get back after a restart
     if (k?.kind !== 'file') throw new Error('I no longer know how'); const f = path.resolve(String(k.path).replace(/^~(?=\/)/, HOME)); if (checkWrite(f, HOME).level === 'block') throw new Error('that place is off limits');
     if (await fs.readFile(f, 'utf8').catch(() => undefined) !== k.now) throw new Error('the file was changed since, so I left it alone');
@@ -1675,7 +1679,7 @@ function todayList() {
     return dayListLine([...dl.map((d) => d.title ?? d.text), ...mine.map((r) => r.text)], dl.filter((d) => d.due < Date.now()).length + mine.filter((r) => r.due && r.due < Date.now()).length);
   } catch { return ''; }
 }
-const weatherAnswer = ({ day }) => todaysWeather(config.homeLocation, { day }).then((w) => weatherLine(w, day));
+const weatherAnswer = ({ day }) => todaysWeather(config.homeLocation, { day }).then((w) => { drop(weatherCard(w, day)); return weatherLine(w, day); });
 // Several questions in one sentence (quickturn.mjs): only things that just read are answered here.
 function partAnswer(p) {
   const cal = parseCalendarAsk(p); if (cal) return () => calendarAnswer(cal);
@@ -2848,7 +2852,7 @@ const closeTool = {
   execute: async ({ keep }) => { if (!MAC) return 'close_apps works on the Mac only.'; if (!config.allowActions) throw new Error('He has switched off actions on this Mac.'); return shutApps(keep); },
 };
 tools.push(...createMessageTools({
-  z, ask, isYes, userName, contacts: typeof contactBook === 'undefined' ? undefined : contactBook, unattended: () => !!turnByApp, own: () => config.myNumber ?? null,
+  z, ask, isYes, userName, found: (matches) => drop(contactCard(matches)), contacts: typeof contactBook === 'undefined' ? undefined : contactBook, unattended: () => !!turnByApp, own: () => config.myNumber ?? null,
   said: () => `${turnWords} ${turnHeard} ${historyFrom(session?.messages ?? [], 3).map((x) => x.user).join(' ')}`, notTo: () => config.instinctAddress ?? null,
   // Its window by number when it can be seen: asked for by name, a hidden app is brought to the front.
   screen: { read: async (app) => { const w = ((await hands('windows').catch(() => null))?.windows ?? []).find((x) => String(x.app).replace(/[^\w ]/g, '').trim().toLowerCase() === app.toLowerCase()); return hands('ui', w ? `window:${w.id}` : `app:${app}`); }, press: (app, key, id = null) => tools.find((x) => x.name === 'act_in_app')?.execute({ target: app, steps: [...(id != null ? [{ do: 'click', id }] : []), { do: 'key', key }] }) },
@@ -4781,6 +4785,7 @@ function startFocus(minutes, task, { source = 'voice', until, eventId } = {}) {
   if (again) return `Focus block is already running: ${lengthWords(again.minutes)}, until ${fmtWhen(again.until)}. Nothing changed and there was no error; say it is on.`;
   const q = focusQuiet.start({ minutes, task, source, until, eventId });
   armFocus(q);
+  drop(focusCard({ until: q.until, task }));
   logLine('focus', { start: q.minutes, source });
   agentStale = true; menu();
   const nudge = HANDS_OK ? ` I'll check in if they drift to: ${distractionList().slice(0, 8).join(', ')}${distractionList().length > 8 ? ' and more' : ''}.` : '';
@@ -6336,6 +6341,7 @@ var assistant = createAssistant({
   remind: async (text, due) => { await addCommitment(text, due, due ? 'reminder' : 'commitment'); scheduleReminders(); menu(); },
 });
 tools.push(...assistant.tools);
+withCards(tools, { drop, job: (id) => scheduler.get(id), repeats: repeatLabel, home: HOME });
 // The desk behind the Command screen, for when he says it in words the fixed phrases do not know: the model puts them into one it does.
 if (MAC) tools.push({
   name: 'command_desk',
