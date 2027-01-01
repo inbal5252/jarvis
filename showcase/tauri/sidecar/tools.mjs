@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { asksBlank } from './turnguard.mjs';
 import { getTurnWords } from './turnctx.mjs';
 import { toolbarNotes, profileButton, asksProfileIcon, axTabs, axOtherTabs, AUTOMATION_HELP } from './chromeui.mjs';
-import { clickAtCheck, clickVerdict, windowSignature, gridMixupProblem, pointBoundsProblem, parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { clickAtCheck, clickVerdict, windowSignature, gridMixupProblem, pointBoundsProblem, parseSipsSize, readProblem, rematch, reusableShot, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, targetAt, toScreen } from './pointing.mjs';
 import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkQuit, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, keyAliases, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
@@ -28,7 +28,7 @@ import { teamWorthy } from './plan.mjs';
 import { isPrivateFront } from './context.mjs';
 import { annotatedName, annotatePdf, SUPPORTED as ANNOTATABLE } from './annotate.mjs';
 import { hasSensitiveNumber } from './sensitive.mjs';
-import { DOCS_NOT_NAMED, docsTarget, namesDocs, screenBlock, writeInDocs } from './docs.mjs';
+import { DOCS_NOT_NAMED, docsTarget, namesDocs, screenBlock, wantsRename, writeInDocs } from './docs.mjs';
 import { resolveFolder } from './folderpick.mjs';
 import { addJob, getJob, jobsText, listJobs, removeJob, updateJob } from './jobs.mjs';
 // What a remove or cancel ends with: the real count left, read back from the store, so "all gone" is only said when it is true.
@@ -39,10 +39,11 @@ import { WORD, writeWord } from './worddoc.mjs';
 import { explainHandsError } from './toolerrors.mjs';
 import { handsClicker, skipAdNow } from './skipad.mjs';
 import { createSeen } from './seenclick.mjs';
-import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, isBlankShot, isRunning, isRetryWords, clipboard, clipboardIsText, pasteInto, probeOf, macOpenArgs, showsFile, siteOf, sameSite, TEXT_EXT, wantsShown, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
+import { ACT_DOS, appctl, appName, blobOfRead, countIn, createTypedLedger, focusApp, frontInfo, isBlankShot, isRunning, isRetryWords, clipboard, clipboardIsText, pasteInto, probeOf, macOpenArgs, showsFile, siteOf, sameSite, TEXT_EXT, wantsShown, quitApp, sleepMs, timing, typedVerdictText, waitRunning } from './actions.mjs';
 import { BRIEFING_NOW, isBriefingOnly } from './brief.mjs';
 import { WRAP_NOW, isWrapUpOnly } from './wrapup.mjs';
-import { chromeOpenArgs, findProfile } from './chromeprofiles.mjs'; import { appBundle, NEW_DOC } from './appfind.mjs';
+import { chromeOpenArgs, findProfile } from './chromeprofiles.mjs'; import { appBundle, appId, appInstead, NEW_DOC } from './appfind.mjs';
+import { mediaIntent, playPause, PLAY_PAUSE_LABEL } from './realclick.mjs';
 
 const HOME = os.homedir();
 // Zod runs a list's length checks on text too ("expected string to have <=40 characters"): only on lists.
@@ -149,6 +150,13 @@ export function activeTabCloseProblem(app, steps) {
 }
 const describeHit = (c) => `${c.role ?? 'control'}${c.label ? ` "${String(c.label).slice(0, 40)}"` : ''}`;
 const NOT_CHECKED = 'ran; not confirmed, the effect was not checked';
+// 1 Jan: whether the video in Chrome's front tab is playing, for play/pause. A private window is not read.
+const MEDIA_JS = '(()=>{const v=[...document.querySelectorAll("video,audio")]; if(!v.length) return "none"; return v.some((m)=>!m.paused&&!m.ended)?"playing":"paused"})()';
+const MEDIA_SCRIPT = `if application id "com.google.Chrome" is not running then return ""
+tell application id "com.google.Chrome"
+if mode of front window is "incognito" then return "private"
+return (execute active tab of front window javascript ${JSON.stringify(MEDIA_JS)})
+end tell`;
 const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : 'this computer';
 const LINUX = process.platform === 'linux';
 // A Wayland session hides the pointer and clicks in other apps, so a drawing can't wait for them (platform.mjs).
@@ -273,7 +281,10 @@ async function launchApp(name, hands) {
   const n = String(name).trim();
   if (!['darwin', 'win32'].includes(process.platform) || !n || /[/\\:]/.test(n) || checkOpen(n, HOME).level === BLOCK) return false;
   // Opened only to act in it: in background mode (the default) it opens behind the user's app, not in front (macOS).
-  const r = process.platform === 'win32' ? await winOpen(n) : await run('open', [...(process.env.ROAMIES_BG !== '0' ? ['-g'] : []), '-a', n]);
+  const bg = process.env.ROAMIES_BG !== '0' ? ['-g'] : [];
+  let r = process.platform === 'win32' ? await winOpen(n) : await run('open', [...bg, '-a', n]);
+  // 1 Jan: macOS can lose an installed app's name: open it by its bundle on disk.
+  if (r.err && process.platform === 'darwin' && /Unable to find application/i.test(r.stderr) && appBundle(n)) r = await run('open', [...bg, '-a', appBundle(n)]);
   if (r.err && /Unable to find application/i.test(r.stderr) && siteOf(n)) throw new Error(`${n} is a website, not an app. Nothing was done yet: call open with ${siteOf(n)}, then do this step with target "browser".`);
   if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${n}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; say so and carry on with the rest.`);
   if (r.err) return false;
@@ -467,6 +478,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
   const appWindows = new Map(); // app name (lower case) -> id of the window its last read_window or screenshot used
   let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
+  let lastRing = null; // { list, win, at }: what the latest drawing circled, so "click it" presses that very spot (1 Jan)
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
   let turn = 0;
   let instinctReadTurn = -1; // the turn that last read Instinct's replies: its number can't be changed in that turn
@@ -905,6 +917,50 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
       }
     }
   }
+  // 1 Jan: circling worked, but "click it" then claimed a click and told him to click it himself. The circled spot is pressed with the real mouse, once.
+  // → the line, or null when this is not about the circled thing (or it may pay, send or delete: the usual path asks first).
+  const REFERS = /\b(?:click|press|tap|push|hit)\b[^.?!]{0,30}?\b(?:it|that|this|there|circled?|ring(?:ed)?|highlighted)\b/i;
+  async function clickRinged(steps, asked, ctx) {
+    const real = steps.filter((s) => s.do !== 'wait'), s = real[0];
+    if (!CAN_RUN || real.length !== 1 || !['click_text', 'click', 'click_at'].includes(s.do) || !lastRing || Date.now() - lastRing.at > 180_000) return null;
+    const win = lastRing.win, app = String(win.app ?? '');
+    if (!/^(?:front|screen|browser)$/i.test(asked) && !asked.startsWith('window:') && !app.toLowerCase().includes(asked.toLowerCase())) return null;
+    const text = String(s.do === 'click_text' ? s.text ?? '' : s.do === 'click' && lastRead?.turn === turn ? lastRead.controls[s.id - 1]?.label ?? '' : '').trim();
+    const flat = (v) => ` ${String(v ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+    const wanted = text ? [text, ...keyAliases(text)].map(flat) : [];
+    let hits = lastRing.list.filter((r) => wanted.some((w) => flat(r.name).includes(w) || flat(r.label).includes(w)));
+    if (!hits.length && lastRing.list.length === 1 && REFERS.test(String(getTurnWords() || words() || ''))) hits = lastRing.list;
+    if (hits.length !== 1) return null;
+    if (!sameBounds((await hands('locate', `window:${win.id}`).catch(() => null))?.window?.bounds, win.bounds)) return null;
+    const [rx, ry, rw, rh] = hits[0].rect, x = Math.round(rx + rw / 2), y = Math.round(ry + rh / 2);
+    const look = () => hands('ui', `window:${win.id}`, 'controls').catch(() => null);
+    const sig = (u) => (u?.controls?.length ? windowSignature(u.window?.title, u.controls) : null);
+    const pre = await look(), name = hits[0].name || hits[0].label || text || 'spot';
+    if ([text, hits[0].name, hits[0].label, targetAt(pre?.controls, [x, y])?.label].some((v) => v && isRiskyClick(v))) return null;
+    agentChangesScreen();
+    const at = { x, y, global: true };
+    const res = await handsSig(ctx?.signal, 'act', JSON.stringify({ window: /^\d+$/.test(String(win.id)) ? Number(win.id) : win.id, steps: [{ do: 'hover', ...at }, { do: 'click_at', ...at }] }));
+    if (lastShot) lastShot.used = true;
+    if (res?.ok === false) throw new Error(`The click on the circled "${name}" did not happen: ${String(res.error ?? '').slice(0, 160)}`);
+    const verdict = clickVerdict(sig(pre), sig(await look()));
+    if (verdict && !verdict.startsWith('NOT')) return `In ${app}: pressed the circled "${name}" with the real mouse (${verdict}).`;
+    return `In ${app}: pressed once at the circled "${name}" with the real mouse; not confirmed: I saw nothing change. Say just that, do not claim it worked, and do not press again.`;
+  }
+  // 1 Jan: "paused the video for you" while it kept playing. The page says whether it worked; a press YouTube ignored is redone with the real mouse.
+  async function checkedPlayPause(intent, { target, steps }, ctx) {
+    const read = async () => { const v = await appctl.osascript(MEDIA_SCRIPT); return ['playing', 'paused', 'none'].includes(v) ? v : null; };
+    const press = async () => [await tools.find((x) => x.name === 'act_in_app').execute({ target, steps }, { ...ctx, media: true })].flat().map((x) => (typeof x === 'string' ? x : x?.text ?? '')).join('\n');
+    const real = async () => {
+      const re = PLAY_PAUSE_LABEL[intent.want ?? 'any'], seen = await hands('ui', 'app:Google Chrome', 'controls').catch(() => null);
+      const c = (seen?.controls ?? []).find((x) => !x.offscreen && x.bounds && /button/i.test(String(x.role ?? '')) && re.test(String(x.label ?? '').trim()));
+      if (!c || seen.window?.id == null) return false;
+      const at = { x: Math.round(c.bounds[0] + c.bounds[2] / 2), y: Math.round(c.bounds[1] + c.bounds[3] / 2), global: true };
+      agentChangesScreen();
+      const r = await handsSig(ctx?.signal, 'act', JSON.stringify({ window: seen.window.id, steps: [{ do: 'hover', ...at }, { do: 'click_at', ...at }] }));
+      return r?.ok !== false;
+    };
+    return playPause({ want: intent.want, read, press, real });
+  }
   // opts.fade: seconds after it finishes that the drawing goes by itself (the welcome tour).
   async function draw(args, ctx, opts = {}) {
     const problems = checkDraw(args);
@@ -928,7 +984,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
     // are still being looked up (each lookup is a helper round trip). after: it comes after a click or hover.
     const segs = beats.map((b, i) => ({ from: i, to: i + 1, after: i > 0 && !!beats[i - 1].wait }));
     if (!segs.length) segs.push({ from: 0, to: 0 });
-    const drawn = [], shut = [];
+    const drawn = [], shut = [], ringedNow = [];
     // Cut off (they spoke over it): the overlay stops too, or it keeps the caption up waiting for a click.
     const stopped = () => { if (ctx?.signal?.aborted) cancelInk(); return 'Stopped.'; };
     // Where there's room for cards: the screen minus the front window; and what's on it, so names avoid covering words.
@@ -957,6 +1013,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
         // Cancelled while this step's places were looked up: it never shows.
         if (ctx?.signal?.aborted) return stopped();
         const ids = parts.assign(seg);
+        for (const b of seg) for (const m of b.marks) if (['target', 'ring', 'point', 'highlight', 'frame'].includes(m.kind) && m.at?.rect) ringedNow.push({ rect: m.at.rect, name: m.at.name ?? '', label: m.label ?? '' });
         for (const p of ids) ink.fresh.add(p);
         drawn.push(...ids.map((p) => [p, parts.get(p)]));
         if (opts.fade) for (const p of ids) loose.add(p);
@@ -988,6 +1045,10 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
         await new Promise((res) => setTimeout(res, 350));
       }
     } finally { ink.active--; }
+    // 1 Jan: remember what was circled and in which window, for "click it".
+    const circled = ringedNow;
+    if (CAN_RUN && circled.length && spec !== 'screen') { const where = lastShot?.turn === turn && lastShot.win != null ? `window:${lastShot.win}` : spec, w = (await hands('locate', where).catch(() => null))?.window; const [wx, wy, ww, wh] = w?.bounds ?? [], list = circled.filter(({ rect: [x, y, cw, ch] }) => x + cw / 2 >= wx && x + cw / 2 <= wx + ww && y + ch / 2 >= wy && y + ch / 2 <= wy + wh); lastRing = w?.id != null && list.length ? { list, win: w, at: Date.now() } : null; }
+    else if (drawn.length) lastRing = null;
     if (windowBound()) { [ink.win, ink.page] = await Promise.all([frontWin(), frontPage()]); ink.front = ink.win?.key ?? ''; watchStale(); if (ink.win) watchClicks(true); }
     const list = describeParts(drawn);
     if (shut.length) notes.push(args.deep ? `A deep explanation shows one card at a time, so each closed as the next came (${shut.join(', ')}); only the last is up now.` : `Only ${LIMITS.cardsShown} cards stay up at once, so the oldest closed as newer ones were drawn (${shut.join(', ')}).`);
@@ -1073,11 +1134,13 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
     if (docs) {
       const loc = await hands('locate', spec === 'front' || spec.startsWith('window:') ? spec : spec).catch(() => null);
       const b = loc?.window?.bounds;
-      const titleField = /^(rename|title|document title|doc title|name|file name)\b/i;
+      const titleField = /^(rename|title|document title|doc title|name|file name|untitled)\b/i;
       let clicked = false;
       steps = [];
       for (const s of mapped) {
         const body = s.do === 'type' || (s.do === 'fill' && !titleField.test(String(s.field ?? '')));
+        // 1 Jan: a rename never goes into the document body.
+        if (isTyping(s) && body && wantsRename(getTurnWords() || words())) return { stop: 'Not typed: a rename changes the title only, and this would have gone into the document body. Nothing was typed. Use act_in_app fill on the document title field, once.' };
         if (isTyping(s) && body && Array.isArray(b) && b.length === 4) {
           // The document body has no accessibility text field (only the title does): click into the page, then paste there.
           if (!clicked) { const x = Math.round(b[0] + b[2] * 0.5), y = Math.round(b[1] + b[3] * 0.55); steps.push({ do: 'click_at', x, y, global: true, rel: [x - b[0], y - b[1]] }); clicked = true; }
@@ -1365,20 +1428,31 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
           // aimed at (30 Dec: fills landed in "Menus" and the document body). Done only when the title is seen to change.
           {
             const newName = steps.find((s) => ['fill', 'type', 'paste'].includes(s.do) && String(s.text ?? '').trim())?.text;
-            const f = CAN_RUN && newName && /\b(?:rename|name (?:this|the|it|a new)|call (?:it|this)|title (?:it|this)|document.*(?:called|name))\b/i.test(getTurnWords()) ? await frontNow().catch(() => null) : null;
-            if (f && /chrome|safari|arc|brave|edge/i.test(String(f.app)) && /- Google (?:Docs|Sheets|Slides)\b/i.test(String(f.title ?? ''))) {
+            const docTitle = (w) => /chrome|safari|arc|brave|edge/i.test(String(w?.app)) && /- Google (?:Docs|Sheets|Slides)\b/i.test(String(w?.title ?? ''));
+            // 1 Jan: when Jarvis's own panel is in front, the browser's window is looked at instead, so the rename never falls through to typing.
+            const titleNow = async () => { const w = await frontNow().catch(() => null); if (docTitle(w) || !(/chrome|^browser$/i.test(asked) || /jarvis|roamies/i.test(String(w?.app)))) return w; const b = (await hands('locate', 'app:Google Chrome').catch(() => null))?.window; return b ? { app: 'Google Chrome', title: b.title } : w; };
+            const f = CAN_RUN && newName && !/\n/.test(newName) && wantsRename(getTurnWords() || words()) ? await titleNow() : null;
+            if (f && docTitle(f)) {
+              if (!allowActions()) throw new Error(actionsOff);
               const name = String(newName).replace(/\s+/g, ' ').trim().slice(0, 200);
               // Pressed as keys, one by one: the helper's "type" refuses when it can't see a text box, and Docs' menu search isn't
               // one it recognises (30 Dec self-test: "the cursor isn't in a text field").
               const keys = (w) => [...w].map((ch) => ch === ' ' ? 'space' : /[a-z0-9]/.test(ch) ? ch : /[A-Z]/.test(ch) ? `shift+${ch.toLowerCase()}` : ch).map((k) => ({ do: 'key', key: k }));
               await hands('act', JSON.stringify({ app: f.app, steps: [{ do: 'key', key: 'alt+/' }, { do: 'wait', seconds: 0.8 }, ...keys('rename'), { do: 'wait', seconds: 1 }, { do: 'key', key: 'return' }, { do: 'wait', seconds: 0.8 }, { do: 'key', key: 'cmd+a' }, ...keys(name), { do: 'key', key: 'return' }] }));
-              for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 400)); const now = await frontNow().catch(() => null); if (String(now?.title ?? '').toLowerCase().startsWith(name.toLowerCase())) { agentChangesScreen(); return `Renamed the document to "${name}" (checked: the window title now reads "${String(now.title).slice(0, 120)}"). Nothing else was typed.`; } }
+              for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 400)); const now = await titleNow(); if (String(now?.title ?? '').toLowerCase().startsWith(name.toLowerCase())) { agentChangesScreen(); return `Renamed the document to "${name}" (checked: the window title now reads "${String(now.title).slice(0, 120)}"). Nothing else was typed.`; } }
               throw new Error(`I tried to rename the document through its menu, but the title didn't change to "${name}". Nothing else was typed. Say so plainly.`);
             }
           }
           // Only reading steps (models sometimes send read_window here): read the window instead of failing the call.
           if (!steps.length) return readWindow(asked);
           if (!allowActions()) throw new Error(actionsOff);
+          // 1 Jan: "click it" after a circle presses the circled spot; a play/pause is checked in the page.
+          if (!ctx?.media && !ctx?.single) { const ringed = await clickRinged(steps, asked, ctx); if (ringed) return ringed; }
+          if (!ctx?.media && CAN_RUN && appctl.supported() && /chrome|^browser$|^front$/i.test(asked)) {
+            const s0 = steps.find((s) => s.do === 'click');
+            const intent = mediaIntent(steps, getTurnWords() || words(), s0 && lastRead?.turn === turn ? lastRead.controls[s0.id - 1]?.label : null);
+            if (intent && (!/^front$/i.test(asked) || /chrome/i.test(String((await frontNow().catch(() => null))?.app ?? '')))) return checkedPlayPause(intent, { target, steps }, ctx);
+          }
           if (steps.some((s) => CHANGING.has(s.do))) agentChangesScreen();
           // Macs do not show a web page's own buttons to other apps, so in Chrome a click, fill or choose that is not found that way is done inside the page
           // itself (chromedirect.mjs, pageHands), with the same questions before anything risky. Steps go one at a time, so none is ever done twice.
@@ -1687,7 +1761,16 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
           const name = appName(app);
           if (!name || checkOpen(name, HOME).level === BLOCK) return `"${String(app).slice(0, 40)}" is not an app name I can focus.`;
           agentChangesScreen();
-          const r = await focusApp(name);
+          // 1 Jan: "Can’t get application "Google Chrome" (-1728)": address it by bundle id when the name is lost.
+          const r = await focusApp(name).catch(async (e) => {
+            if (!/-1728|-2700|get application|find application/i.test(String(e?.message ?? e))) throw e;
+            const id = await appId(name, { read: async (plist) => (await run('/usr/bin/defaults', ['read', plist, 'CFBundleIdentifier'])).stdout });
+            if (!id) throw e;
+            await appctl.osascript(`tell application id "${id}" to activate`);
+            let front = '';
+            for (let i = 0; i < 8; i++) { await new Promise((res) => setTimeout(res, 250)); const f = await frontInfo().catch(() => null); front = f?.name || front; if (String(f?.bundle ?? '').toLowerCase() === id.toLowerCase()) return { state: 'front', front }; }
+            return { state: 'not_front', front };
+          });
           if (r.state === 'front') return `${name} is in front now: checked (front app: ${r.front || name}).`;
           if (r.state === 'ambiguous') return `"${r.front}" is in front, not "${name}": a different app with a similar name. I did not confirm ${name}. Which one did you mean?`;
           if (r.state === 'not_front') return `I asked ${name} to come forward and could not confirm ${name} is in front (front app: ${r.front || 'unknown'}). It may well be: take_screenshot to check. You cannot watch anything in the background: say only what this result shows. Do not say it failed, is loading, or that you are monitoring or waiting, and do not repeat the call: one check is all there is.`;
@@ -1702,6 +1785,7 @@ export function createTools({ pageHands = null, words = () => '', allowActions, 
         execute: async ({ text, doc_url }, ctx) => {
           if (!allowActions()) throw new Error(actionsOff);
           if (!CAN_RUN) return 'write_in_docs needs the Jarvis app (the screen helper).';
+          if (wantsRename(words()) && !/\b(?:write|type|paste|add)\b/i.test(String(words())) && text.length <= 200 && !text.includes('\n')) return 'Nothing was written: renaming changes the title, not the body. Use act_in_app on the browser with one fill step on the document title.';
           { const said = String(words() ?? '').trim(); if (said && !namesDocs(said) && !(isRetryWords(said) && Date.now() - docsAt < 5 * 60_000)) return DOCS_NOT_NAMED; } docsAt = Date.now(); // only when the user's words are known and do not name Docs
           const url = docsTarget(doc_url);
           if (!url) return 'doc_url must be a Google Docs link (https://docs.google.com/document/...). Nothing was opened or written.';
@@ -1882,6 +1966,9 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
         if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(t) && !/\.app$/i.test(t)) t = `https://${t}`;
+        // 1 Jan: a plain app name means the installed app, not the website of the same name.
+        const own = !app && !reveal && appctl.supported() ? appInstead(t, getTurnWords() || words()) : null;
+        if (own) return `${await tools.find((x) => x.name === 'open').execute({ target: own })} ${own} is installed here, so I opened the app, not the website: do the next step with target "${own}".`;
         // A file:// link is a file on this computer: opened as its path, with the same checks as any path (#159).
         if (/^file:\/\//i.test(t)) { try { t = fileURLToPath(t); } catch { /* not a local file link: checkOpen refuses it */ } }
         const isFile = /^[~/.]/.test(t) && await fs.stat(expand(t)).then((s) => s.isFile() && (s.mode & 0o111) !== 0, () => false);

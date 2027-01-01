@@ -256,7 +256,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
       missing.length ? tile('Add more', starts(missing), { cls: 'chips' }) : null])];
   }
   const grid = (...tiles) => el('div', { className: 'd-grid' }, tiles.filter(Boolean));
-  // ---- a desk: the screen's cards, the main ones first, laid out evenly by evenOut below.
+  // ---- a desk: the screen's cards, the main ones first, laid out in even rows by evenOut below.
   const desk = (...tiles) => el('div', { className: 'd-desk' }, tiles.flat().filter(Boolean));
   // Things to press that write a sentence for him, into the ask box or into a box on this screen. Nothing is sent until he sends it.
   const put = (box, text) => { ui[box] = text; render(box); const i = document.querySelector(`#pane-home input[data-k="${box}"]`); if (i) { i.value = text; i.focus(); } };
@@ -292,8 +292,7 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     ].filter(Boolean), { cls: `${c.tone ?? ''}${c === lead ? ' d-first' : ''}${c.columns ? ' wide' : ''}`, head: c.aside ? el('span', { className: 'd-aside', textContent: c.aside }) : null });
     const every = d.more?.cards ?? [], cards = every.filter((c) => !c.map), main = cards.filter((c) => c.zone !== 'side' && !c.columns), side = cards.filter((c) => c.zone === 'side' && !c.columns);
     const turns = [...Array(Math.max(main.length, side.length))].flatMap((_, i) => [main[i], side[i]]).filter(Boolean);
-    const out = desk([...every.filter((c) => c.map), ...turns, ...cards.filter((c) => c.columns)].map(draw)); if (d.area === 'connect' || d.area === 'brain') out.classList.add('pairs');
-    return [out];
+    return [desk([...every.filter((c) => c.map), ...turns, ...cards.filter((c) => c.columns)].map(draw))];
   }
   const SCREENS = { home, life, money: moneyPage, goals: goalsPage, calls: more, people: more, recall: more, brain: more, command: more, studio: more, connect: more };
 
@@ -326,46 +325,18 @@ window.PanelDash = ({ el, icon, send, act, ui, get, render, show, ago, card: tas
     if (focus) host.querySelector(`[data-k="${focus}"]`)?.focus({ preventScroll: true });
   }
   ui.dPeriod ??= 'week';
-  // ---- even cards. Two equal columns on a 1px row grid; nothing moves in the DOM, so focus, typing and tab order stay. Cards of about the
-  // same height stand in rows, as tall as each other. Very different ones fill two balanced columns that end on the same line. A card with
-  // nothing beside it takes the whole width.
+  // ---- even cards. Plain rows of two: the browser lays them out, so the cards in a row are as tall as each other and nothing can overlap,
+  // also when something in a card grows later. Nothing moves in the DOM, so focus, typing and tab order stay. A card with nothing beside it
+  // takes the whole width.
   function evenOut(box) {
     const cards = [...box.children], width = box.clientWidth;
     if (!width) return;
-    for (const c of cards) c.style.gridColumn = c.style.gridRow = c.style.alignSelf = '';
+    for (const c of cards) c.style.gridColumn = '';
     box.classList.toggle('two', width >= 600);
     if (width < 600) return;
-    // Connect and Brain: plain rows of two, so the browser keeps each pair as tall as each other (also when something in one grows later).
-    if (box.classList.contains('pairs')) { let open = null; for (const c of cards) { if (!c.matches('.wide, .chips')) { open = open ? null : c; continue; } if (open) open.style.gridColumn = '1 / -1'; open = null; c.style.gridColumn = '1 / -1'; } if (open) open.style.gridColumn = '1 / -1'; return; }
-    const gap = parseFloat(getComputedStyle(box).columnGap) || 14;
-    const tall = (c, col) => { c.style.gridColumn = col; c.style.alignSelf = 'start'; return c.offsetHeight + gap; };
-    const groups = [[]];
-    for (const c of cards) if (c.matches('.wide, .chips')) groups.push([c], []); else groups.at(-1).push(c);
-    const put = [];
-    let top = 0;
-    for (const g of groups.filter((x) => x.length)) {
-      if (g.length === 1) { const h = tall(g[0], '1 / -1'); put.push([g[0], '1 / -1', top, h]); top += h; continue; }
-      const hs = g.map((c) => tall(c, '1'));
-      if (g.every((_, i) => i % 2 || i + 1 === g.length || Math.abs(hs[i] - hs[i + 1]) <= 110)) {
-        for (let i = 0; i < g.length; i += 2) {
-          if (!g[i + 1]) { const h = tall(g[i], '1 / -1'); put.push([g[i], '1 / -1', top, h]); top += h; continue; }
-          const h = Math.max(hs[i], hs[i + 1]); put.push([g[i], '1', top, h], [g[i + 1], '2', top, h]); top += h;
-        }
-        continue;
-      }
-      // Every way of sharing them out (the first stays on the left); the one whose columns differ least, keeping the order within each.
-      const n = Math.min(g.length, 12), total = (bits, col) => hs.reduce((a, h, i) => a + (((bits >> i) & 1) === col ? h : 0), 0);
-      let best = 0, least = Infinity;
-      for (let bits = 0; bits < 1 << n; bits += 2) { const d = Math.abs(total(bits, 0) - total(bits, 1)); if (d < least) { least = d; best = bits; } }
-      const end = Math.max(total(best, 0), total(best, 1));
-      for (const col of [0, 1]) {
-        const mine = g.map((c, i) => [c, hs[i], i]).filter(([, , i]) => ((best >> i) & 1) === col);
-        let y = top;
-        mine.forEach(([c, h], j) => { const span = j === mine.length - 1 ? top + end - y : h; put.push([c, String(col + 1), y, span]); y += span; });
-      }
-      top += end;
-    }
-    for (const [c, col, y, h] of put) { c.style.gridColumn = col; c.style.gridRow = `${Math.round(y) + 1} / span ${Math.round(h)}`; c.style.alignSelf = ''; }
+    let open = null;
+    for (const c of cards) { if (!c.matches('.wide, .chips')) { open = open ? null : c; continue; } if (open) open.style.gridColumn = '1 / -1'; open = null; c.style.gridColumn = '1 / -1'; }
+    if (open) open.style.gridColumn = '1 / -1';
   }
   const page = document.getElementById?.('pane-home');
   if (page && window.MutationObserver) {

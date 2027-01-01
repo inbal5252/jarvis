@@ -138,12 +138,15 @@ export function createDesk(d) {
       m[1]=m[1].replace(/ /g,'');
       const c=parseMacro('create a routine called '+m[1]+': '+m[2],[]);
       if (!d.may()) return Promise.resolve('Actions are off on this Mac.');
+      // 1 Jan: "open calculator and tell me to check totals" is two steps, not one unsupported one.
+      if(c?.steps)c.steps=c.steps.flatMap(s=>s.split(/\s+and\s+(?=(?:tell me|show|open|start|set|goal status)\b)/i));
       if(!c||c.kind!=='create'||!c.steps.every(s=>safeAction.test(s))||d.secret(t))return Promise.resolve('Use a reminder, a timer, a built-in Mac app or a local result. Try “One-word routine Focus: open Calculator, then tell me to check totals”.');
       if(list().some(x=>x.name===c.name)) return Promise.resolve('That name is taken. Choose another word.');
       const result=applyMacro(list(),c);
       return store.save({list:result.list}).then(()=>result.say);
     }
-    const routine=list().find(x=>x.name===t.toLowerCase().replace(/^run /,''));
+    const key=s=>s.toLowerCase().replace(/[^a-z0-9]/g,''), said1=key(t.replace(/^run /i,'')); // 1 Jan: saved as "checktotals", heard as "Check totals."
+    const routine=list().find(x=>key(x.name)===said1);
     if(routine)return start(()=>runSteps(routine.steps));
     if (/^(?:one[- ]?word(?: the)? routine|remember routine)\b/i.test(t))return Promise.resolve('Try “One-word routine Focus: open Calculator, then tell me to check totals”.');
     if (/^teach once(?: called [^,:]+)?$/i.test(t))return d.may()?d.teach.start(t.replace(/^teach once(?: called )?/i,'')):Promise.resolve('Actions are off.');

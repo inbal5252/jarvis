@@ -277,7 +277,7 @@ final class Watcher {
         let w: CGFloat = 400
         let h: CGFloat = 34
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let p = NSPanel(contentRect: NSRect(x: screen.midX - w / 2, y: screen.maxY - h - 6, width: w, height: h),
+        let p = NSPanel(contentRect: NSRect(x: screen.midX - w / 2, y: screen.minY + 24, width: w, height: h) /* 1 Jan: at the bottom, so it no longer covers the pill at the top */,
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.level = .statusBar
         p.isOpaque = false

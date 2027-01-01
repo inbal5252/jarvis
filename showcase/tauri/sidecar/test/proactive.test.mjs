@@ -33,7 +33,7 @@ s = evaluate({ now: NOW, jobs: [{ id: 'j1', title: 'Price check', lastError: 'th
 assert.match(s[0].text, /Price check failed and is paused: the page was gone/);
 s = evaluate({ now: NOW, tasks: [{ id: 't-9', instruction: 'Scheduled check: look at the shop', status: 'done', startedAt: at(16, 6), source: 'scheduled', result: { held: [{ cls: 'payment' }] } }] }, {});
 assert.match(s[0].text, /held 1 step for your approval/); assert.equal(s[0].id, 'held:t-9');
-s = evaluate({ now: NOW, missions: [{ id: 'm-1', taskId: 't-1', objective: 'Tidy the downloads', status: 'stopped', endedAt: at(15, 20) }], tasks: [yTask] }, {});
+s = evaluate({ now: NOW, missions: [{ id: 'm-1', taskId: 't-1', objective: 'Tidy the downloads', status: 'interrupted', endedAt: at(15, 20) }], tasks: [yTask] }, {});
 assert.deepEqual(s.map((x) => x.id), ['mission:m-1'], 'a mission and its own task are one suggestion');
 // order: higher priority first
 s = evaluate({ now: NOW, tasks: [yTask], calendar: 'ok', events: [ev('a', 'Standup', 9, 15, 30), ev('b', 'Dentist', 9, 30)] }, {});

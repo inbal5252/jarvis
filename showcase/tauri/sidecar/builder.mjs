@@ -14,17 +14,25 @@ export function parseBuild(text) {
   const ref=/^open build ([a-f0-9]{8})$/i.exec(t);
   if (ref) return {op:'open',ref:ref[1]};
   if (/^(?:stop|cancel) (?:the )?(?:builder|build)$/i.test(t)) return {op:'stop'};
-  if (/^(?:open|show)(?: me)? (?:my |the )?last (?:build|presentation|website)$/i.test(t)) return {op:'open'};
+  // 1 Jan: "open last <kind>" names the kind, so another kind of build is never opened in its place.
+  const old = /^(?:open|show)(?: me)? (?:my |the )?(last )?(build|presentation|slide ?deck|slideshow|slides|website|web page|landing page|app)( (?:that )?(?:you|we) (?:said (?:you|we) )?(?:just )?(?:made|built|created))?$/i.exec(t);
+  if (old && (old[1]||old[3])) return {op:'open',...(/^build$/i.test(old[2])?{}:{kind:kindOf(old[2])})};
+  // 1 Jan: "add images" had no route. Only words that can only mean a build, so "add milk to my list" stays elsewhere.
+  const add = /^(?:(?:now|and|also|please|ok(?:ay)?|can you|could you)[, ]+)*(add (?:(?:some|more|a|an|another|two|three) )*(?:(?:images?|pictures?|photos?)(?: to it)?|(?:pages?|sections?|slides?)(?: (?:about|for|on) .+)?)|add .+? to (?:the|my) (?:last )?(?:build|website|presentation|landing page))$/i.exec(t.replace(/[.!]+$/,''));
+  if (add) return {op:'change',what:add[1]};
   const change = /^(?:builder[, :]+(?:change|revise|update)|(?:change|revise|update) (?:my |the )?last build)[:, ]+(.+)/i.exec(t);
   if (change) return {op:'change',what:change[1]};
   const m = /^(?:(?:start )?builder\b[:, ]*|(?:build|make|design|create|prepare)(?: me)? |i (?:want|need) )(.+)/i.exec(t);
   if (!m) return null;
   const f = /^(?:(?:build|make|create)(?: me)? )?(?:an? |the |my )?(.{0,45}?\b)?(web ?site|landing page|web page|web app|app(?:lication)?|presentation|slide ?deck|slideshow|slides)\b(.*)$/i.exec(m[1]);
   if (!f || /(?:video|animation|motion graphics|3d model|goal mode|edit|icon|logo)\b/i.test(f[1] ?? '')) return null;
-  const kind = /slide|presentation/i.test(f[2]) ? 'presentation' : /app/i.test(f[2]) ? 'app' : 'website';
+  const kind = kindOf(f[2]);
   const brief = ((f[1] ?? '') + f[3].replace(/^[, :]*(?:(?:on|about|for|that|to|called|which) )?/i,'')).trim();
-  return {op:'make',kind,brief:clip(brief,900)};
+  // 1 Jan: a site with pages or pictures, or a "full" one, is more than the one-page template can do (it answered in 2 s with one page).
+  return {op:'make',kind,brief:clip(brief,900),...(kind==='website'&&bigSite(t)?{big:true}:{})};
 }
+const kindOf = w => /slide|presentation/i.test(w) ? 'presentation' : /^app|web app/i.test(w) ? 'app' : 'website';
+const bigSite = t => /\b(?:multi(?:ple)?[- ]?pages?|(?:several|many|\d+|two|three|four|five|six)[- ]pages?|pages|images?|pictures?|photos?)\b|\b(?:full|complete|proper|professional|real)\b[^,.]{0,30}\b(?:web ?site|site|web page|landing page)\b/i.test(t);
 const esc = t => String(t).replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
 const pad = i => String(i).padStart(2,'0');
 const theme = t => /dark|night|black/i.test(t)?['#e3f7ee','#479b7d','#162824'] : /pink|berry|rose/i.test(t) ? ['#471d36','#ffbaca','#fff6f4'] :
@@ -129,8 +137,14 @@ export function createBuilder(d) {
     if (open) await show(result);
     return result;
   }
+  /** 1 Jan: is what this entry points to still there? Never say a build is open when it is gone. */
+  async function there(p) {
+    if (p.file) return fs.access(p.file).then(()=>true,()=>false);
+    return (await d.apps.load()).some(a=>a.id===p.id);
+  }
   async function show(p) {
     if (!p) return 'No build yet.';
+    if (p.file && !await there(p)) return 'I can’t find the file for “'+p.title+'” any more, so there is nothing to open.';
     if (p.file) return openOutput(d,'Builder',p.file);
     const a=(await d.apps.load()).find(a=>a.id===p.id);
     return a ? d.apps.open(a) : 'That app is no longer in your library.';
@@ -154,7 +168,17 @@ export function createBuilder(d) {
     if (!d.may()) return 'Actions are off on this Mac.';
     const history=d.load().history??[];
     if (c.op==='list') return history.map(p=>p.title+' · '+p.kind+' · Open build '+p.ref).join('\n')||'No builds yet.';
-    if (c.op==='open') return show(c.ref?history.find(x=>x.ref===c.ref):last());
+    if (c.op==='open' && c.ref) return show(history.find(x=>x.ref===c.ref));
+    if (c.op==='open') {
+      for (const p of c.kind?history.filter(x=>x.kind===c.kind):[last(),...history]) if (p && await there(p)) return show(p);
+      return 'I have no '+(c.kind||'build')+' saved, so there is nothing to open.';
+    }
+    // 1 Jan: the template has no pictures and only one page. A helper writes those as real files, or we say so.
+    if (c.op==='make' && c.big) {
+      const line=d.bigJob?.('Build this website as real files in ~/Roamies/Builder (a folder of its own), with the pages and pictures asked for, check they exist, then open it: '+c.brief);
+      return line ? 'That needs more than my quick one-page maker, so a Builder helper is writing it. I’ll tell you when it’s done. '+line
+        : 'My quick maker only does a one-page text site, and the Builder helper isn’t available, so I haven’t made it.';
+    }
     if (controller) return 'I’m already building something. Say “stop builder” to cancel it.';
     if (['test','repair','preview'].includes(c.op)){
       const p=last();
@@ -171,6 +195,11 @@ export function createBuilder(d) {
     if (c.op==='change') {
       const p=last(); if (!p) return 'No build to revise yet.';
       const what=clip(c.what,320);
+      if (/\b(?:images?|pictures?|photos?|pages?)\b/i.test(what)) {
+        const line=p.file&&await there(p)&&d.bigJob?.('Change the '+p.kind+' saved at '+p.file+' as asked: '+what+'. Keep its text, write the result as real files in a new folder in ~/Roamies/Builder, check any pictures exist, then open it.');
+        return line ? 'A Builder helper is doing that to “'+p.title+'”. I’ll tell you when it’s done. '+line
+          : 'My quick maker can’t add pictures or pages, and the Builder helper isn’t available for this, so nothing changed.';
+      }
       c={kind:p.kind,id:p.id,brief:clip(p.brief,420)+' Current title '+p.title+'. Preserve these sections: '+clip(p.sections.map(s=>s.title).join(', '),220)+' Requested change: '+what};
       const rename=/^(?:rename(?: it)?(?: to)?|title) (.+)$/i.exec(what);
       if(rename)c.prepared={...p,title:clip(rename[1],75)};

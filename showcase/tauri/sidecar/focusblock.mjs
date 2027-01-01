@@ -33,7 +33,7 @@ export function parseDuration(text) {
 
 const LEAD = /^(?:(?:hey|ok|okay) )?(?:jarvis\s*[,.:!]?\s*)?(?:please\s*[,.:!]?\s*)?/i;
 const tidy = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().replace(/^[\s,.:!]+/, '').replace(LEAD, '').replace(LEAD, '').replace(/[,\s]+please[.!]?$/i, '').replace(/[.!]+$/, '').trim();
-const START_FOR = /^(?:(?:start|begin|do|have|set|run)\s+(?:a|an|me a|us a)\s+)?focus(?:\s+(?:block|session|time|mode))?\s+for\s+(.+?)(?:\s+on\s+(.+))?$/i;
+const START_FOR = /^(?:(?:start|begin|do|have|set|run)\s+(?:a|an|me a|us a)\s+)?focus(?:\s+(?:block|session|time|mode))?\s+for\s+(.+?)(?:\s+(?:on|while i(?:['’]?m| am)?|so i can|to)\s+(.+))?$/i; // 1 Jan: \"for two hours while I draft my study plan\" keeps the task
 const START_TASK = /^focus on (.+?) for (.+)$/i;
 const START_BLOCK = /^(?:start|begin|do|have|set up|run) (?:a|an) focus (?:block|session)$/i;
 const START_MODE = /^(?:focus mode on|(?:turn|switch) on focus mode|(?:turn|switch) focus mode on|(?:start|begin|enable|activate) focus mode|(?:go|get) into focus mode)$/i;

@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-const FRAME = 5;
+const FRAME = 5, REOPEN_AFTER = 3000;
 export const CLAP = { loud: 0.05, over: 7, rise: 4, sharp: 0.2, gapMin: 170, gapMax: 900, before: 700, after: 420, likeness: 5 };
 export const earHelper = (hands = process.env.ROAMIES_HANDS) => { if (!hands) return null; const p = path.join(path.dirname(hands), 'roamies-ear'); return existsSync(p) ? p : null; };
 
@@ -77,6 +77,8 @@ export function createStandby({ helper = earHelper, start = spawn, clapEnabled =
   }
   return {
     async on() { if (want) return ''; want = true; since = now(); tries = 0; changed(); const why = await listen(); if (!want) return ''; if (why) { off('error'); return why; } log('standby', { on: true }); return ''; },
+    /** He opened the app again while it waits: that wakes it, like a press. Not in the first seconds, when standby itself shows the window. */
+    reopen: () => (want && now() - since >= REOPEN_AFTER ? trigger('button') : Promise.resolve(false)),
     off, trigger, get active() { return want; }, view: () => ({ on: want, since: want ? since : null }),
   };
 }

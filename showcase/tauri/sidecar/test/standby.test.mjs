@@ -44,3 +44,10 @@ test('the helper is an extra that can never break the build, and it sends no sou
   const rs = read('../../src-tauri/build.rs'); assert.match(rs, /build_ear_helper\(\);/); assert.doesNotMatch(rs.slice(rs.indexOf('fn build_ear_helper')), /panic!|exit\(|unwrap\(\)/);
   assert.doesNotMatch(read('../../src-tauri/ear/main.swift'), /base64|write\(to|AVAudioFile/);
 });
+test('reopening the app wakes standby, but not the window standby itself has just shown', async () => {
+  let woke = [], t = 10_000;
+  const s = createStandby({ helper: () => '/x', start: () => { const p = fake(); queueMicrotask(() => p.say({ ready: true })); return p; }, wake: (x) => woke.push(x.source), now: () => t });
+  assert.equal(await s.reopen(), false, 'not on standby');
+  await s.on(); assert.equal(await s.reopen(), false); assert.ok(s.active);
+  t += 3000; assert.equal(await s.reopen(), true); assert.deepEqual(woke, ['button']); assert.ok(!s.active);
+});

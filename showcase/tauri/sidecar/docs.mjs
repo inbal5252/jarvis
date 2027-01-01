@@ -109,3 +109,9 @@ export async function writeInDocs({ text, url = DOCS_CREATE, open, look, clickBo
 export const namesDocs = (text) => /\b(?:google\s*docs?|docs|gdocs?|documents?|doc)\b|docs\.google\.com/i.test(String(text ?? ''));
 /** What write_in_docs answers (and does nothing) when the user's words did not name Docs. */
 export const DOCS_NOT_NAMED = 'Nothing was opened or written: the user did not name Google Docs or a document, so this is not a Docs job. For "type … into the text box/field" with no app named, type into the focused text field of the front app (act_in_app on the front window, a type step), without switching apps. If you cannot confirm which field has focus, say so and ask; do not open another app or page.';
+
+// 1 Jan: a rename typed into the document body and asked twice. These words mean the title, never the body.
+const RENAME = /\brename\b|\bchange (?:the |its |my )?(?:title|name) of\b|\b(?:name|call|title) (?:it|this|the (?:doc|document|sheet|spreadsheet|presentation|file))\b/i;
+const NAMED_DOC = /\b(?:name (?:this|the|it|a new)|document.*(?:called|name))\b/i;
+const WRITING = /\b(?:write|essay|letter|story|draft|compose|about)\b/i;
+export const wantsRename = (words) => { const w = String(words ?? ''); return RENAME.test(w) || (NAMED_DOC.test(w) && !WRITING.test(w)); };

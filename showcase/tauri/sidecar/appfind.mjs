@@ -24,3 +24,21 @@ export function appBundle(name, { home = os.homedir(), readdir = (d) => fs.readd
 }
 /** "New document", "a blank doc", "new file": words for a new document in an app, not an app's name. */
 export const NEW_DOC = /^(?:a |an )?(?:new|blank|empty)(?: (?:blank|empty))? (?:document|doc|file|page|note|spreadsheet|sheet|presentation|deck|project)s?$/i;
+// 1 Jan: after that removal `tell application "Google Chrome"` also failed ("Can’t get application (-1728)"), so apps are addressed by bundle id.
+const IDS = { 'google chrome': 'com.google.Chrome', chrome: 'com.google.Chrome', safari: 'com.apple.Safari' };
+/** → the bundle id for this name (known ones, else read from the app on disk), or null. read(plist path without .plist) → the id. */
+export async function appId(name, { read, ...deps } = {}) {
+  const known = IDS[norm(name)]; if (known) return known;
+  const at = appBundle(name, deps); if (!at || !read) return null;
+  const id = String(await Promise.resolve(read(path.join(at, 'Contents', 'Info'))).catch(() => '') ?? '').trim();
+  return /^[A-Za-z0-9.-]+$/.test(id) ? id : null;
+}
+// 1 Jan: "paste it into Claude" went to claude.ai while the Claude app was installed. A plain app name means the app.
+const HOMES = [['Claude', 'claude.ai'], ['ChatGPT', 'chatgpt.com'], ['Notion', 'notion.so'], ['WhatsApp', 'web.whatsapp.com'], ['Canva', 'canva.com']];
+/** A link to a service's front page, when the user's own words named the service and not its website → the installed app's name, else null. */
+export function appInstead(url, words, deps) {
+  const m = /^https?:\/\/(?:www\.)?([a-z0-9.-]+)(?:\/(?:new)?)?$/i.exec(String(url ?? '').trim()), w = String(words ?? '');
+  const hit = m && HOMES.find(([, host]) => host === m[1].toLowerCase());
+  if (!hit || !new RegExp(`\\b${hit[0]}\\b(?!\\.)`, 'i').test(w) || /\b(?:web ?site|web|browser|chrome|safari|tab|link|url|online)\b|\.(?:ai|com|so)\b/i.test(w)) return null;
+  return appBundle(hit[0], deps) ? hit[0] : null;
+}

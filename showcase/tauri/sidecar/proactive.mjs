@@ -74,14 +74,14 @@ export function evaluate(context = {}, history = {}) {
     if (m.taskId) taskIds.add(m.taskId);
     const held = heldOf(m.held);
     if (held.length) add(`held:${m.id}`, `A mission stopped at ${held.length === 1 ? 'a step' : `${held.length} steps`} that needed your approval: ${clip(m.objective)}. Say the word and I will go through it with you.`, 85, false, `Walk me through what is waiting for my approval: ${clip(m.objective, 60)}.`);
-    else if (['failed', 'stopped', 'partial', 'interrupted'].includes(m.status) && (m.endedAt ?? m.startedAt ?? now) < today) add(`mission:${m.id}`, `The job you asked for yesterday is unfinished: ${clip(m.objective)}. Shall I pick it up again?`, 60, false, `Pick up the unfinished mission again: ${clip(m.objective, 60)}.`);
+    else if ((['failed', 'partial', 'interrupted'].includes(m.status) || (m.status === 'stopped' && /^Interrupted/.test(m.stopReason ?? ''))) && /* 1 Jan: a job he stopped is not unfinished; one cut off by a restart is */ (m.endedAt ?? m.startedAt ?? now) < today) add(`mission:${m.id}`, `The job you asked for yesterday is unfinished: ${clip(m.objective)}. Shall I pick it up again?`, 60, false, `Pick up the unfinished mission again: ${clip(m.objective, 60)}.`);
   }
   for (const t of context.tasks ?? []) {
     const held = heldOf(t.result?.held);
     if (t.source === 'scheduled' && held.length) { add(`held:${t.id}`, `A scheduled run held ${held.length} step${held.length === 1 ? '' : 's'} for your approval: ${clip(t.instruction?.replace(/^Scheduled \w+: /, ''))}.`, 85, false, `Walk me through what the scheduled run held for my approval: ${clip(t.instruction?.replace(/^Scheduled \w+: /, ''), 60)}.`); continue; }
     if (taskIds.has(t.id) || t.source === 'scheduled') continue;
     const old = (t.startedAt ?? now) < today && (t.startedAt ?? 0) >= today - 2 * DAY;
-    if (old && ['failed', 'running'].includes(t.status) && !(t.result?.stale && t.events && !t.events.length)) add(`task:${t.id}`, `The job you asked for yesterday did not finish: ${clip(t.instruction)}. Shall I pick it up again?`, 60, false, `Pick up the task that did not finish: ${clip(t.instruction, 60)}.`);
+    if (old && ['failed', 'running'].includes(t.status) && !/^(?:Stopped\b|Okay, stopping)/.test(typeof t.result === 'string' ? t.result : t.result?.summary ?? '') && !(t.result?.stale && t.events && !t.events.length)) add(`task:${t.id}`, `The job you asked for yesterday did not finish: ${clip(t.instruction)}. Shall I pick it up again?`, 60, false, `Pick up the task that did not finish: ${clip(t.instruction, 60)}.`);
   }
 
   // The calendar: an event starting soon, or two events overlapping today.

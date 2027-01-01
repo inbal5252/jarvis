@@ -1,5 +1,6 @@
 // Screen memory (screenmemory.mjs) and teaching by showing (teach.mjs) joined to this Mac: the roamies-recall and hands helpers, Chrome through
 // AppleScript, the tools the model gets, and the words he can say. Off when roamies-recall was not built (src-tauri/build.rs).
+import { appBundle } from './appfind.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -118,7 +119,8 @@ export function createMacParts({ helper, hands = process.env.ROAMIES_HANDS, run 
 
 /** One taught step, done with the same tools he gets by asking. Throws when it did not work. */
 export function createDoStep({ tool, chromeDirect, mac, run = exec, home = os.homedir(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
-  const openApp = async (app, signal) => { await run('open', ['-a', app], { signal }); for (let i = 0; i < 20 && !signal.aborted; i++) { await sleep(300); if ((await mac.front())?.app === app) return; } throw new Error(`${app} did not come to the front.`); };
+  const openApp = async (app, signal) => { try { await run('open', ['-a', app], { signal }); } catch (e) { let where = null; try { where = appBundle(app); } catch { /* none */ } if (!where) throw e; await run('open', [where], { signal }); } // 1 Jan: "Google Chrome" was not found by name once; open it by its place on disk
+    for (let i = 0; i < 20 && !signal.aborted; i++) { await sleep(300); if ((await mac.front())?.app === app) return; } throw new Error(`${app} did not come to the front.`); };
   const act = (app, steps, signal) => tool('act_in_app').execute({ target: app || 'front', steps }, { signal });
   async function atSpot(s, signal) {
     await openApp(s.app, signal);
@@ -193,6 +195,8 @@ export function createRecall({ dir, tool, chromeDirect, ask, model, log = () => 
       if (w.kind === 'resume') return screen.resume();
       return forget(w.range);
     }
+    // 1 Jan: answered from the newest record, not left to a search that surfaced an old video.
+    if (/^(?:what (?:was i (?:just )?|did i just )(?:look(?:ing)? at|view(?:ing)?|reading|read|see(?:ing)?)(?: just now| a (?:moment|minute|second) ago)?|what (?:was|is) the (?:last )?(?:site|page|website|thing) i (?:was )?(?:just )?(?:on|looking at|viewing))$/i.test(s)) return screen.recent();
     let m;
     if (teach.recording()) { if (DONE.test(s)) return teach.done(); if (CANCEL.test(s)) return teach.cancel(); return null; }
     if (teach.running() && /^(?:stop|cancel|abort)(?: it| that)?$/i.test(s)) { teach.stop(); return Promise.resolve('Stopped.'); }

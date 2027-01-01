@@ -119,7 +119,8 @@ export function createLeaveNow({ events, where, route, notify, ring = () => fals
     const q = String(c.what ?? '').toLowerCase().split(/\s+/).filter((w) => w.length > 1);
     const list = got.events.filter((e) => !e.allDay && e.start > now()).sort((a, b) => a.start - b.start);
     const e = q.length ? list.find((x) => q.every((w) => String(x.title).toLowerCase().includes(w))) : list.find(goable);
-    if (!e) return q.length ? `I don’t see ${c.what} coming up on your calendar.` : 'I see nothing coming up with a place to travel to.';
+    if (!e) return q.length ? `I don’t see ${c.what} coming up on your calendar. What time do you need to be at ${c.what}?` : // 1 Jan: ask, instead of no answer
+       'I see nothing coming up with a place to travel to.';
     if (!goable(e)) return `${e.title} at ${hm(e.start)} has ${e.location ? 'an online place' : 'no address'} on the calendar, so I can’t work out when to leave. Add the address to the event.`;
     const o = origin(); if (!o) return 'I don’t know where you are or where home is. In Jarvis Companion on your iPhone, turn on location sharing and press “This is home”.';
     const mode = s().mode, r = await route({ from: o.spot, to: e.location, mode });

@@ -21,6 +21,9 @@ export function checkPage(html) {
   if (/<link\b[^>]*href\s*=\s*["']?https?:/i.test(s) || /@import\s+(?:url)?/i.test(s)) out.push('it loads a style from outside'); if (/<(?:iframe|object|embed)\b/i.test(s)) out.push('it has another page inside'); if (/\b(?:localStorage|sessionStorage)\b/.test(s)) out.push('it uses browser storage, which is lost: use jarvis.save'); if (/lorem ipsum|TODO|coming soon/i.test(s.replace(/<script[\s\S]*?<\/script>/gi, ''))) out.push('it has placeholders in it');
   return [...new Set(out)];
 }
+// 1 Jan: words like these say nothing about which app: “water tracker” must not open the habit tracker.
+const GENERIC = new Set('tracker tracking counter daily list timer calculator planner helper tool simple small little application'.split(' '));
+export const telling = (w) => w.length > 3 && !GENERIC.has(w);
 export const wants = (html) => (/<meta[^>]+name\s*=\s*["']jarvis-may["'][^>]*content\s*=\s*["']([^"']*)/i.exec(String(html))?.[1] ?? '').toLowerCase().split(/\W+/).filter((x) => Object.hasOwn(MAY, x));
 const INNER = `<script>(function(){var n=0,w={};function ask(k,v){return new Promise(function(ok,no){var i=++n;w[i]=[ok,no];parent.postMessage({jarvis:1,i:i,k:k,v:v},'*');});}addEventListener('message',function(e){if(e.source!==parent)return;var m=e.data||{},p=w[m.i];if(!m.jarvis||!p)return;delete w[m.i];m.no?p[1](new Error(m.no)):p[0](m.v);});var told=0;function bad(t){if(told++<3)parent.postMessage({jarvis:1,k:'error',v:String(t).slice(0,300)},'*');}addEventListener('error',function(e){bad(e.message+' (line '+e.lineno+')');});addEventListener('unhandledrejection',function(e){bad(e.reason&&e.reason.message||e.reason);});Object.defineProperty(window,'jarvis',{value:Object.freeze({load:function(){return ask('load');},save:function(v){return ask('save',v);},search:function(q){return ask('search',q);},ai:function(q){return ask('ai',q);}})});})();</script>`;
 /** The app itself, sealed and with the bridge first. Served with a sandbox header, so that opened by itself it is just as shut in. */
@@ -37,7 +40,7 @@ export function createApps(d) {
   const now = d.now ?? Date.now, file = path.join(d.dir, 'library.json'), secret = randomBytes(18).toString('base64url'); let list = null, server = null, port = 0;
   const all = async () => (list ??= JSON.parse(await fs.readFile(file, 'utf8').catch(() => '[]'))); const save = async () => { await fs.mkdir(d.dir, { recursive: true }); await fs.writeFile(`${file}.part`, JSON.stringify(list, null, 1)); await fs.rename(`${file}.part`, file); d.changed?.(); };
   const at = (a, ...p) => path.join(d.dir, a.id, ...p), page = (a) => fs.readFile(at(a, `${a.v}.html`), 'utf8');
-  const find = async (q) => { const l = await all(), w = tidy(q).toLowerCase().replace(/^(?:my|the) | app$/g, ''); return l.find((a) => a.id === w || a.name.toLowerCase() === w) ?? l.find((a) => a.name.toLowerCase().includes(w)) ?? l.find((a) => w.split(' ').filter((x) => x.length > 3).some((x) => a.name.toLowerCase().includes(x))) ?? null; };
+  const find = async (q) => { const l = await all(), w = tidy(q).toLowerCase().replace(/^(?:my|the) | app$/g, ''); return l.find((a) => a.id === w || a.name.toLowerCase() === w) ?? l.find((a) => a.name.toLowerCase().includes(w)) ?? l.find((a) => w.split(' ').filter(telling).some((x) => a.name.toLowerCase().includes(x))) ?? null; };
   /** A page a helper made becomes an app, or the next version of one. */
   async function put(html, { name, about = '', id = null }) {
     const bad = checkPage(html), l = await all(); if (bad.some((b) => /empty|too big/.test(b))) throw new Error(bad[0]); let a = id ? l.find((x) => x.id === id) : null;
@@ -78,6 +81,8 @@ export function createApps(d) {
 export function parseApps(said) {
   const t = tidy(said).replace(/[’]/g, "'"); let m; if (/^(?:show|open|list|what are)?(?: me)? ?my (?:apps|app library|mini apps)$/i.test(t)) return { do: 'list' };
   if ((m = /^(?:build|make|create)(?: me)? (?:an? |the )?(?:\w+ )?app(?:lication)? (?:that|to|for|which|where|with) (.{4,1500})$/i.exec(t))) return { do: 'make', what: m[1] };
+  // 1 Jan: “build me a water app” is a new app too.
+  if ((m = /^(?:build|make|create)(?: me)? an? ((?:[\w-]+ ){0,3}?[\w-]+) app(?:lication)?(?: for me)?$/i.exec(t)) && !/^(?:new|quick|small|little|simple|mini|tiny|temporary|iphone|ios|android|mac|native|phone|web)$/i.test(m[1])) return { do: 'make', what: `${m[1]} app` };
   if ((m = /^(?:open|start|run) (?:my |the )(.{2,50}?) app$/i.exec(t))) return { do: 'open', app: m[1] };
   if ((m = /^(?:change|improve|update|fix|edit) (?:my |the )(.{2,50}?) app(?:[:,]| so that| to| and)? ?(.*)$/i.exec(t))) return { do: 'change', app: m[1], what: m[2] };
   if ((m = /^(?:undo the last change (?:to|of|in)|go back (?:one version )?(?:in|on|to the last version of)|roll back) (?:my |the )(.{2,50}?) app$/i.exec(t))) return { do: 'back', app: m[1] };

@@ -202,8 +202,8 @@ export function promisesAction(transcript, { scheduled = false } = {}) {
   return !!t && !CONDITIONAL.test(t) && !(LATER.test(t) && SCHEDULED_VERBS.test(t)) && !(scheduled && SCHEDULED_VERBS.test(t)) && announcesAction(t);
 }
 // Past-tense claims of something he did on the Mac ("I clicked it", "I've sent it"): only true when a tool did it.
-const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed|paused|resumed|tapped|toggled|double-clicked|played|scrolled|added|scheduled|created)';
-const CLAIM_DID = new RegExp(`\\bi(?:'ve| have)? (?:just |already |now |successfully )?${DID_VERBS}\\b|\\bi (?:just |already |now )?followed (?:the|that|this) link\\b`);
+const DID_VERBS = '(clicked|opened|pressed|sent|typed|saved|deleted|closed|paused|resumed|tapped|toggled|double-clicked|played|scrolled|added|scheduled|created|initiated|started|activated|turned on)'; // 1 Jan: "I've already initiated that focus block" passed with nothing run
+const CLAIM_DID = new RegExp(`\\bi(?:'ve| have)? (?:just |already |now |successfully )?${DID_VERBS}\\b|\\bi (?:just |already |now )?followed (?:the|that|this) link\\b|\\bi(?:'ve| have| just| already)(?: just| now| already| successfully)? set up\\b`); // \"set up\" needs have/just/already: \"shall I set up\" is a question
 // "Done" claims about an outcome (clicked, pressed play, it's playing, done): only true after a check.
 const CLAIM_OUTCOME = /\b(i(?:'ve| have)? (?:just |already |now |successfully )?(?:clicked|pressed|tapped|selected|played|started|opened|typed|sent)|i did it|it'?s done|all done|done|now playing|it'?s playing|playing now|is now playing|that worked|it worked)\b/;
 /** What he said this turn, for the log only: 80 characters, anything key-like or numeric-long removed. */
@@ -239,9 +239,11 @@ const CLAIM_NOW = /\bi(?:'m| am) (?:now |just |right now )?(?:closing|clicking|o
 export function claimsAction(transcript) { const t = norm(transcript); return !!t && (CLAIM_DID.test(t) || CLAIM_BARE.test(t) || CLAIM_NOW.test(t)); }
 // "I have opened Google AI Studio" when the turn only searched the web: looking something up is never opening, sending or making it.
 export const LOOKUPS = new Set(['web_search', 'web_fetch', 'list_files', 'read_file', 'search_files', 'find_contact', 'list_windows', 'agent_report', 'recall', 'search_conversations', 'get_weather', 'connection_tools', 'use_skill', 'find_tools']);
-const CLAIM_EFFECT = /\bi(?:'ve| have)?(?: just| now| also| already)? (?:opened|launched|navigated to|pulled up|sent|typed|pasted|written|created|made|saved|added|scheduled|moved|deleted|closed)\b/;
+const CLAIM_EFFECT = /\bi(?:'ve| have)?(?: just| now| also| already)? (?:opened|launched|navigated to|pulled up|sent|typed|pasted|written|created|made|saved|added|scheduled|moved|deleted|closed|initiated|started|activated|turned on)\b|\bi(?:'ve| have| just| already)(?: just| now| already)? set up\b/;
+// 1 Jan: "focus mode is active" / "the timer is running" says something is on; not after "if/when/whether".
+const CLAIM_ON = /(?<!\b(?:if|when|whether|while|once|until)\b[^.!?,]*)\b(?:(?:focus|goal) (?:mode|block|session)|timer) is (?:now |already )?(?:active|running|on)(?=\s*(?:$|[.!,;]|for\b|until\b|now\b))/;
 /** True when the model says it opened, sent, wrote or made something (never "I found", "I checked", "I looked"). */
-export const claimsEffect = (transcript) => CLAIM_EFFECT.test(norm(transcript));
+export const claimsEffect = (transcript) => { const t = norm(transcript); return CLAIM_EFFECT.test(t) || CLAIM_ON.test(t); };
 /** Said as done for everything: "all of them", "every tab", "them all", "closing all". */
 export const claimsAll = (transcript) => /\b(?:all of (?:them|it|those)|them all|every (?:one|tab|single)|all (?:the |your |other )?(?:other )?(?:tabs|of them)|(?:closing|closed|closes|clicked|clicking|did|doing|done with) all)\b/.test(norm(transcript));
 /** The number done so far when this turn's successful results cover only part of it (an "n of m" with n < m, or one lone step), else null. */

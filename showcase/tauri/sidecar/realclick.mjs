@@ -52,3 +52,35 @@ export function reacted(before, after, keys = ['u', 'f', 'x', 'fo', 'el', 'd', '
   if (keys.some((k) => before[k] !== after[k])) return true;
   return keys.includes('f') && (after.m !== 0 || after.s === 'loading'); // m: changes seen since the press (null: the watcher is gone)
 }
+
+// ---------- play / pause, checked (1 Jan: "paused the video for you" while it kept playing) ----------
+// YouTube can ignore a press made through accessibility or page code, so a play/pause is said to have worked only when the page says so.
+const PP_BUTTON = /^(play|pause)(?: video)?(?: \(k\))?$/i;
+export const PLAY_PAUSE_LABEL = { paused: /^pause(?: video)?(?: \(k\))?$/i, playing: /^play(?: video)?(?: \(k\))?$/i, any: PP_BUTTON };
+/** steps (waits aside) that are one play/pause press → { want: 'paused'|'playing'|null }, else null. label: a click by id's control name. */
+export function mediaIntent(steps, words = '', label = null) {
+  const real = (steps ?? []).filter((s) => s.do !== 'wait'); if (real.length !== 1) return null;
+  const s = real[0], w = String(words ?? ''), said = /\b(?:pause|stop)\b/i.test(w) ? 'paused' : /\b(?:play|resume|unpause)\b/i.test(w) ? 'playing' : null;
+  const named = s.do === 'click_text' ? s.text : s.do === 'click' ? label : null, m = PP_BUTTON.exec(String(named ?? '').trim());
+  if (m) return { want: m[1].toLowerCase() === 'pause' ? 'paused' : 'playing' };
+  if (s.do === 'key' && /^(?:k|space| |mediaplaypause|playpause)$/i.test(String(s.key ?? '')) && said && /\b(?:video|youtube|it|playback)\b/i.test(w)) return { want: said };
+  return null;
+}
+/** read() → 'playing'|'paused'|'none' (nothing to check)|null (the page won't say). press() → the usual step's line.
+ *  real() → true when the real mouse pressed the button. Nothing is ever pressed a second time unless the page shows the first did nothing. */
+export async function playPause({ want = null, read, press, real, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const ask = () => Promise.resolve().then(read).catch(() => null);
+  const before = await ask();
+  if (before === 'none') return `${await press()}\nPlay/pause not confirmed: I found no video on this page to check.`;
+  if (want && before === want) return `The video is already ${want} (checked in the page). Nothing was pressed.`;
+  if (before !== 'playing' && before !== 'paused') {
+    // Page script is blocked: a real mouse click is what YouTube listens to.
+    if (await Promise.resolve(real()).catch(() => false)) return 'I pressed the play/pause button with the real mouse. Not confirmed: the page would not let me check whether the video changed, so do not say it is paused or playing.';
+    return `${await press()}\nPlay/pause not confirmed: the page would not let me check the video, so do not say it is paused or playing.`;
+  }
+  const changed = async () => { let v = null; for (let i = 0; i < 4; i++) { await wait(300); v = await ask(); if (v && v !== before) break; } return v; };
+  const first = await press(); let after = await changed(), how = '';
+  if (after === before && await Promise.resolve(real()).catch(() => false)) { after = await changed(); how = ' with a real mouse click (the first press did nothing)'; }
+  if ((after === 'playing' || after === 'paused') && after !== before && (!want || after === want)) return `The video is now ${after}${how} (checked in the page).`;
+  return after === before ? `Play/pause not confirmed: the video is still ${before}. Say it did not work.` : `${first}\nPlay/pause not confirmed: I could not read the video afterwards.`;
+}

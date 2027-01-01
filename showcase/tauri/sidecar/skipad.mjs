@@ -17,9 +17,10 @@ export const handsClicker = (hands) => async (x, y, signal) => {
 };
 const STUCK = 'I pressed Skip, but YouTube did not react. Please press it yourself.';
 /** evalPage() → 'skipped' | 'done' | 'stuck' | 'soon' | 'ad' | 'video' | 'none'. → the line for him, or null when there is no YouTube player to look at. */
-export async function skipLoop(evalPage, { most = 6000, every = 500, wait = (ms) => new Promise((r) => setTimeout(r, ms)), signal } = {}) {
+export async function skipLoop(evalPage, { most = 15_000, every = 500, wait = (ms) => new Promise((r) => setTimeout(r, ms)), signal } = {}) {
   let last = '', plain = 0;
-  for (let t = 0; t <= most && !signal?.aborted; t += every) {
+  const end = Date.now() + most; // 1 Jan: slow page reads count too, so the wait never runs far past `most`
+  for (let t = 0; t <= most && Date.now() <= end && !signal?.aborted; t += every) {
     const v = await evalPage();
     if (v === 'done') return 'Skipped the ad.';
     if (v === 'stuck') return STUCK;
@@ -31,18 +32,19 @@ export async function skipLoop(evalPage, { most = 6000, every = 500, wait = (ms)
   return last === 'soon' ? 'There’s no skip button yet.' : last === 'video' ? 'There’s no ad playing right now.' : 'This ad can’t be skipped.';
 }
 // The front window's tab if it is YouTube, else the first window showing YouTube. Never starts Chrome.
-export const SKIP_SCRIPT = ['on run argv', 'if application "Google Chrome" is not running then return "notyoutube"', 'tell application "Google Chrome"', 'repeat with w in windows', 'set t to active tab of w', 'if URL of t starts with "https://www.youtube.com/" or URL of t starts with "https://m.youtube.com/" or URL of t starts with "https://music.youtube.com/" or URL of t starts with "https://youtube.com/" then return (execute t javascript (item 1 of argv))', 'end repeat', 'end tell', 'return "notyoutube"', 'end run'];
+export const SKIP_SCRIPT = ['on run argv', 'if application id "com.google.Chrome" is not running then return "notyoutube"', 'tell application id "com.google.Chrome"', 'repeat with w in windows', 'set t to active tab of w', 'if URL of t starts with "https://www.youtube.com/" or URL of t starts with "https://m.youtube.com/" or URL of t starts with "https://music.youtube.com/" or URL of t starts with "https://youtube.com/" then return (execute t javascript (item 1 of argv))', 'end repeat', 'end tell', 'return "notyoutube"', 'end run'];
 // The same search, and a window with a Skip button is moved to the front of Chrome's windows, so the real click lands on it.
-export const SKIP_AT_SCRIPT = ['on run argv', 'if application "Google Chrome" is not running then return "notyoutube"', 'tell application "Google Chrome"', 'repeat with w in windows', 'set t to active tab of w', 'if URL of t starts with "https://www.youtube.com/" or URL of t starts with "https://m.youtube.com/" or URL of t starts with "https://music.youtube.com/" or URL of t starts with "https://youtube.com/" then', 'set r to (execute t javascript (item 1 of argv))', 'if r starts with "{" then set index of w to 1', 'return r', 'end if', 'end repeat', 'end tell', 'return "notyoutube"', 'end run'];
+export const SKIP_AT_SCRIPT = ['on run argv', 'if application id "com.google.Chrome" is not running then return "notyoutube"', 'tell application id "com.google.Chrome"', 'repeat with w in windows', 'set t to active tab of w', 'if URL of t starts with "https://www.youtube.com/" or URL of t starts with "https://m.youtube.com/" or URL of t starts with "https://music.youtube.com/" or URL of t starts with "https://youtube.com/" then', 'set r to (execute t javascript (item 1 of argv))', 'if r starts with "{" then set index of w to 1', 'return r', 'end if', 'end repeat', 'end tell', 'return "notyoutube"', 'end run'];
 // No page JavaScript: the YouTube window is brought to the front (AppleScript alone) and its Skip button is found on screen.
-export const SKIP_TAB_SCRIPT = ['on run argv', 'if application "Google Chrome" is not running then return "notyoutube"', 'tell application "Google Chrome"', 'repeat with w in windows', 'set u to URL of active tab of w', 'if u starts with "https://www.youtube.com/" or u starts with "https://m.youtube.com/" or u starts with "https://music.youtube.com/" or u starts with "https://youtube.com/" then', 'set index of w to 1', 'return u', 'end if', 'end repeat', 'end tell', 'return "notyoutube"', 'end run'];
+export const SKIP_TAB_SCRIPT = ['on run argv', 'if application id "com.google.Chrome" is not running then return "notyoutube"', 'tell application id "com.google.Chrome"', 'repeat with w in windows', 'set u to URL of active tab of w', 'if u starts with "https://www.youtube.com/" or u starts with "https://m.youtube.com/" or u starts with "https://music.youtube.com/" or u starts with "https://youtube.com/" then', 'set index of w to 1', 'return u', 'end if', 'end repeat', 'end tell', 'return "notyoutube"', 'end run'];
 const SKIP_BUTTON = /^\W*(?:skip(?: ads?)?(?:[\s\W]+[Il1DN|>]{1,3})?|דלג(?: על)?(?: ה?(?:מודעה|מודעות|פרסומת))?)\W*$/i;
 /** → the line for him, or null when no YouTube tab is in front of a window. One press, never a second. */
-export async function skipSeen({ run, seen, signal, most = 6000, every = 500, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function skipSeen({ run, seen, signal, most = 15_000, every = 500, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const tab = String(await run([...SKIP_TAB_SCRIPT.flatMap((l) => ['-e', l]), '--', 'x'])).trim();
   if (!tab.startsWith('https://')) return null;
   const look = async () => { for (const words of ['Skip', 'דלג']) { const hit = (await seen.find(words, { signal, scroll: false })).find((h) => SKIP_BUTTON.test(h.text)); if (hit) return hit; } return null; };
-  for (let t = 0; t <= most && !signal?.aborted; t += every) {
+  const end = Date.now() + most;
+  for (let t = 0; t <= most && Date.now() <= end && !signal?.aborted; t += every) {
     const hit = await look();
     if (hit && !signal?.aborted) {
       try { await seen.click(hit, signal); } catch { return 'I could not use the real mouse just now, so please press Skip yourself.'; }
@@ -70,9 +72,18 @@ export async function skipAdNow({ run, realClick = null, seen = null, own = asyn
   };
   const evalChrome = realClick ? pressReal : () => evalIn(SKIP_SCRIPT, SKIP_JS);
   let line = null, trouble = null;
-  try { line = await skipLoop(evalChrome, opts); } catch (e) {
+  opts = { ...opts, most: Math.max(opts.most ?? 0, 15_000) }; // 1 Jan: Skip only appears after some seconds; a 6 s wait ended before it did
+  const bySight = () => skipSeen({ run, seen, signal: opts.signal, most: opts.most, every: opts.every, wait });
+  try {
+    line = await skipLoop(evalChrome, opts);
+    // 1 Jan: YouTube ignored the press (script click, or a real click at a computed spot): find the button on screen and press it for real.
+    if (line === STUCK && seen && !opts.signal?.aborted) {
+      const again = await bySight().catch(() => null);
+      if (again?.startsWith('Skipped')) line = again;
+    }
+  } catch (e) {
     const m = String(e?.message ?? e);
-    if (seen && JS_OFF.test(m)) { try { line = await skipSeen({ run, seen, signal: opts.signal, most: opts.most, every: opts.every, wait }); } catch { /* the usual help below */ } }
+    if (seen && JS_OFF.test(m)) { try { line = await bySight(); } catch { /* the usual help below */ } }
     if (!line) trouble = JS_OFF.test(m) ? APPLE_EVENTS_HELP : /-1743|not (?:authori[sz]ed|allowed)/i.test(m) ? `I am not allowed to control Chrome yet. Turn it on: ${automationHelp}.` : 'I could not reach Chrome just now.';
   }
   if (line && !/no ad playing/.test(line)) return line;

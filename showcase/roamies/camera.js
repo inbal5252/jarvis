@@ -114,7 +114,8 @@
       stream = s;
       video = document.createElement('video');
       video.muted = true; video.playsInline = true; video.srcObject = s;
-      await video.play();
+      // The picture shows at once. Waiting for play() here held it back (1 Jan: about 90 seconds) while this detached video had not started.
+      video.play()?.catch?.(() => {});
       paintPreview();
     } catch (e) {
       // Permission refused or no camera: say so to the sidecar so every button shows it off again.
@@ -132,20 +133,21 @@
     flashSent();
     return url.slice(url.indexOf(',') + 1);
   };
+  const shownNow = () => !!stream && pvCfg.on && !pvHidden;
   const paint = () => {
     if (!btn) return;
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-pressed', String(on));
     const hiddenNow = on && pvHidden && pvCfg.on;
-    btn.title = hiddenNow ? 'Camera on, preview hidden: press to show it (press again to turn the camera off)' : on ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see';
+    btn.title = hiddenNow ? 'Camera on, picture hidden: press to show it' : on && shownNow() ? 'Camera on: press to hide the picture' : on ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see';
     label.textContent = hiddenNow ? 'Camera on · show' : on ? 'Camera on' : 'Camera';
   };
   const build = () => {
     btn = document.createElement('button'); btn.type = 'button'; btn.className = 'cam-btn';
     btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 100-8 4 4 0 000 8"/></svg><i class="cam-dot" aria-hidden="true"></i><span></span>';
     label = btn.querySelector('span');
-    // With the preview hidden, the button brings it back first; otherwise it turns the camera on or off.
-    btn.addEventListener('click', () => { if (on && pvHidden && pvCfg.on) { pvHidden = false; paintPreview(); return; } send({ type: 'camera_toggle', on: !on }); });
+    // With a picture on screen (or hidden from here) the button only hides and shows it; with no picture it turns the camera on or off.
+    btn.addEventListener('click', () => { if (on && pvCfg.on && (pvHidden || stream)) { pvHidden = !pvHidden; paintPreview(); return; } send({ type: 'camera_toggle', on: !on }); });
     document.body.appendChild(btn);
     paint();
   };
@@ -172,7 +174,8 @@
   const inRect = (r, x, y) => !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   // The whole preview takes clicks now: it is moved and resized by hand.
   const pvRect = () => (pv?.classList.contains('on') ? pv.getBoundingClientRect() : null);
-  const over = (x, y) => inRect(btn?.getBoundingClientRect(), x, y) || inRect(pvRect(), x, y);
+  // While it is being dragged it stays clickable, also when the cursor runs ahead of it.
+  const over = (x, y) => !!pv?.classList.contains('moving') || inRect(btn?.getBoundingClientRect(), x, y) || inRect(pvRect(), x, y);
   R.cameraHit = over;
   R.cameraPreviewRect = () => { const r = pvRect(); return r ? [r.left, r.top, r.width, r.height] : null; };
   R.cameraRect = () => { const r = btn?.getBoundingClientRect(); return r ? [r.left, r.top, r.width, r.height] : null; };

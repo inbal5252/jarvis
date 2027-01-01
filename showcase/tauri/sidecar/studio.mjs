@@ -1,9 +1,10 @@
 // The Studio screen: seven systems on one base. The search index feeds the radio, his apps and the answers; the library keeps what helpers build; the asset
 // shop, the experiments, the device hub and the lens each do one thing and hand over to the others. This file only joins them: his words, the cards, the phone.
+import { readdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { clip, tidy } from './phrases.mjs';
-import { createApps, parseApps } from './applibrary.mjs';
+import { createApps, parseApps, telling } from './applibrary.mjs';
 import { createAssets, parseAssets } from './assetshop.mjs';
 import { createDevices, espCode, KINDS, parseDevice, piCode } from './devicehub.mjs';
 import { createExperiments, parseExperiment } from './experiments.mjs';
@@ -31,13 +32,16 @@ export function createStudio(d) {
   async function find(c) { if (!search.size()) void search.refresh(); return results(await search.answer(c.q, { topic: c.topic ?? null, days: c.days ?? null, about: `${d.me()}${c.improve ? ` ${ABOUT_JARVIS}` : ''}` })); }
   /** A page a helper built (workshop.mjs) goes into the library. */
   async function toApp(html, { topic, id = null, open = true }) { const title = clip(/<title[^>]*>([^<]{2,60})/i.exec(html)?.[1] ?? topic, 60), a = await apps.put(html, { name: title, about: topic, id }); if (open) await apps.open(a); d.tell({ title: id ? `${a.name} is changed` : 'Your app is ready', body: `${a.name} is in your library${a.bad.length ? `, but I saw this: ${a.bad[0]}. Say “fix my ${a.name} app”` : ''}. To change it, say “change my ${a.name} app:” and what.` }); return a; }
-  const appNamed = (q) => { const y = String(q ?? '').toLowerCase(); return apps.list().find((a) => { const x = a.name.toLowerCase(); return x.includes(y) || y.includes(x) || y.split(' ').some((w) => w.length > 3 && x.includes(w)); }); };
+  const appNamed = (q) => { const y = String(q ?? '').toLowerCase(); return apps.list().find((a) => { const x = a.name.toLowerCase(); return x.includes(y) || y.includes(x) || y.split(' ').some((w) => telling(w) && x.includes(w)); }); };
+  /** A real Mac app of that name is for the part that opens apps, not for this library. */
+  const installed = (n) => { if (d.installed) return d.installed(n); const q = n.toLowerCase(), dirs = ['/Applications', '/System/Applications', '/System/Applications/Utilities', path.join(d.home, 'Applications'), path.join(d.home, 'Applications', 'Chrome Apps.localized')]; return dirs.some((f) => { try { return readdirSync(f).some((x) => x.endsWith('.app') && x.toLowerCase().includes(q)); } catch { return false; } }); };
   /** What he can do with that part; anything else is not about a device. */
   const partOf = (c) => devices.find(c.part, c.do === 'bind' ? (k) => k === 'button' : c.do === 'set' ? (k) => k !== 'button' && k !== 'sensor' : (k) => k === 'sensor');
   async function appSay(c, o) {
     if (c.do === 'list') { const l = await apps.load(); return l.length ? `You have ${plural(l.length, 'app')}: ${listed(l.slice(-8).map((a) => a.name))}.` : 'No apps yet. Say “build me an app that” and what it should do.'; }
     if (c.do === 'make') return d.workshop.build({ title: `App: ${c.what}`, topic: c.what, brief: `Build an app he will keep using: ${c.what}. Think first about what he does with it every time, and make that the first screen. Give it a short name in <title>.`, phone: o.phone });
-    const a = await apps.find(c.app); if (!a) return null; if (c.do === 'open') return o.phone ? `${a.name} is on this iPhone too: Dashboard, Studio, Apps.` : apps.open(a); if (c.do === 'back') return apps.back(a); if (c.do === 'drop') return apps.drop(a); if (c.do === 'export') return `${path.basename(await apps.export(a, path.join(d.home, 'Desktop')))} is on your Desktop. It works without me, in any browser.`;
+    const a = await apps.find(c.app); if (!a) return null; if (c.do === 'open') return o.phone ? `${a.name} is on this iPhone too: Dashboard, Studio, Apps.` : apps.open(a); if (c.do === 'back') return apps.back(a); if (c.do === 'drop') return apps.drop(a); if (c.do === 'export') { // 1 Jan: only say it is there when it is
+      try { const f = await apps.export(a, path.join(d.home, 'Desktop')); if (!(await fs.stat(f)).size) throw new Error('it came out empty'); return `${path.basename(f)} is on your Desktop. It works without me, in any browser.`; } catch (e) { return `Nothing was exported: I could not write the file (${say(e)}).`; } }
     const what = c.what || (a.errors?.length || a.bad?.length ? 'fix what is broken in it' : ''); if (!what) return `What should I change in ${a.name}?`; const f = path.join(base, 'Workshop', 'copies', 'index.html'); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, await apps.page(a));
     return d.workshop.build({ title: `Change ${a.name}`, topic: a.name, appId: a.id, inputs: [f], brief: `inputs/index.html is his app “${a.name}” (${a.about}). Change this: ${what}.${a.errors?.length ? ` It reported these mistakes while it ran: ${a.errors.join(' | ')}.` : ''}${a.bad?.length ? ` A check found: ${a.bad.join('; ')}.` : ''} Keep everything else, and keep reading the data it saved before.`, phone: o.phone });
   }
@@ -63,9 +67,13 @@ export function createStudio(d) {
     if (last?.list.length && now() - last.at < 5 * 60_000 && (m = /^open (?:the )?(?:number )?(first|second|third|fourth|fifth|[1-5])(?: (?:one|result|link))?$/i.exec(t))) { const x = last.list[{ first: 0, second: 1, third: 2, fourth: 3, fifth: 4 }[m[1].toLowerCase()] ?? +m[1] - 1]; if (x) return Promise.resolve(d.openUrl(x.url)).then(() => `${clip(x.title, 60)} is open.`); }
     if ((c = parseLens(t, { seeing: d.eyes.on() })) && (c.do !== 'off' || lens.on()) && (c.do !== 'where' || lens.list().some((x) => { const a = x.name.toLowerCase(), b = c.q.toLowerCase(); return a.includes(b) || b.includes(a); }))) return lensSay(c);
     if ((c = parseAssets(t))) return assetSay(c); if ((c = parseExperiment(t))) return c.do === 'pick' ? (tests.list().some((e) => ['sites', 'question'].includes(e.kind) && !e.best) ? tests.pick(null, c.letter) : null) : c.do === 'sites' ? tests.sites(c.q || 'a page for a small YouTube Shorts channel about “what if” questions, with the latest videos, about, and how to get in touch') : c.do === 'question' ? tests.sites(c.q, { question: true }) : c.do === 'models' ? tests.models({ kind: c.kind }) : c.do === 'speed' ? tests.speed(c.q) : c.do === 'stop' ? Promise.resolve(tests.stop()) : tests.load().then((l) => (l.length ? `You have ${plural(l.length, 'experiment')}. The last: ${l.at(-1).title}. ${l.at(-1).verdict}` : 'No experiments yet. Say “compare my AI models”.'));
-    if ((c = parseApps(t))) { if (['make', 'list'].includes(c.do) || appNamed(c.app)) return appSay(c, o); }
+    if ((c = parseApps(t))) { if (['make', 'list'].includes(c.do) || appNamed(c.app)) return appSay(c, o);
+      // 1 Jan: a missing app is said to be missing, so no other one is opened or exported in its place.
+      if (c.do === 'export' || (c.do === 'open' && /\bmy\b/i.test(t) && !installed(c.app))) return Promise.resolve(noApp(c)); }
     if ((c = parseDevice(t)) && (['list', 'add', 'hub', 'code'].includes(c.do) || partOf(c))) return deviceSay(c, o); return null;
   }
+
+  const noApp = (c) => `There is no app called “${c.app}” in your library, so I ${c.do === 'export' ? 'exported' : 'opened'} nothing. Say “build me a ${c.app} app” and I make it.`;
 
   // ---------- the screen ----------
   function cards(from = 'mac') {
