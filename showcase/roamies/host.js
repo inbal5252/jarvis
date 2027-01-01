@@ -88,6 +88,8 @@
       const dismiss=Roamie.notchDismissRect?.();if(dismiss)grown(dismiss);
       const work = Roamie.workingRect?.();
       if (work) grown(work);
+      const draft = Roamie.draftRect?.();
+      if (draft) grown(draft);
       // Sampled a little past the canvas: hit areas can reach beyond what's drawn.
       const box = Roamie.hitBox();
       if (box) rects.push(...Roamie.hitRects(Roamie.hitTest, [box[0] - 48, box[1] - 48, box[2] + 96, box[3] + 96]));
@@ -116,13 +118,13 @@
 
   let ask = null;
   const bar = Roamie.askBar;
-  const focusField = () => { typing(true); setTimeout(() => (ask?.bar ? bar.focus() : field.focus()), 30); ask?.h.focus(true); };
+  const focusField = () => { typing(true); setTimeout(() => (ask?.bar ? bar.focus() : ask?.card ? ask.h.focus(true) : field.focus()), 30); if (!ask?.card) ask?.h.focus(true); };
   // Enter sends and Esc closes, in the bubble's hidden input and in the field (where Shift+Enter adds a line).
   const askKey = (e, text, lines = false) => {
     if (e.key === 'Enter' && !e.isComposing && !(lines && e.shiftKey)) { e.preventDefault(); finishAsk(text); }
     else if (e.key === 'Escape') { e.preventDefault(); finishAsk(null); }
   };
-  const finishAsk = (text) => {
+  const finishAsk = (text, edits = null) => {
     if (!ask) return;
     const { id, h, label } = ask;
     const ask0 = ask;
@@ -131,7 +133,7 @@
     field.blur(); field.value = '';
     typing(false);
     h.close();
-    if (id) send({ type: 'answer', id, text });
+    if (id) send({ type: 'answer', id, text, ...(edits?.length ? { edits } : {}) }); // edits: his fixes on the draft card
     // A typed request: the capsule comes out now, not when the brain gets round to starting the turn.
     if (id && text && ask0?.bar && notchOn()) N().begin();
   };
@@ -179,10 +181,12 @@
     const question = m.prompt || m.placeholder || '';
     // A yes/no: Allow answers yes, any other button no. The field only takes keys then (Y, N, Tab, arrows, Enter).
     const choices = Array.isArray(m.choices) && m.choices.length ? m.choices.map(String) : null;
-    const h = capR() && choices && !m.mask
+    // A draft to send (an email, a text, a calendar event): the card drops down with it, to read, fix and send (draftcard.js).
+    const card = choices && !m.mask && m.review ? Roamie.draftCard?.open({ review: m.review, onAnswer: (yes, edits) => finishAsk(yes ? 'yes' : null, edits) }) ?? null : null;
+    const h = card ?? (capR() && choices && !m.mask
       ? N().prompt(question, choices, (i) => finishAsk(i === 0 ? 'yes' : null))
-      : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(i === 0 ? 'yes' : null) });
-    ask = { id: m.id, h, choices, sel: -1, label: null, voice: !!m.voice };
+      : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(i === 0 ? 'yes' : null) }));
+    ask = { id: m.id, h, choices, sel: -1, label: null, voice: !!m.voice, card: !!card };
     if (choices) { ask.label = field.getAttribute('aria-label'); field.setAttribute('aria-label', `${question} Press Y to allow or N to decline.`); }
     focusField();
   };

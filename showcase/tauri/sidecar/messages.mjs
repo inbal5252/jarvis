@@ -9,6 +9,7 @@ import { createContacts, frameMatches } from './contacts.mjs';
 import { createChatDbReader, normalizeAddress } from './instinct.mjs';
 import { FDA_REASON } from './phone.mjs';
 import { runInput } from './secrets.mjs';
+import { answerEdits, answerText, applyReviewEdits, messageReview } from './approvalreview.mjs';
 
 export const MAX_TEXT = 500; // what the approval can show in full: a longer message is refused, never cut
 const MAX_PER_HOUR = 10;
@@ -171,7 +172,13 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
   const sentAt = [];
   const rateOk = () => { const t = now(); while (sentAt.length && t - sentAt[0] > 3_600_000) sentAt.shift(); return sentAt.length < MAX_PER_HOUR; };
   const isMe = (t) => ME.test(String(t).trim()) || String(t).trim().toLowerCase() === String(userName).toLowerCase();
-  const approve = async (q, ctx) => isYes(await ask({ placeholder: q, choices: ['Allow', "Don't allow"], always: true }, ctx?.signal));
+  // With a review, the Mac shows the draft card (roamies/draftcard.js): the yes comes back as the words to send, his fixes included.
+  const approve = async (q, ctx, review = null) => {
+    const a = await ask({ placeholder: q, choices: ['Allow', "Don't allow"], always: true, ...(review ? { review } : {}) }, ctx?.signal);
+    if (!isYes(answerText(a))) return false;
+    if (!review) return true;
+    const box = { text: review.fields[1].text }; applyReviewEdits(box, review, answerEdits(a)); return box.text;
+  };
 
   /** { name, address } or { say } (what to tell Inbal instead). */
   async function resolve(to, channel, { read = false } = {}) {
@@ -221,7 +228,7 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
       if (!r.compose) return "I couldn't find WhatsApp's message box in the window, so I did not send anything.";
       return 'The message is not in the message box of that chat (the link may not have filled it in), so I did not send anything.';
     })().catch(() => 'WhatsApp did not open properly, so I did not send anything.');
-    const asked = approve(`Text ${rec.name}${rec.me || rec.literal ? '' : ` (${rec.address})`} on WhatsApp: "${text}"?`, { ...ctx, signal: sig }).catch(() => false).then((v) => { no = !v; return v; });
+    const asked = approve(`Text ${rec.name}${rec.me || rec.literal ? '' : ` (${rec.address})`} on WhatsApp: "${text}"?`, { ...ctx, signal: sig }, messageReview({ app: 'WhatsApp', to: rec.me ? 'yourself' : rec.name, address: rec.me || rec.literal ? '' : rec.address, text, edit: false })) // already typed into WhatsApp: the words can't change now.catch(() => false).then((v) => { no = !v; return v; });
     const early = await Promise.race([asked.then(() => null), ready]); if (early) { gone.abort(); return early; }
     if (!(await asked)) return `${userName} did not say yes, so I did not send it. It is still typed in WhatsApp; clear it if you don't want it.`;
     const wrong = await ready; if (wrong) return wrong;
@@ -302,8 +309,12 @@ export function createMessageTools({ z, ask, isYes, userName = 'Inbal', contacts
         if (channel === 'whatsapp') return viaWhatsApp(rec, text, ctx);
         const label = rec.me ? 'yourself' : rec.name;
         const via = channel === 'sms' ? 'SMS' : 'iMessage';
-        if (!(await approve(`Text ${label}${rec.me ? '' : ` (${rec.address})`} by ${via}: "${text}"?`, ctx))) return `${userName} did not say yes, so I did not send it.`;
-        const r = await send({ address: rec.address, text, service: via });
+        const yes = await approve(`Text ${label}${rec.me ? '' : ` (${rec.address})`} by ${via}: "${text}"?`, ctx, messageReview({ app: via, to: label, address: rec.me ? '' : rec.address, text }));
+        if (!yes) return `${userName} did not say yes, so I did not send it.`;
+        const words = typeof yes === 'string' ? yes : text;
+        if (!words.trim()) return 'The message was empty after your changes, so I did not send it.';
+        if (words.length > MAX_TEXT) return `After your changes the message is longer than ${MAX_TEXT} characters, so I did not send it.`;
+        const r = await send({ address: rec.address, text: words, service: via });
         if (r.unconfirmed) return `Messages didn't answer in time, so I can't tell whether it reached ${label} (typed, not confirmed sent). Look in Messages before sending it again.`;
         if (!r.sent) return `Not sent to ${label}: ${r.reason}${channel === 'imessage' && r.reason === NOT_REACHABLE ? '. I did not fall back to SMS; say so if you want that.' : ''}`;
         sentAt.push(now());

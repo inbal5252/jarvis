@@ -6173,7 +6173,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
   } else if (m.type === 'panel_fishvoice' && typeof m.id === 'string') setFishVoice(m.id.slice(0, 300));
   else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
-  else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); voiceAsks.drop(m.id); }
+  else if (m.type === 'answer') { const edits = Array.isArray(m.edits) ? m.edits.slice(0, 20).filter((e) => e && Number.isInteger(e.i) && typeof e.text === 'string').map((e) => ({ i: e.i, text: e.text.slice(0, 16000) })) : null; pending.get(m.id)?.(edits?.length ? { text: m.text ?? null, edits } : m.text ?? null); pending.delete(m.id); voiceAsks.drop(m.id); } // edits: his fixes on the draft card (roamies/draftcard.js), only read by asks that carry a review
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });

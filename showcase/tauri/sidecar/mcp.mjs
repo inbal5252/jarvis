@@ -1,4 +1,4 @@
-import {approvalReview} from './approvalreview.mjs';
+import {approvalReview, applyReviewEdits, answerText, answerEdits} from './approvalreview.mjs';
 // MCP connections: other apps and services the Roamie can use through their MCP servers (a remote address, or a
 // program on this computer). The list is ~/Roamies/Data/mcp.json in the Claude-compatible { mcpServers } shape; keys
 // and tokens in env or headers live in the secret store (secrets.mjs), never in the file. The client is gg's
@@ -248,11 +248,16 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
   const gone = (server) => { if (!onMissing) return false; try { if (!mcp.has(server)) return true; return mcp.status?.().find((s) => s.name === server)?.enabled === false; } catch { return false; } };
   const named = async (server, fn) => { try { return await fn(); } catch (e) { if (gone(server)) { let h = ''; try { h = onMissing(server) ?? ''; } catch {} throw new Error(h ? `${e.message} ${h}` : e.message); } throw e; } };
   // `full`: the question clips long arguments, so the whole call travels with it (the phone approval shows and binds all of it; the Mac's prompt drops it).
-  const confirm = async (question, ctx, always = false, full = '') => {
+  // target: the call's arguments. When he fixed words on the draft card, they go into it (applyReviewEdits) and the call is checked again.
+  const confirm = async (question, ctx, always = false, full = '', target = null, recheck = null) => {
     const review=approvalReview(question,full);
     if(review?.tooLong)throw Error('The draft is too long to review safely here. Shorten it before sending.');
     if (!always && !review && skipAllow()) return true;
-    return isYes(await ask({ placeholder: question, choices: ['Allow', "Don't allow"], ...(review?{review,buttonsOnly:true}:{}), ...(always ? { always: true } : {}), ...(full ? { command: String(full).slice(0, 4000) } : {}) }, ctx?.signal));
+    const a = await ask({ placeholder: question, choices: ['Allow', "Don't allow"], ...(review?{review,buttonsOnly:true}:{}), ...(always ? { always: true } : {}), ...(full ? { command: String(full).slice(0, 4000) } : {}) }, ctx?.signal);
+    if (!isYes(answerText(a))) return false;
+    const edits = answerEdits(a);
+    if (review && edits && target && applyReviewEdits(target, review, edits) && recheck) recheck();
+    return true;
   };
   const askKey = async (label, server, ctx) => {
     const v = await ask({ prompt: `Paste the ${label} for ${server} (kept in your ${keyStore}, never in the chat)`, placeholder: label, mask: true }, ctx?.signal);
@@ -273,7 +278,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
     const v = checkCall({ name: 'COMPOSIO_MULTI_EXECUTE_TOOL', annotations: exec.annotations, server: COMPOSIO_SERVER, args: plan.call });
     if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);
     const shown = { title: plan.title, start: plan.start, ...(parsed.end ? { end: parsed.end } : {}) };
-    if (!(await confirm(`${COMPOSIO_SERVER}: ${plan.create}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(shown), 160)}`, ctx, v.always, JSON.stringify(plan.call)))) throw new Error(`${userName} said no, so nothing was added to the calendar.`);
+    if (!(await confirm(`${COMPOSIO_SERVER}: ${plan.create}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(shown), 160)}`, ctx, v.always, JSON.stringify(plan.call), plan.call, () => { const a0 = plan.call.tools?.[0]?.arguments, nt = a0?.summary ?? a0?.title; if (typeof nt === 'string' && nt.trim()) plan.title = nt; const v2 = checkCall({ name: 'COMPOSIO_MULTI_EXECUTE_TOOL', annotations: exec.annotations, server: COMPOSIO_SERVER, args: plan.call }); if (v2.level === BLOCK) throw new Error(`Blocked for safety after your changes: ${v2.reason}`); }))) throw new Error(`${userName} said no, so nothing was added to the calendar.`);
     return calendarFinish({ run, plan });
   }
   return [
@@ -380,7 +385,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);
         // Always allow covers a connection's ordinary tools; the ones that delete, send or pay (v.always) still ask.
         // v.marker (Gmail, Calendar, Spotify) puts the approval class in words right after the tool name, where the arguments can't forge it.
-        if ((approvalReview(`${server}: ${tool}`,JSON.stringify(parsed)) || (v.level !== 'safe' && !(trusted(server) && !v.always))) && !(await confirm(`${server}: ${tool}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always, JSON.stringify(parsed)))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
+        if ((approvalReview(`${server}: ${tool}`,JSON.stringify(parsed)) || (v.level !== 'safe' && !(trusted(server) && !v.always))) && !(await confirm(`${server}: ${tool}${v.marker ? ` ${v.marker}` : ''} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always, JSON.stringify(parsed), parsed, () => { const v2 = checkCall({ name: tool, annotations: t.annotations, server, args: parsed }); if (v2.level === BLOCK) throw new Error(`Blocked for safety after your changes: ${v2.reason}`); }))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
         let out, bad = null;
         try { out = await t.execute(parsed, ctx); } catch (e) { bad = e; }
         // The app is linked with several accounts and none was named, so nothing ran. A look is done in all of them; anything else in the chosen one, after a yes that says which.
